@@ -1,0 +1,42 @@
+"""Read-only stage trials over cycle-specific synthetic evidence."""
+import sqlite3
+from typing import Any
+
+
+def stage_portrait(db: sqlite3.Connection, student_id: int) -> dict[str, Any] | None:
+    record = db.execute(
+        """SELECT r.*, s.progress_score, s.thesis_score
+           FROM stage_simulation_students s JOIN stage_simulation_rules r USING (cycle,stage)
+           WHERE s.student_id=? ORDER BY r.cutoff DESC LIMIT 1""", (student_id,)
+    ).fetchone()
+    if record is None:
+        return None
+    groups = db.execute(
+        """SELECT DISTINCT r.group_id, g.score, g.basis
+           FROM mentor_group_relations r LEFT JOIN stage_simulation_group_scores g
+           ON g.group_id=r.group_id AND g.cycle=?
+           WHERE r.student_id=? AND r.start_date<=? AND (r.end_date IS NULL OR r.end_date>=?)""",
+        (record["cycle"], student_id, record["cutoff"], record["cutoff"]),
+    ).fetchall()
+    group = groups[0] if len(groups) == 1 else None
+    items = []
+    total = 0.0
+    complete = True
+    for name, score, weight, basis in (
+        ("导师组实力", group["score"] if group else None, record["mentor_weight"],
+         (group["basis"] if group else None) or "待核对当期导师组认定记录"),
+        ("培养进展", record["progress_score"], record["progress_weight"], "模拟阶段评议"),
+        ("学位论文", record["thesis_score"], record["thesis_weight"], "模拟学位论文评阅材料"),
+    ):
+        if weight == 0:
+            status = "本阶段不适用"
+        elif score is None:
+            status = "必需材料待补"
+            complete = False
+        else:
+            status = "已计分"
+            total += score * weight / 100
+        items.append({"name": name, "score": score, "weight": weight, "status": status, "basis": basis})
+    return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
+            "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
+            "total": round(total, 2) if complete else None}

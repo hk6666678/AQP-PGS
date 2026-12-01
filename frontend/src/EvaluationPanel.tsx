@@ -1,3 +1,4 @@
+import { StagePortrait } from "./StagePortrait";
 import { EvidenceDetails } from "./EvidenceDetails";
 import { useEffect, useRef, useState } from "react";
 import { tongjiMajors } from "./tongjiMajors";
@@ -349,6 +350,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
   const [studentTotal, setStudentTotal] = useState<number>();
   const studentRequest = useRef(0);
   const [studentMajor, setStudentMajor] = useState("");
+  const [portraitStudent, setPortraitStudent] = useState("");
   const [majorFilters, setMajorFilters] = useState<{
     majors: string[];
     levels: string[];
@@ -455,6 +457,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
             value={studentMajor}
             onChange={(e) => {
               setStudentMajor(e.target.value);
+              setPortraitStudent("");
               void perform(() => fetchStudents(e.target.value));
             }}
           >
@@ -496,7 +499,8 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
         >
           <label>
             学生研究编号
-            <select aria-label="学生研究编号" name="student_id" required defaultValue="">
+            <select aria-label="学生研究编号" name="student_id" required value={portraitStudent}
+              onChange={e => setPortraitStudent(e.target.value)}>
               <option value="">请选择已读取的授权学生</option>
               {students.map((student) => (
                 <option key={student.id} value={student.id}>
@@ -505,6 +509,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
+          {portraitStudent && <StagePortrait key={portraitStudent} studentId={Number(portraitStudent)} />}
           <button disabled={!!rule && !rule.enabled}>保存新评分快照</button>
         </form>
         <button type="button" className="secondary" onClick={() => {

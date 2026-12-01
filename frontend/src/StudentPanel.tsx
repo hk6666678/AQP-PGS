@@ -1,3 +1,4 @@
+import { StagePortrait } from "./StagePortrait";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tongjiMajors } from "./tongjiMajors";
@@ -429,6 +430,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
         {detail !== null && (
           <>
             <h3 className="cultivation-student" ref={detailHeading} tabIndex={-1}>培养时间线 · {detail.archive.name || detail.archive.research_id}</h3>
+            <StagePortrait key={detail.archive.id} studentId={detail.archive.id} />
             {detail.archive.completeness && (
               <p>
                 基础档案缺项 {detail.archive.completeness.missing.length}/{detail.archive.completeness.checked}
