@@ -303,9 +303,13 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             if not student or not student_allowed(db, actor["id"], student_id):
                 deny(db, actor["id"], str(student_id), "学生当前范围不可访问")
             for category in ("basic", "mentor_groups", "talent_evaluation"):
-                if not allowed(db, actor["id"], category, "view", student["college"], student["major"]):
+                if not all(allowed(db, actor["id"], category, op, student["college"], student["major"])
+                           for op in ("view", "identity", "analyze")):
                     deny(db, actor["id"], str(student_id), "阶段评价查看授权不足")
-            result = stage_portrait(db, student_id)
+            try:
+                result = stage_portrait(db, actor["id"], student_id)
+            except PermissionError:
+                deny(db, actor["id"], str(student_id), "导师或课题组不在授权范围")
             audit(db, actor["id"], "evaluation.stage_trial", str(student_id), mode)
             db.commit()
             return result

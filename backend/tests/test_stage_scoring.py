@@ -36,3 +36,18 @@ def test_stage_portraits_through_student_archive(tmp_path):
         assert missing["total"] is None and missing["items"][2]["status"] == "必需材料待补"
         assert complete["total"] == 85
         assert client.get(url.format(73), params={"mode": "official"}).status_code == 422
+        with connection(database) as db:
+            db.execute("UPDATE users SET school_full=0 WHERE id=?", (admin,))
+        assert client.get(url.format(73)).status_code == 403
+        with connection(database) as db:
+            db.execute("UPDATE users SET school_view=0 WHERE id=?", (admin,))
+            for category in ("basic", "mentor_groups", "talent_evaluation"):
+                for operation in ("view", "identity", "analyze"):
+                    db.execute(
+                        "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=73",
+                        (admin, category, operation),
+                    )
+        assert client.get(url.format(73)).status_code == 200
+        with connection(database) as db:
+            db.execute("UPDATE research_groups SET major='外部专业' WHERE group_number='RG101'")
+        assert client.get(url.format(73)).status_code == 403

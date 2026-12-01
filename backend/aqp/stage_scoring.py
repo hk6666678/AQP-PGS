@@ -2,8 +2,10 @@
 import sqlite3
 from typing import Any
 
+from aqp.mentor_groups import relation_allowed
 
-def stage_portrait(db: sqlite3.Connection, student_id: int) -> dict[str, Any] | None:
+
+def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[str, Any] | None:
     record = db.execute(
         """SELECT r.*, s.progress_score, s.thesis_score
            FROM stage_simulation_students s JOIN stage_simulation_rules r USING (cycle,stage)
@@ -12,13 +14,16 @@ def stage_portrait(db: sqlite3.Connection, student_id: int) -> dict[str, Any] | 
     if record is None:
         return None
     groups = db.execute(
-        """SELECT DISTINCT r.group_id, g.score, g.basis
+        """SELECT r.student_id, r.mentor_id, r.group_id, g.score, g.basis
            FROM mentor_group_relations r LEFT JOIN stage_simulation_group_scores g
            ON g.group_id=r.group_id AND g.cycle=?
            WHERE r.student_id=? AND r.start_date<=? AND (r.end_date IS NULL OR r.end_date>=?)""",
         (record["cycle"], student_id, record["cutoff"], record["cutoff"]),
     ).fetchall()
-    group = groups[0] if len(groups) == 1 else None
+    for relation in groups:
+        if not all(relation_allowed(db, actor, op, relation) for op in ("view", "identity", "analyze")):
+            raise PermissionError
+    group = groups[0] if len({row["group_id"] for row in groups}) == 1 else None
     items = []
     total = 0.0
     complete = True
