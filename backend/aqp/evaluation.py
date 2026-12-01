@@ -1,0 +1,1032 @@
+"""Immutable simulation rule drafts; activation is separately authorized."""
+
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from pathlib import Path
+from statistics import mean, quantiles
+from typing import Any, Literal
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from aqp.analysis import Scope, credit_progress, outcome, sources
+from aqp.authorization import allowed, student_allowed
+from aqp.exports import excel_report
+from aqp.research_outputs import current_participant
+from aqp.store import audit, connection
+
+
+def simulation_band(total: float | None, dimensions: list[float]) -> str:
+    if total is None:
+        return "数据不完整"
+    if total >= 85:
+        return "拔尖潜力（模拟分数段）"
+    if total < 70:
+        return "常规培养（模拟分数段）"
+    if sum(value >= 0.8 for value in dimensions) >= 2:
+        return "偏科特长型（模拟分数段）"
+    return "待核查维度表现"
+
+
+def simulation_percentiles(scores: list[float]) -> dict[str, float] | None:
+    if len(scores) < 5:
+        return None
+    cutoffs = quantiles(scores, n=100, method="inclusive")
+    return {f"p{p}": round(cutoffs[p - 1], 2) for p in (50, 75, 90)}
+
+
+def rolling_summary(benchmark_year: int, points: list[tuple[int, float]]) -> dict[str, Any]:
+    counts: dict[int, int] = {}
+    for year, _ in points:
+        counts[year] = counts.get(year, 0) + 1
+    return {"count": len(points), "start_year": benchmark_year - 5, "end_year": benchmark_year - 1,
+            "covered_years": sorted(counts), "annual_counts": counts,
+            "percentiles": simulation_percentiles([score for _, score in points])}
+
+
+def synthetic_rolling_benchmark(benchmark_year: int) -> dict[str, Any]:
+    """Fixed fictitious snapshots. A cohort can be scored again the next year."""
+    latest: dict[tuple[int, int], tuple[int, float | None]] = {}
+    for year in range(max(2020, benchmark_year - 5), min(2027, benchmark_year)):
+        for cohort in (year - 1, year):
+            for index in range(24):
+                score = None if index == 23 else float(55 + (index * 11 + year * 3 + cohort) % 44)
+                latest[cohort, index] = (year, score)
+    result = rolling_summary(benchmark_year, [(year, score) for year, score in latest.values() if score is not None])
+    return {**result, "scenario": "synthetic-history-v1", "excluded_incomplete": sum(
+        score is None for _, score in latest.values()
+    )}
+
+
+def simulation_signals(inputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    available = {item["feature"]: item for item in inputs}
+    definitions = (
+        ("学术基础", ("course_pass_ratio",), "入学成绩与同届 GPA 排名待核查"),
+        ("科研产出", ("research_paper_count", "patent_count"), "成果质量和产出速度待核查"),
+        ("学术影响", ("latest_citation_count", "conference_count"), "引用增长和国际会议口头报告待核查"),
+        ("创新突破", (), "选题迭代与中期、盲审创新性评价尚未接入评分证据"),
+        ("资源获得", ("award_count",), "奖项仅作参考，人才项目、奖学金和托举计划待核查"),
+        ("成长轨迹", (), "成长加速度与关键节点突破速度尚未接入评分证据"),
+    )
+    return [
+        {
+            "name": name,
+            "note": note,
+            "items": [
+                {key: available[feature].get(key) for key in ("feature", "value", "missing")}
+                for feature in features if feature in available
+            ],
+        }
+        for name, features, note in definitions
+    ]
+
+
+def six_signal_trial(inputs: list[dict[str, Any]], signals: dict[str, Any]) -> dict[str, Any]:
+    scores = {item["feature"]: item["normalized"] for item in inputs}
+    levels = []
+    for row, expected in zip(simulation_signals(inputs), (1, 2, 2, 0, 1, 0), strict=True):
+        values = [scores[item["feature"]] for item in row["items"]]
+        score = mean(values) if expected and len(values) == expected and all(value is not None for value in values) else None
+        levels.append({"name": row["name"], "score": score, "basis": "、".join(
+            item["feature"] for item in row["items"]
+        )})
+    milestones = {
+        row["label"]: row["observations"][-1]["mean"]
+        for row in signals.get("milestone_trends", []) if row["observations"]
+    }
+    levels[3].update(
+        score=mean(milestones.values()) / 100 if {"选题", "中期"} <= milestones.keys() else None,
+        basis="最新有实际日期的百分制选题和中期均分，作为创新突破的演示代理",
+    )
+    courses = signals.get("course_trend", {}).get("observations", [])
+    levels[5].update(
+        score=max(0.0, min(1.0, 0.5 + (courses[-1]["mean"] - courses[0]["mean"]) / 100)) if len(courses) >= 2 else None,
+        basis="首末学期课程均分差，50 分表示无变化，作为成长轨迹的演示代理",
+    )
+    values = [level["score"] for level in levels]
+    return {"levels": levels, "total": round(100 * mean(values), 2) if all(v is not None for v in values) else None}
+
+
+def screened_trial_decision(checks: list[dict[str, str]], trial: dict[str, Any]) -> str:
+    if any(check["status"] == "未通过" for check in checks):
+        return "前置条件未通过，未进入模拟分层"
+    if any(check["status"] != "通过" for check in checks):
+        return "前置条件待核查，暂不分层"
+    if trial["total"] is None:
+        return "六类信号证据不足，暂不分层"
+    return simulation_band(trial["total"], [level["score"] for level in trial["levels"]])
+
+
+def course_rank_screening(
+    db: Any, actor: int, student: Any, direction: str,
+) -> dict[str, str]:
+    check = {"name": "同届同方向课程排名", "status": "待核查"}
+    if not direction:
+        return {**check, "reason": "未登记学生研究方向"}
+    scope = student["college"], student["major"]
+    if not all(allowed(db, actor, category, op, *scope)
+               for category in ("basic", "courses") for op in ("view", "analyze")):
+        return {**check, "reason": "当前授权不足以核查同方向课程排名"}
+    averages = {}
+    for peer in db.execute(
+        """SELECT id,payload FROM students
+           WHERE active=1 AND college=? AND major=? AND entry_year=?
+             AND trim(json_extract(payload,'$.研究方向'))=?""",
+        (*scope, student["entry_year"], direction),
+    ):
+        if not student_allowed(db, actor, peer["id"]):
+            continue
+        courses: dict[str, list[float]] = {}
+        for record in db.execute(
+            "SELECT course_code,payload FROM course_records WHERE student_id=? AND active=1 AND state='linked'",
+            (peer["id"],),
+        ):
+            payload = json.loads(record["payload"])
+            if payload.get("评分制度") != "百分制" or (
+                payload.get("所属学院", payload.get("学院")), payload.get("专业")
+            ) != scope:
+                continue
+            try:
+                score = float(payload.get("原始成绩") or "")
+            except (TypeError, ValueError):
+                continue
+            if 0 <= score <= 100:
+                courses.setdefault(record["course_code"], []).append(score)
+        if courses:
+            averages[peer["id"]] = round(mean(mean(values) for values in courses.values()), 2)
+    if student["id"] not in averages:
+        return {**check, "reason": "该学生没有可比较的百分制课程成绩"}
+    count = len(averages)
+    if count < 5:
+        return {**check, "reason": f"当前只有 {count} 名可比学生，至少需要 5 名"}
+    own = averages[student["id"]]
+    rank = 1 + sum(value > own for value in averages.values())
+    return {
+        **check,
+        "status": "通过" if rank * 10 <= count * 7 else "未通过",
+        "reason": f"均分 {own:.2f}，同院同专业同届同方向第 {rank}/{count} 名；同分并列，前 70% 通过",
+    }
+
+
+SOURCE_CATEGORY = {
+    "research_paper_count": "research_papers",
+    "patent_count": "patents",
+    "award_count": "awards",
+    "conference_count": "conferences",
+    "latest_citation_count": "research_papers",
+    "course_pass_ratio": "courses",
+}
+
+
+class Metric(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    feature: Literal[
+        "course_pass_ratio",
+        "research_paper_count",
+        "patent_count",
+        "award_count",
+        "conference_count",
+        "latest_citation_count",
+    ]
+    weight: float = Field(gt=0)
+    minimum: float = Field(ge=0)
+    maximum: float = Field(gt=0)
+
+
+class Draft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, pattern=r".*\S.*")
+    college: str = Field(min_length=1)
+    major: str = Field(min_length=1)
+    mode: Literal["simulation"]
+    metrics: list[Metric] = Field(min_length=1, max_length=6)
+    previous_id: int | None = Field(default=None, ge=1)
+    expected_version: int = Field(ge=0)
+
+
+class Activation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+    confirmed_by: str = Field(min_length=1, pattern=r".*\S.*")
+    basis: str = Field(min_length=1, pattern=r".*\S.*")
+    acknowledge_simulation: Literal[True]
+
+
+def builtin_evaluation(college: str, major: str) -> dict[str, Any]:
+    dimensions = [
+        ("学术基础", [("course_pass_ratio", 1)]),
+        ("科研产出", [("research_paper_count", 3), ("patent_count", 2)]),
+        ("学术影响", [("award_count", 2), ("conference_count", 2), ("latest_citation_count", 20)]),
+    ]
+    # Consistent demonstration judgments: foundation and output are equally
+    # important and each is twice as important as impact.
+    matrix = [[1.0, 1.0, 2.0], [1.0, 1.0, 2.0], [0.5, 0.5, 1.0]]
+    size = len(matrix)
+    columns = [sum(column) for column in zip(*matrix, strict=True)]
+    weights = [sum(value / column for value, column in zip(row, columns, strict=True)) / size for row in matrix]
+    eigenvalue = sum(
+        sum(value * weight for value, weight in zip(row, weights, strict=True)) / row_weight
+        for row, row_weight in zip(matrix, weights, strict=True)
+    ) / size
+    ratio = max(0.0, (eigenvalue - size) / (size - 1) / 0.58)
+    if ratio >= 0.10:
+        raise ValueError("内置模拟 AHP 判断矩阵未通过一致性检验")
+    return {
+        "name": "内置多维模拟评分 v2", "mode": "simulation", "builtin": True,
+        "college": college, "major": major,
+        "ahp": {"matrix": matrix, "consistency_ratio": ratio, "dimensions": [
+            {"name": name, "weight": weight, "features": [feature for feature, _ in metrics]}
+            for (name, metrics), weight in zip(dimensions, weights, strict=True)
+        ]},
+        "metrics": [
+            {"feature": feature, "weight": weight / len(metrics), "minimum": 0, "maximum": maximum}
+            for (_, metrics), weight in zip(dimensions, weights, strict=True)
+            for feature, maximum in metrics
+        ],
+    }
+
+
+class OutputIndex:
+    """Share decoded source rows within one bulk read; never cache authorization."""
+
+    def __init__(self):
+        self.tables = {}
+        self.version = None
+
+    def matches(self, db, table, number):
+        version = db.execute("PRAGMA data_version").fetchone()[0]
+        if version != self.version:
+            self.tables.clear()
+            self.version = version
+        if table not in self.tables:
+            by_student = {}
+            for row in db.execute(f"SELECT * FROM {table}_outputs WHERE active=1 ORDER BY id"):
+                payload = json.loads(row["payload"])
+                for participant_number in {p["student_number"] for p in payload["participants"]}:
+                    by_student.setdefault(participant_number, []).append((row, payload))
+            self.tables[table] = by_student
+        return self.tables[table].get(number, ())
+
+
+def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -> tuple[Callable[..., dict[str, Any]], Callable[..., dict[str, Any]], Callable[..., dict[str, Any]]]:
+    def deny(db: Any, actor: int, target: str, message: str) -> None:
+        # Matches the analysis module: refusals stay auditable.
+        audit(db, actor, "evaluation.access", target, "denied")
+        db.commit()
+        raise HTTPException(403, message)
+
+    def authorize(db: Any, actor: int, config: dict[str, Any], operation: str) -> None:
+        if not allowed(
+            db,
+            actor,
+            "talent_evaluation",
+            operation,
+            config["college"],
+            config["major"],
+        ):
+            deny(db, actor, "restricted", "人才评价授权不足")
+
+    @app.get("/api/evaluation-rules")
+    def listing(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            items = []
+            for row in db.execute("SELECT * FROM evaluation_rules ORDER BY id DESC"):
+                config = json.loads(row["config"])
+                if allowed(
+                    db,
+                    actor["id"],
+                    "talent_evaluation",
+                    "view",
+                    config["college"],
+                    config["major"],
+                ):
+                    items.append({**dict(row), "config": config})
+            audit(db, actor["id"], "evaluation.list", "rules")
+            db.commit()
+            return {"items": items}
+
+    def inputs(
+        db: Any, actor: int, student_id: int, config: dict[str, Any], output_index: OutputIndex | None = None
+    ) -> tuple[list[dict[str, Any]], str]:
+        student = db.execute(
+            "SELECT * FROM students WHERE id=? AND active=1", (student_id,)
+        ).fetchone()
+        if student is None or not student_allowed(db, actor, student_id):
+            deny(db, actor, str(student_id), "学生当前范围不可访问")
+        if (
+            student["college"] != config["college"]
+            or student["major"] != config["major"]
+        ):
+            deny(db, actor, str(student_id), "学生不在规则范围")
+        for category in ["basic", "talent_evaluation"]:
+            for operation in ["view", "identity", "analyze"]:
+                if not allowed(
+                    db, actor, category, operation, student["college"], student["major"]
+                ):
+                    deny(db, actor, str(student_id), "评价当前授权不足")
+        result = []
+        for metric in config["metrics"]:
+            feature = metric["feature"]
+            category = SOURCE_CATEGORY[feature]
+            for operation in ["view", "identity", "analyze"]:
+                if not allowed(
+                    db, actor, category, operation, student["college"], student["major"]
+                ):
+                    deny(db, actor, str(student_id), "指标来源授权不足")
+            evidence = []
+            value = None
+            missing = "尚无可查证来源记录"
+            if category != "courses":
+                table = "research" if category == "research_papers" else category
+                records = output_index.matches(db, table, student["student_number"]) if output_index else (
+                    (row, json.loads(row["payload"])) for row in db.execute(
+                        f"SELECT * FROM {table}_outputs WHERE active=1 ORDER BY id"
+                    )
+                )
+                for row, payload in records:
+                    matches = [
+                        p
+                        for p in payload["participants"]
+                        if p["student_number"] == student["student_number"]
+                    ]
+                    if not matches:
+                        continue
+                    for participant in matches:
+                        for operation in ["view", "identity", "analyze"]:
+                            if not current_participant(
+                                db, actor, category, operation, participant
+                            )[0]:
+                                deny(db, actor, str(row["id"]), "来源记录当前范围不可访问")
+                    item = {
+                        "category": category,
+                        "record_id": row["id"],
+                        "business_key": row["business_key"],
+                        "title": payload.get("title"),
+                        "source_department": (
+                            source[0]
+                            if (
+                                source := db.execute(
+                                    f"SELECT source_department FROM {table}_output_versions WHERE output_id=? ORDER BY version DESC LIMIT 1",
+                                    (row["id"],),
+                                ).fetchone()
+                            )
+                            else None
+                        ),
+                        "version": row["version"],
+                    }
+                    if feature == "latest_citation_count":
+                        citation = db.execute(
+                            "SELECT snapshot_date,version,count FROM research_citations WHERE output_id=? ORDER BY snapshot_date DESC,version DESC LIMIT 1",
+                            (row["id"],),
+                        ).fetchone()
+                        item["citation"] = dict(citation) if citation else None
+                    evidence.append(item)
+                if evidence:
+                    if feature == "latest_citation_count":
+                        if all(e["citation"] is not None for e in evidence):
+                            value = sum(e["citation"]["count"] for e in evidence)
+                        else:
+                            missing = "部分成果缺少引用快照"
+                    else:
+                        value = len(evidence)
+            else:
+                rules = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT * FROM pass_rules WHERE college=? AND category='courses' ORDER BY id",
+                        (student["college"],),
+                    )
+                ]
+                statuses = []
+                for row in db.execute(
+                    "SELECT * FROM course_records WHERE student_id=? AND state='linked' AND active=1 ORDER BY id",
+                    (student_id,),
+                ):
+                    payload = json.loads(row["payload"])
+                    if (
+                        payload.get("所属学院", payload.get("学院")) != student["college"]
+                        or payload.get("专业") != student["major"]
+                    ):
+                        # 学生档案更正学院/专业后，旧课程记录口径不一致：
+                        # 排除出通过比例并在证据中披露，交由数据纠错流程处理。
+                        evidence.append(
+                            {
+                                "category": "courses",
+                                "record_id": row["id"],
+                                "course_code": row["course_code"],
+                                "term": row["term"],
+                                "attempt": row["attempt"],
+                                "version": row["version"],
+                                "source_row_id": row["source_row_id"],
+                                "status": "范围不一致已排除",
+                                "pass_rule_id": None,
+                            }
+                        )
+                        continue
+                    status, pass_rule = outcome(payload, rules)
+                    statuses.append(status)
+                    evidence.append(
+                        {
+                            "category": "courses",
+                            "record_id": row["id"],
+                            "course_code": row["course_code"],
+                            "term": row["term"],
+                            "attempt": row["attempt"],
+                            "version": row["version"],
+                            "source_row_id": row["source_row_id"],
+                            "status": status,
+                            "pass_rule_id": pass_rule,
+                        }
+                    )
+                if statuses and "未知" not in statuses:
+                    value = statuses.count("通过") / len(statuses)
+                else:
+                    missing = "课程记录缺失或存在通过状态未知"
+
+            normalized = (
+                None
+                if value is None
+                else min(
+                    1.0,
+                    max(
+                        0.0,
+                        (value - metric["minimum"])
+                        / (metric["maximum"] - metric["minimum"]),
+                    ),
+                )
+            )
+            result.append(
+                {
+                    "feature": feature,
+                    "value": value,
+                    "normalized": normalized,
+                    "weight": metric["weight"],
+                    "evidence": evidence,
+                    "missing": missing if value is None else None,
+                }
+            )
+        # The digest covers only semantic data identity (which records and
+        # versions produced which values). Presentation-only evidence fields
+        # may evolve without marking every stored snapshot stale.
+        stable = [
+            {
+                "feature": v["feature"],
+                "value": v["value"],
+                "normalized": v["normalized"],
+                "weight": v["weight"],
+                "records": [
+                    {
+                        "category": e["category"],
+                        "record_id": e["record_id"],
+                        "version": e["version"],
+                    }
+                    for e in v["evidence"]
+                ],
+                **(
+                    {"citations": [e.get("citation") for e in v["evidence"]]}
+                    if v["feature"] == "latest_citation_count"
+                    else {}
+                ),
+            }
+            for v in result
+        ]
+        digest = hashlib.sha256(
+            json.dumps(stable, sort_keys=True, allow_nan=False).encode()
+        ).hexdigest()
+        return result, digest
+
+    def load_snapshot(db: Any, actor: int, ident: int, export: bool = False, *, output_index: OutputIndex | None = None) -> dict[str, Any]:
+        saved = db.execute(
+            "SELECT * FROM evaluation_snapshots WHERE id=?", (ident,)
+        ).fetchone()
+        if saved is None:
+            raise HTTPException(404, "评分快照不存在")
+        rule = db.execute(
+            "SELECT * FROM evaluation_rules WHERE id=?", (saved["rule_id"],)
+        ).fetchone()
+        config = json.loads(rule["config"])
+        if export:
+            for category in {"basic", "talent_evaluation"} | {
+                SOURCE_CATEGORY[m["feature"]] for m in config["metrics"]
+            }:
+                if not allowed(db, actor, category, "export", config["college"], config["major"]):
+                    deny(db, actor, str(ident), "评价或指标来源导出授权不足")
+        _, digest = inputs(
+            db, actor, saved["student_id"], config, output_index
+        )
+        result = json.loads(saved["result"])
+        return {
+            "id": ident,
+            **result,
+            "band": simulation_band(result["total"], [
+                dimension["normalized"]
+                for dimension in result.get("ahp", {}).get("dimensions", [])
+                if dimension["normalized"] is not None
+            ]),
+            "family_id": rule["family_id"],
+            "stale": digest != saved["data_digest"],
+            "rule_currently_enabled": bool(rule["enabled"]),
+        }
+
+    @app.post("/api/evaluation-snapshots")
+    def score(body: ScoreInput, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            if body.rule_id is None:
+                student = db.execute("SELECT college,major FROM students WHERE id=? AND active=1", (body.student_id,)).fetchone()
+                if student is None or not student_allowed(db, actor["id"], body.student_id):
+                    deny(db, actor["id"], str(body.student_id), "学生当前范围不可访问")
+                rule = db.execute(
+                    """SELECT * FROM evaluation_rules WHERE enabled=1
+                    AND json_extract(config,'$.college')=? AND json_extract(config,'$.major')=?
+                    AND (COALESCE(json_extract(config,'$.builtin'),0)=0 OR json_type(config,'$.ahp')='object')
+                    ORDER BY COALESCE(json_extract(config,'$.builtin'),0), id DESC LIMIT 1""",
+                    (student["college"], student["major"]),
+                ).fetchone()
+                config = json.loads(rule["config"]) if rule else builtin_evaluation(student["college"], student["major"])
+            else:
+                rule = db.execute("SELECT * FROM evaluation_rules WHERE id=?", (body.rule_id,)).fetchone()
+                if rule is None:
+                    raise HTTPException(404, "规则不存在")
+                config = json.loads(rule["config"])
+            authorize(db, actor["id"], config, "analyze")
+            if rule is not None and not rule["enabled"]:
+                raise HTTPException(409, "规则尚未启用")
+            values, digest = inputs(db, actor["id"], body.student_id, config)
+            if rule is None:
+                family = db.execute("SELECT COALESCE(MAX(family_id),0)+1 FROM evaluation_rules").fetchone()[0]
+                cursor = db.execute(
+                    """INSERT INTO evaluation_rules(family_id,version,config,enabled,confirmed_by,basis,created_by,created_at,enabled_at)
+                    VALUES(?,1,?,1,'系统内置','仅供模拟研究',?,?,?)""",
+                    (family, json.dumps(config), actor["id"], int(time.time()), int(time.time())),
+                )
+                rule = db.execute("SELECT * FROM evaluation_rules WHERE id=?", (cursor.lastrowid,)).fetchone()
+            max_weight = max(v["weight"] for v in values)
+            total = (
+                None
+                if any(v["missing"] for v in values)
+                else sum(v["normalized"] * (v["weight"] / max_weight) for v in values)
+                / sum(v["weight"] / max_weight for v in values)
+                * 100
+            )
+            now = int(time.time())
+            result = {
+                "mode": config["mode"],
+                "notice": "模拟演示，不构成正式人才识别",
+                "student_id": body.student_id,
+                "rule_id": rule["id"],
+                "rule_name": config["name"],
+                "family_id": rule["family_id"],
+                "rule_version": rule["version"],
+                "scope": {"college": config["college"], "major": config["major"]},
+                "as_of": now,
+                "inputs": values,
+                "total": total,
+                "data_digest": digest,
+            }
+            if ahp := config.get("ahp"):
+                by_feature = {value["feature"]: value for value in values}
+                dimensions = []
+                for dimension in ahp["dimensions"]:
+                    members = [by_feature[feature] for feature in dimension["features"]]
+                    normalized = (
+                        None if any(member["missing"] for member in members)
+                        else sum(member["normalized"] for member in members) / len(members)
+                    )
+                    dimensions.append({**dimension, "normalized": normalized})
+                result["ahp"] = {**ahp, "dimensions": dimensions}
+            result["band"] = simulation_band(total, [
+                dimension["normalized"] for dimension in result.get("ahp", {}).get("dimensions", [])
+                if dimension["normalized"] is not None
+            ])
+            cursor = db.execute(
+                "INSERT INTO evaluation_snapshots(student_id,rule_id,result,data_digest,created_by,created_at) VALUES(?,?,?,?,?,?)",
+                (
+                    body.student_id,
+                    rule["id"],
+                    json.dumps(result, allow_nan=False),
+                    digest,
+                    actor["id"],
+                    now,
+                ),
+            )
+            audit(
+                db, actor["id"], "evaluation.score", str(cursor.lastrowid), "simulation"
+            )
+            db.commit()
+            return {"id": cursor.lastrowid, **result, "signals": simulation_signals(values), "stale": False}
+
+    def dashboard_data(db: Any, actor: int) -> dict[str, Any]:
+        items = []
+        output_index = OutputIndex()
+        for row in db.execute(
+            "SELECT e.id,e.rule_id,st.research_id,st.college,st.major,st.entry_year "
+            "FROM evaluation_snapshots e JOIN students st ON st.id=e.student_id "
+            "WHERE st.active=1 AND e.id=(SELECT MAX(id) FROM evaluation_snapshots WHERE student_id=e.student_id)"
+        ).fetchall():
+            try:
+                result = load_snapshot(db, actor, row["id"], output_index=output_index)
+            except HTTPException as exc:
+                if exc.status_code == 403:
+                    continue
+                raise
+            if result["mode"] != "simulation":
+                continue
+            current_score = not result["stale"] and result["rule_currently_enabled"]
+            items.append({
+                **dict(row), "rule_version": result["rule_version"], "as_of": result["as_of"],
+                "total": result["total"] if current_score else None,
+                "current": current_score,
+                "band": result["band"] if current_score else None,
+            })
+        audit(db, actor, "evaluation.dashboard", "simulation")
+        db.commit()
+        benchmarks = {}
+        for rule_id in {row["rule_id"] for row in items}:
+            scores = [row["total"] for row in items if row["rule_id"] == rule_id and row["total"] is not None]
+            benchmarks[rule_id] = {"count": len(scores), "percentiles": simulation_percentiles(scores)}
+        roster: dict[tuple[str, str], dict[int, int]] = {}
+        for student in db.execute("SELECT id,college,major,entry_year FROM students WHERE active=1"):
+            college, major = student["college"], student["major"]
+            if student_allowed(db, actor, student["id"]) and allowed(db, actor, "basic", "view", college, major):
+                counts = roster.setdefault((college, major), {})
+                year = student["entry_year"]
+                counts[year] = counts.get(year, 0) + 1
+        trends: dict[int, list[dict[str, Any]]] = {}
+        for rule_id in benchmarks:
+            scored = [row for row in items if row["rule_id"] == rule_id]
+            scope = (scored[0]["college"], scored[0]["major"])
+            year_rows = []
+            for year, enrolled in sorted(roster.get(scope, {}).items()):
+                valid = [row for row in scored if row["entry_year"] == year and row["total"] is not None]
+                potential = sum(row["band"] == "拔尖潜力（模拟分数段）" for row in valid)
+                specialist = sum(row["band"] == "偏科特长型（模拟分数段）" for row in valid)
+                year_rows.append({
+                    "entry_year": year, "enrolled": enrolled, "scored": len(valid),
+                    "potential": potential, "specialist": specialist,
+                    "potential_share": round(potential * 100 / len(valid), 2) if valid else None,
+                    "specialist_share": round(specialist * 100 / len(valid), 2) if valid else None,
+                })
+            trends[rule_id] = year_rows
+        return {"items": items, **({"cohort_trends": trends} if trends else {}), **({"benchmarks": benchmarks} if benchmarks else {})}
+
+    @app.get("/api/evaluation-snapshots/dashboard")
+    def dashboard(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            return dashboard_data(db, actor["id"])
+
+    def rolling_data(db: Any, actor: int, rule_id: int, benchmark_year: int) -> dict[str, Any]:
+        points = []
+        for row in db.execute(
+            """WITH ranked AS (
+                SELECT e.id, CAST(strftime('%Y',e.created_at,'unixepoch','+8 hours') AS INTEGER) AS year,
+                       ROW_NUMBER() OVER (PARTITION BY e.student_id ORDER BY e.created_at DESC,e.id DESC) AS position
+                FROM evaluation_snapshots e JOIN students s ON s.id=e.student_id
+                WHERE e.rule_id=? AND s.active=1 AND
+                      date(e.created_at,'unixepoch','+8 hours')>=? AND date(e.created_at,'unixepoch','+8 hours')<?
+            ) SELECT id,year FROM ranked WHERE position=1""",
+            (rule_id, f"{benchmark_year - 5}-01-01", f"{benchmark_year}-01-01"),
+        ):
+            try:
+                result = load_snapshot(db, actor, row["id"])
+            except HTTPException as exc:
+                if exc.status_code == 403:
+                    continue
+                raise
+            if result["mode"] == "simulation" and not result["stale"] and result["rule_currently_enabled"] and result["total"] is not None:
+                points.append((row["year"], result["total"]))
+        audit(db, actor, "evaluation.rolling_benchmark", f"{rule_id}/{benchmark_year}")
+        return rolling_summary(benchmark_year, points)
+
+    @app.get("/api/evaluation-snapshots/rolling-benchmark")
+    def rolling_benchmark(
+        request: Request, rule_id: int, benchmark_year: int = Query(ge=1905, le=2100),
+        synthetic_history: bool = False,
+    ) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            if synthetic_history:
+                audit(db, actor["id"], "evaluation.rolling_benchmark", "synthetic-history-v1")
+                return synthetic_rolling_benchmark(benchmark_year)
+            return rolling_data(db, actor["id"], rule_id, benchmark_year)
+
+    def screening(db: Any, actor: int, student_id: int) -> list[dict[str, str]]:
+        student = db.execute(
+            "SELECT id,college,major,entry_year,payload FROM students WHERE id=?", (student_id,)
+        ).fetchone()
+        payload = json.loads(student["payload"])
+        state = payload.get("学籍状态")
+        mobility = payload.get("学籍异动类型")
+        enrollment = "未通过" if state in {"退学", "休学"} else "通过" if state == "正常" and not mobility else "待核查"
+        credits = {"name": "学分进度", "status": "待核查", "reason": "缺少课程查看或分析权限"}
+        if all(allowed(db, actor, "courses", op, student["college"], student["major"])
+               for op in ("view", "analyze")):
+            scope = Scope(college=student["college"], major=student["major"], student_id=student_id)
+            try:
+                rows, _, rules, _, requirements = sources(db, scope, actor)
+            except HTTPException as exc:
+                if exc.status_code != 403:
+                    raise
+            else:
+                evidence = [
+                    {**row, "status": outcome(row["payload"], rules)[0]}
+                    for row in rows
+                ]
+                progress = credit_progress(evidence, requirements, scope)
+                if progress["students"]:
+                    percentage = progress["students"][0]["progress_percent"]
+                    credits.update(status="通过" if percentage >= 100 else "未通过",
+                                   reason=f"已完成培养要求总学分的 {percentage:.2f}%")
+                else:
+                    credits["reason"] = "缺少可比较条件：" + "、".join(progress["missing_conditions"])
+        return [
+            credits,
+            {"name": "学籍状态", "status": enrollment,
+             "reason": f"登记状态：{state or '缺失'}" + (f"；异动：{mobility}" if mobility else "")},
+            course_rank_screening(db, actor, student, str(payload.get("研究方向") or "").strip()),
+        ]
+
+    @app.get("/api/evaluation-snapshots/{ident}")
+    def snapshot(ident: int, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            result = load_snapshot(db, actor["id"], ident)
+            result["signals"] = simulation_signals(result["inputs"])
+            result["screening"] = screening(db, actor["id"], result["student_id"])
+            audit(db, actor["id"], "evaluation.read", str(ident))
+            db.commit()
+            return result
+
+    @app.get("/api/evaluation-snapshots/{ident}/cluster-demo")
+    def cluster_demo(ident: int, request: Request, model_version: str = "synthetic-kmeans-v1") -> dict[str, Any]:
+        from aqp.simulation_model_artifacts import load_or_train
+        from aqp.student_clustering_demo import (
+            STUDENT_MODEL_VERSIONS,
+            cluster_artifact,
+            cluster_student_demo,
+        )
+
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            result = load_snapshot(db, actor["id"], ident)
+            if model_version not in STUDENT_MODEL_VERSIONS:
+                raise HTTPException(422, "未知的学生分群模型版本")
+            artifact, trained_at = load_or_train(db, model_version, cluster_artifact)
+            audit(db, actor["id"], "evaluation.cluster_demo", f"{ident}/{model_version}")
+            return {**cluster_student_demo(result, model_version, artifact), "trained_at": trained_at}
+
+    @app.get("/api/evaluation-snapshots/{ident}/six-signal-trial")
+    def signal_trial(ident: int, request: Request) -> dict[str, Any]:
+        from aqp.cultivation_models import student_signals
+        from aqp.milestones import scope as milestone_scope
+
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            result = load_snapshot(db, actor["id"], ident)
+            if result["stale"] or not result["rule_currently_enabled"]:
+                raise HTTPException(409, "评分来源已变化或规则已停用，请重新生成快照")
+            current_signals = student_signals(db, actor["id"], result["student_id"])
+            audit(db, actor["id"], "evaluation.six_signal_trial", str(ident))
+            trial = six_signal_trial(result["inputs"], current_signals)
+            topic_evidence = []
+            for trend in current_signals.get("milestone_trends", []):
+                if trend["label"] != "选题":
+                    continue
+                for observation in trend["observations"]:
+                    for record_id in observation["record_ids"]:
+                        revisions = []
+                        for row in db.execute(
+                            """SELECT version,before_payload,after_payload FROM record_revisions
+                               WHERE category='topic' AND record_id=? AND operation='correct' ORDER BY version""",
+                            (record_id,),
+                        ):
+                            before, after = json.loads(row["before_payload"]), json.loads(row["after_payload"])
+                            if not all(milestone_scope(db, actor["id"], op, payload, "topic")
+                                       for op in ("view", "analyze") for payload in (before, after)):
+                                continue
+                            if before.get("选题标题") != after.get("选题标题"):
+                                revisions.append(row["version"])
+                        topic_evidence.append({"record_id": record_id, "title_revisions": revisions})
+            checks = screening(db, actor["id"], result["student_id"])
+            evidence_updates = []
+            categories = {
+                "research_paper_count": ("research_outputs", "发表日期"),
+                "patent_count": ("patents_outputs", "申请日期"),
+                "award_count": ("awards_outputs", "获奖日期"),
+                "conference_count": ("conferences_outputs", "会议日期"),
+            }
+            marks = {
+                entry["label"]: entry["observations"][-1]["date"]
+                for entry in current_signals.get("milestone_trends", []) if entry["observations"]
+            }
+            seen = set()
+            for metric in result["inputs"]:
+                if metric["feature"] not in categories:
+                    continue
+                table, date_key = categories[metric["feature"]]
+                for item in metric["evidence"]:
+                    key = (table, item["record_id"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    record = db.execute(f"SELECT payload FROM {table} WHERE id=?", (item["record_id"],)).fetchone()
+                    if not record:
+                        continue
+                    details = json.loads(record["payload"]).get("details", {})
+                    when = details.get(date_key)
+                    facts = []
+                    if when and marks.get("选题") and marks.get("中期") and marks["选题"] < when <= marks["中期"]:
+                        facts.append("选题至中期新增成果")
+                    if table == "conferences_outputs" and details.get("会议范围") == "国际" and details.get("报告类型") == "口头报告":
+                        facts.append("国际会议口头报告")
+                    if table == "awards_outputs" and details.get("资源类型") in ("奖学金", "人才项目"):
+                        facts.append(details["资源类型"])
+                    if table == "research_outputs":
+                        dates = db.execute(
+                            """SELECT snapshot_date,count,version FROM research_citations c
+                               WHERE output_id=? AND version=(SELECT MAX(v.version) FROM research_citations v
+                               WHERE v.output_id=c.output_id AND v.snapshot_date=c.snapshot_date)
+                               ORDER BY snapshot_date""", (item["record_id"],),
+                        ).fetchall()
+                        if len(dates) >= 2:
+                            first, last = dates[0], dates[-1]
+                            facts.append(f"引用变化 {last['count'] - first['count']:+d}（{first['snapshot_date']} 至 {last['snapshot_date']}）")
+                    if facts:
+                        evidence_updates.append({"title": item["title"], "facts": facts})
+            return {**trial, "screening": checks, "decision": screened_trial_decision(checks, trial),
+                    "topic_evidence": topic_evidence, "additional_evidence": evidence_updates}
+
+    @app.get("/api/evaluation-snapshots")
+    def snapshot_listing(request: Request) -> dict[str, Any]:
+        output_index = OutputIndex()
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            items = []
+            # Re-check the student and rule scope now: history never bypasses
+            # deactivation or grant changes since the snapshot was saved.
+            for row in db.execute(
+                "SELECT s.id, s.student_id, st.research_id, s.result, r.family_id "
+                "FROM evaluation_snapshots s "
+                "JOIN students st ON st.id=s.student_id AND st.active=1 "
+                "JOIN evaluation_rules r ON r.id=s.rule_id "
+                "ORDER BY s.id DESC"
+            ).fetchall():
+                result = json.loads(row["result"])
+                scope = result.get("scope") or {}
+                if not student_allowed(db, actor["id"], row["student_id"]):
+                    continue
+                if not allowed(
+                    db,
+                    actor["id"],
+                    "talent_evaluation",
+                    "view",
+                    scope.get("college", ""),
+                    scope.get("major", ""),
+                ):
+                    continue
+                try:
+                    load_snapshot(db, actor["id"], row["id"], output_index=output_index)
+                except HTTPException as exc:
+                    if exc.status_code == 403:
+                        continue
+                    raise
+                items.append(
+                    {
+                        "id": row["id"],
+                        "student_id": row["student_id"],
+                        "research_id": row["research_id"],
+                        "rule_id": result["rule_id"],
+                        "family_id": row["family_id"],
+                        "rule_version": result["rule_version"],
+                        "mode": result["mode"],
+                        "total": result["total"],
+                        "as_of": result["as_of"],
+                    }
+                )
+            audit(db, actor["id"], "evaluation.list", "snapshots")
+            db.commit()
+            return {"items": items}
+
+    @app.get("/api/evaluation-snapshots/{ident}/export")
+    def snapshot_export(ident: int, request: Request) -> Response:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            report = load_snapshot(db, actor["id"], ident, export=True)
+            audit(db, actor["id"], "evaluation.export", str(ident))
+            db.commit()
+            return excel_report(report, f"evaluation-snapshot-{ident}")
+
+    @app.post("/api/evaluation-rules")
+    def draft(body: Draft, request: Request) -> dict[str, Any]:
+        config = body.model_dump(exclude={"previous_id", "expected_version"})
+        if len({m.feature for m in body.metrics}) != len(body.metrics) or any(
+            m.maximum <= m.minimum for m in body.metrics
+        ):
+            raise HTTPException(422, "指标须唯一且归一化上限须大于下限")
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            authorize(db, actor["id"], config, "maintain")
+            family = db.execute(
+                "SELECT COALESCE(MAX(family_id),0)+1 FROM evaluation_rules"
+            ).fetchone()[0]
+            version = 1
+            if body.previous_id is not None:
+                previous = db.execute(
+                    "SELECT * FROM evaluation_rules WHERE id=?", (body.previous_id,)
+                ).fetchone()
+                if previous is None:
+                    raise HTTPException(404, "规则不存在")
+                previous_config = json.loads(previous["config"])
+                authorize(db, actor["id"], previous_config, "maintain")
+                if (
+                    previous_config["college"],
+                    previous_config["major"],
+                ) != (config["college"], config["major"]):
+                    # Activating a family version disables the whole family;
+                    # a scope change would silently retire another scope's
+                    # enabled rule.
+                    raise HTTPException(409, "修订不得改变规则范围")
+                family = previous["family_id"]
+                latest = db.execute(
+                    "SELECT MAX(version) FROM evaluation_rules WHERE family_id=?",
+                    (family,),
+                ).fetchone()[0]
+                if latest != body.expected_version or previous["version"] != latest:
+                    raise HTTPException(409, "规则版本冲突")
+                version = latest + 1
+            elif body.expected_version != 0:
+                raise HTTPException(409, "新规则版本须为0")
+            cursor = db.execute(
+                "INSERT INTO evaluation_rules(family_id,version,config,created_by,created_at) VALUES(?,?,?,?,?)",
+                (family, version, json.dumps(config), actor["id"], int(time.time())),
+            )
+            audit(
+                db, actor["id"], "evaluation.draft", str(cursor.lastrowid), "simulation"
+            )
+            db.commit()
+            return {
+                "id": cursor.lastrowid,
+                "version": version,
+                "enabled": False,
+                "config": config,
+            }
+
+    @app.post("/api/evaluation-rules/{ident}/activate")
+    def activate(ident: int, body: Activation, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            row = db.execute(
+                "SELECT * FROM evaluation_rules WHERE id=?", (ident,)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "规则不存在")
+            authorize(db, actor["id"], json.loads(row["config"]), "activate_evaluation")
+            latest = db.execute(
+                "SELECT MAX(version) FROM evaluation_rules WHERE family_id=?",
+                (row["family_id"],),
+            ).fetchone()[0]
+            if (
+                row["enabled_at"] is not None
+                or row["version"] != latest
+                or latest != body.expected_version
+            ):
+                raise HTTPException(409, "规则版本冲突或已确认")
+            db.execute(
+                "UPDATE evaluation_rules SET enabled=0 WHERE family_id=?",
+                (row["family_id"],),
+            )
+            db.execute(
+                "UPDATE evaluation_rules SET enabled=1,confirmed_by=?,basis=?,enabled_by=?,enabled_at=? WHERE id=?",
+                (body.confirmed_by, body.basis, actor["id"], int(time.time()), ident),
+            )
+            audit(
+                db,
+                actor["id"],
+                "evaluation.activate",
+                str(ident),
+                json.dumps(body.model_dump(), ensure_ascii=False),
+            )
+            db.commit()
+            return {
+                "id": ident,
+                "version": latest,
+                "mode": "simulation",
+                "enabled": True,
+                "notice": "模拟演示，不构成正式人才识别",
+            }
+
+    return load_snapshot, dashboard_data, rolling_data
+
+
+class ScoreInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    student_id: int = Field(ge=1)
+    rule_id: int | None = Field(default=None, ge=1)

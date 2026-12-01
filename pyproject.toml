@@ -1,0 +1,40 @@
+[project]
+name = "aqp-pgs"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
+    "pwdlib[argon2]>=0.2,<1",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.33",
+    "langchain-openai>=1.7.4",
+    "pypdf>=6,<7",
+    "scipy>=1.18.1",
+    "numpy>=2.5.5",
+    "keyring>=25,<26",
+    "reportlab>=4,<5",
+    "python-docx>=1.1,<2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "httpx>=0.28,<1",
+    "mypy>=1.15,<2",
+    "ruff>=0.11,<1",
+    "types-openpyxl>=3.1.5.20261017",
+    "playwright>=1.65.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["backend/aqp"]
+
+[tool.ruff]
+target-version = "py312"
