@@ -1,7 +1,8 @@
+import { CandidateWarningBlock, CandidateWarningPortrait } from "./CandidateWarningPortrait";
 import { useEffect, useState } from "react";
 import { ThesisPortraitBlock, ThesisReviewPortrait } from "./ThesisReviewPortrait";
 
-type Portrait = ThesisPortraitBlock & {
+type Portrait = ThesisPortraitBlock & CandidateWarningBlock & {
   research_scores: { kind: string; key: string; title: string; role: string; status: string;
     base: number | null; personal: number | null; basis: string; matches: string[] }[];
   research_confirmed_points: number | null;
@@ -61,6 +62,7 @@ export function StagePortrait({ studentId }: { studentId: number }) {
         </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果</p>}
       </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       <ThesisReviewPortrait portrait={portrait} />
+      <CandidateWarningPortrait portrait={portrait} />
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;
 }

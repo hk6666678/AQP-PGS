@@ -2,6 +2,7 @@
 import sqlite3
 from typing import Any
 
+from aqp.candidate_warning import candidate_warning_portrait
 from aqp.mentor_groups import relation_allowed
 from aqp.research_scoring import research_scores
 from aqp.thesis_review import thesis_portrait
@@ -59,4 +60,5 @@ def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
             "total": stage_total,
             **thesis,
+            **candidate_warning_portrait(db, student_id, record["cycle"], record["cutoff"]),
             **research_scores(db, actor, student_id, record["cutoff"], rule, stage_total)}

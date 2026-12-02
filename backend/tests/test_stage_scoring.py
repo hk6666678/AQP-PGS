@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 
 
-def test_stage_portraits_through_student_archive(tmp_path):
+def test_stage_portraits_through_student_archive(tmp_path: Path) -> None:
     database = tmp_path / "aqp.sqlite3"
     with ZipFile(Path(__file__).resolve().parents[2] / "demo/aqp-demo.zip") as archive:
         database.write_bytes(archive.read("aqp.sqlite3"))
@@ -33,6 +33,28 @@ def test_stage_portraits_through_student_archive(tmp_path):
             assert response.status_code == 200, response.text
             portraits.append(response.json())
         first, peer, missing, complete = portraits
+        assert first["candidate_mode"] == first["warning_mode"] == "simulation"
+        assert first["candidate_recommended"] is True
+        assert set(first["candidate_models"]) == {"decision_tree", "neural_network"}
+        assert first["candidate_evidence"]["progress_score"] == 80
+        assert first["warning_triggered"] is True
+        assert first["warning_nodes"][0]["node"] == "中期检查"
+        assert peer["candidate_recommended"] is False
+        assert peer["warning_triggered"] is False
+        with connection(database) as db:
+            db.execute("INSERT INTO simulation_candidate_progress VALUES (73, '2024–2025', '2025-07-01', 0)")
+            db.execute("INSERT INTO simulation_warning_completions VALUES (73, '2024–2025', '中期检查', '2025-07-01')")
+            db.execute("UPDATE simulation_warning_nodes SET due_on='2025-06-30' WHERE student_id=73")
+        updated = client.get(url.format(73)).json()
+        assert updated["candidate_evidence"] == first["candidate_evidence"]
+        assert updated["candidate_models"] == first["candidate_models"]
+        assert updated["warning_triggered"] is False
+        with connection(database) as db:
+            db.execute("UPDATE simulation_warning_nodes SET due_on='2025-06-29' WHERE student_id=73")
+        assert client.get(url.format(73)).json()["warning_triggered"] is True
+        with connection(database) as db:
+            db.execute("UPDATE simulation_warning_completions SET recorded_on='2025-06-30' WHERE student_id=73")
+        assert client.get(url.format(73)).json()["warning_triggered"] is False
         papers = {row["key"]: row for row in first["research_scores"]}
         assert papers["rp-23501001-01"]["base"] == 8
         assert len(papers["rp-23501001-01"]["matches"]) == 2
@@ -83,7 +105,7 @@ def test_stage_portraits_through_student_archive(tmp_path):
         assert client.get(url.format(73)).status_code == 403
 
 
-def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
+def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -> None:
     database = tmp_path / "aqp.sqlite3"
     with ZipFile(Path(__file__).resolve().parents[2] / "demo/aqp-demo.zip") as archive:
         database.write_bytes(archive.read("aqp.sqlite3"))
@@ -127,6 +149,11 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
             expect(portrait.get_by_role("cell", name="已受理", exact=True)).to_be_visible()
             expect(portrait.get_by_role("heading", name="学位论文评阅 · 模拟口径")).to_be_visible()
             expect(portrait.get_by_text("学位论文评阅状态：本阶段不适用（权重 0%）")).to_be_visible()
+
+            expect(portrait.get_by_role("heading", name="拔尖候选 · 模拟口径")).to_be_visible()
+            expect(portrait.get_by_text("建议列为候选", exact=True)).to_be_visible()
+            expect(portrait.get_by_role("heading", name="培养进度预警 · 模拟口径")).to_be_visible()
+            expect(portrait.get_by_text("中期检查 · 截止 2025-06-20 · 逾期未完成")).to_be_visible()
 
             select.select_option("74")
             expect(portrait.get_by_text("计入科研后的综合试算 69.4")).to_be_visible()
