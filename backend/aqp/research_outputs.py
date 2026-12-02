@@ -930,7 +930,16 @@ def register_research_outputs(
                             if label in optional_labels and label not in imported_labels
                         }
                         if preserved:
-                            payload["details"] = {**payload.get("details", {}), **preserved}
+                            merged = {**payload.get("details", {}), **preserved}
+                            if category == "patents":
+                                known_dates = [
+                                    merged[field]
+                                    for field in ("申请日期", "受理日期", "授权日期")
+                                    if merged.get(field)
+                                ]
+                                if known_dates != sorted(known_dates):
+                                    raise HTTPException(422, "模板版本、字段或参与者次序无效")
+                            payload["details"] = merged
                 items.append(
                     {
                         "business_key": key,

@@ -75,18 +75,53 @@ def test_imported_evidence_scores_through_the_portrait(tmp_path):
         assert (items["TEST-PATENT"]["base"], items["TEST-PATENT"]["personal"]) == (6, 3)
 
         for row in rows:
-            row.update({"发表日期": "2024-06-30", "发表年份": "2024", "共一署名依据": ""})
+            row.update({"发表日期": "2024-06-30", "发表年份": "2024", "共一署名依据": "", "ISSN": "00000019"})
         submit_outputs(client, csrf, "research-outputs", rows)
         output = portrait()[1]["test-paper"]
         assert output["base"] == 8
         assert output["personal"] is None and output["status"] == "共一依据待补"
+        # First author still scores even when co-first proof is missing for second author
+        first_items = {r["key"]: r for r in client.get("/api/students/73/stage-evaluation").json()["research_scores"]}
+        assert first_items["test-paper"]["personal"] == 8
+
+        # Missing journal info in an uncatalogued year must classify as 待人工匹配 first
+        for row in rows:
+            row.update({"发表日期": "2023-10-01", "发表年份": "2023", "ISSN": "", "期刊名称": ""})
+        submit_outputs(client, csrf, "research-outputs", rows)
+        assert portrait()[1]["test-paper"]["status"] == "待人工匹配"
+
+        for row in rows:
+            row.update({"发表日期": "", "发表年份": "2025", "ISSN": "0000-0019", "共一署名依据": "正式署名页第1页"})
+        submit_outputs(client, csrf, "research-outputs", rows)
+        output = portrait()[1]["test-paper"]
+        assert (output["status"], output["base"], output["personal"]) == ("发表日期待核", None, None)
+
+        # Third author uses rank-3 factor (0.25) from simulation_authorship_factors
+        third = {**affiliation, "学号": "22501002", "姓名": "林一帆", "作者次序": 3, "参与角色": "第三作者"}
+        dated_rows = [{**row, "发表日期": "2024-06-30", "发表年份": "2024"} for row in rows] + [
+            {**paper, **third, "发表日期": "2024-06-30", "发表年份": "2024"}
+        ]
+        submit_outputs(client, csrf, "research-outputs", dated_rows)
+        rank3_items = {r["key"]: r for r in client.get("/api/students/50/stage-evaluation").json()["research_scores"]}
+        assert (rank3_items["test-paper"]["base"], rank3_items["test-paper"]["personal"]) == (8, 2)
 
         for row in rows:
             row.update({"发表日期": "2025-07-01", "发表年份": "2025"})
         submit_outputs(client, csrf, "research-outputs", rows)
-        submit_outputs(client, csrf, "patents", [{**patent, "授权日期": "2025-07-01"}])
+        submit_outputs(client, csrf, "patents", [
+            {**patent, "授权日期": "2025-07-01"},
+            {**second, "申请号": "TEST-UNACCEPTED", "专利名称": "未受理发明", "参与角色": "发明人",
+             "专利类型": "发明", "申请日期": "2024-12-01"},
+            {**second, "申请号": "TEST-PRE-ENROLL", "专利名称": "入学前授权发明", "参与角色": "发明人",
+             "专利类型": "发明", "申请日期": "2022-05-01", "受理日期": "2022-06-01", "授权日期": "2022-12-01"},
+            {**second, "申请号": "TEST-UTILITY", "专利名称": "合成实用新型", "参与角色": "发明人",
+             "专利类型": "实用新型", "申请日期": "2024-12-01", "受理日期": "2025-01-01", "授权日期": "2025-06-30"},
+        ])
         _, items = portrait()
         assert "test-paper" not in items
+        assert "TEST-UNACCEPTED" not in items
+        assert "TEST-PRE-ENROLL" not in items
+        assert "TEST-UTILITY" not in items
         assert (items["TEST-PATENT"]["status"], items["TEST-PATENT"]["personal"]) == ("已受理", 0)
 
         with connection(database) as db:

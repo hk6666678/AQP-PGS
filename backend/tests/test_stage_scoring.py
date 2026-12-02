@@ -1,11 +1,16 @@
-"""Public stage portrait in the bundled synthetic student archive."""
+"""Public stage portrait and browser rendering over the bundled synthetic student archive."""
+import socket
+import threading
+import time
 from pathlib import Path
 from zipfile import ZipFile
 
+import uvicorn
 from aqp.accounts import create_user
 from aqp.app import create_app
 from aqp.store import connection, migrate
 from fastapi.testclient import TestClient
+from playwright.sync_api import expect, sync_playwright
 
 
 def test_stage_portraits_through_student_archive(tmp_path):
@@ -53,6 +58,15 @@ def test_stage_portraits_through_student_archive(tmp_path):
         assert complete["total"] == 85
         assert client.get(url.format(73), params={"mode": "official"}).status_code == 422
         with connection(database) as db:
+            db.execute("UPDATE simulation_research_rules SET stage_version='other-stage-v1'")
+        unconfigured = client.get(url.format(73))
+        assert unconfigured.status_code == 200
+        assert unconfigured.json()["total"] == 82
+        assert unconfigured.json()["research_version"] is None
+        assert unconfigured.json()["research_weighted_total"] is None
+        with connection(database) as db:
+            db.execute("UPDATE simulation_research_rules SET stage_version='stage-demo-v1'")
+        with connection(database) as db:
             db.execute("UPDATE users SET school_full=0 WHERE id=?", (admin,))
         assert client.get(url.format(73)).status_code == 403
         with connection(database) as db:
@@ -67,3 +81,65 @@ def test_stage_portraits_through_student_archive(tmp_path):
         with connection(database) as db:
             db.execute("UPDATE research_groups SET major='外部专业' WHERE group_number='RG101'")
         assert client.get(url.format(73)).status_code == 403
+
+
+def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
+    database = tmp_path / "aqp.sqlite3"
+    with ZipFile(Path(__file__).resolve().parents[2] / "demo/aqp-demo.zip") as archive:
+        database.write_bytes(archive.read("aqp.sqlite3"))
+    migrate(database)
+    with connection(database) as db:
+        admin = create_user(db, "stage-browser", "Synthetic-stage-pass1!", ["platform_admin"])
+        db.execute("UPDATE users SET school_full=1,school_view=1 WHERE id=?", (admin,))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(database), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15
+        while not server.started:
+            if time.monotonic() > deadline:
+                raise RuntimeError("fixture server timeout")
+            time.sleep(0.05)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{port}")
+            page.get_by_label("用户名", exact=True).fill("stage-browser")
+            page.get_by_label("密码", exact=True).fill("Synthetic-stage-pass1!")
+            page.get_by_role("button", name="登录平台").click()
+            expect(page.get_by_role("heading", name="Agent 智能问答")).to_be_visible()
+
+            page.get_by_role("button", name="拔尖人才模拟评价", exact=True).click()
+            select = page.get_by_label("学生研究编号", exact=True)
+            select.select_option("73")
+            portrait = page.get_by_role("region", name="阶段评分与个人画像")
+            expect(portrait.get_by_text("阶段综合分 82 · 规则版本 stage-demo-v1")).to_be_visible()
+            expect(portrait.get_by_text("可见成果已核定小计 22 分 · research-demo-v1")).to_be_visible()
+            expect(portrait.get_by_text("目录命中 · 模拟 SCI 目录 8分、模拟核心目录 6分").first).to_be_visible()
+            expect(portrait.get_by_role("cell", name="待人工匹配", exact=True)).to_be_visible()
+            expect(portrait.get_by_role("cell", name="确认未收录", exact=True)).to_be_visible()
+            expect(portrait.get_by_role("cell", name="已授权", exact=True)).to_be_visible()
+            expect(portrait.get_by_role("cell", name="已受理", exact=True)).to_be_visible()
+
+            select.select_option("74")
+            expect(portrait.get_by_text("计入科研后的综合试算 69.4")).to_be_visible()
+            expect(portrait.get_by_role("row", name="模拟合著论文：联合实验 论文 · stage-demo-shared 第2位 · 第二作者 已计分 8 4 2024 · 模拟信息研究 · 采用 模拟 SCI 目录 8分 · 署名折算 0.5 倍 目录命中 · 模拟 SCI 目录 8分、模拟核心目录 6分")).to_be_visible()
+
+            select.select_option("49")
+            expect(portrait.get_by_role("cell", name="目录待补齐", exact=True).first).to_be_visible()
+
+            page.get_by_role("button", name="基础导入与学生档案", exact=True).click()
+            page.get_by_label("查找学生档案", exact=True).fill("陈知夏")
+            page.get_by_role("button", name="查找学生", exact=True).click()
+            page.get_by_role("row").filter(has_text="陈知夏").get_by_role("button", name="查看来源").click()
+            archive_portrait = page.get_by_role("region", name="阶段评分与个人画像")
+            expect(archive_portrait.get_by_text("可见成果已核定小计 22 分 · research-demo-v1")).to_be_visible()
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

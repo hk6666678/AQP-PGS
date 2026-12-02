@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 type Portrait = {
   research_scores: { kind: string; key: string; title: string; role: string; status: string;
     base: number | null; personal: number | null; basis: string; matches: string[] }[];
-  research_confirmed_points: number;
+  research_confirmed_points: number | null;
   research_weighted_total: number | null;
-  research_version: string; research_cap: number; research_weight: number;
+  research_version: string | null; research_cap: number | null; research_weight: number | null;
   research_restricted: string[];
   cycle: string;
   stage: string;
@@ -40,23 +40,25 @@ export function StagePortrait({ studentId }: { studentId: number }) {
     {error ? <p role="alert">{error}</p> : portrait ? <>
       <p>模拟试算 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
       <p>阶段综合分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
-      <table><thead><tr>{["分项", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>{["分项", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{portrait.items.map(item => <tr key={item.name}>
           <td>{item.name}</td><td>{item.score ?? "—"}</td><td>{item.weight}%</td>
           <td>{item.status}</td><td>{item.weight ? item.basis : "—"}</td>
         </tr>)}</tbody>
-      </table>
+      </table></div></div>
       <h4>科研成果计分 · 模拟口径</h4>
-      <p>可见成果已核定小计 {portrait.research_confirmed_points} 分 · {portrait.research_version}</p>
-      <p>计入科研后的综合试算 {portrait.research_weighted_total ?? "暂缓出分"} · 阶段分占 {100 - portrait.research_weight}% ，科研占 {portrait.research_weight}%（上限 {portrait.research_cap} 分）</p>
-      {portrait.research_restricted.length > 0 && <p>{portrait.research_restricted.join("、")}评分查看权限不足</p>}
-      {portrait.research_scores.length > 0 && <table><thead><tr>
-        {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
-      </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
-        <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
-        <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
-        <td>{row.basis}{row.matches.length > 0 && <div>目录命中 · {row.matches.join("、")}</div>}</td>
-      </tr>)}</tbody></table>}
+      {portrait.research_version !== null && portrait.research_weight !== null && portrait.research_cap !== null ? <>
+        <p>可见成果已核定小计 {portrait.research_confirmed_points} 分 · {portrait.research_version}</p>
+        <p>计入科研后的综合试算 {portrait.research_weighted_total ?? "暂缓出分"} · 阶段分占 {100 - portrait.research_weight}% ，科研占 {portrait.research_weight}%（上限 {portrait.research_cap} 分）</p>
+        {portrait.research_restricted.length > 0 ? <p>{portrait.research_restricted.join("、")}评分查看权限不足</p> : null}
+        {portrait.research_scores.length > 0 ? <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>
+          {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
+        </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
+          <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
+          <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
+          <td>{row.basis}{row.matches.length > 0 ? <div>目录命中 · {row.matches.join("、")}</div> : null}</td>
+        </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果</p>}
+      </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;
 }
