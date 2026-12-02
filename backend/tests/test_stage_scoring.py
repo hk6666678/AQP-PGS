@@ -57,7 +57,11 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
             "model": "qwen3.8-max-0902", "external_authorized": True, "allowed_purposes": ["review"],
         }
         assert client.put("/api/model/config", headers=headers, json=config).status_code == 200
+        monkeypatch.delenv("AQP_BAILIAN_AGENT_DB", raising=False)
         assert client.post(explanation_url, headers=headers).status_code == 403
+        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database.resolve()))
+        assert client.post(explanation_url, headers=headers).json()["review_explanation"] == "两项模拟结果采用不同判定依据。"
+        monkeypatch.delenv("AQP_BAILIAN_AGENT_DB", raising=False)
         config.update(endpoint="http://127.0.0.1:1234/v1", expected_version=version + 1)
         assert client.put("/api/model/config", headers=headers, json=config).status_code == 200
         explanation = client.post(explanation_url, headers=headers)
