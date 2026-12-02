@@ -1,4 +1,5 @@
 """Public stage portrait and browser rendering over the bundled synthetic student archive."""
+import json
 import socket
 import threading
 import time
@@ -36,6 +37,14 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
             assert response.status_code == 200, response.text
             portraits.append(response.json())
         first, peer, missing, complete = portraits
+        for portrait, tier in zip(
+            portraits, ("普通学生", "普通学生", None, "普通学生"), strict=True
+        ):
+            comparison = portrait["review_comparison"]
+            assert portrait["score_tier"] == comparison["rule_tier"] == tier
+            assert comparison["rule_threshold"] == 90
+            assert comparison["rule_pass_threshold"] == 60
+            assert comparison["rule_recommended"] is (False if tier else None)
         assert first["review_comparison"]["status"] == "存在分歧"
         assert first["review_comparison"]["candidate_evidence"]["progress_score"] == 80
         assert missing["review_comparison"]["status"] == "原因待核"
@@ -46,6 +55,18 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
         def explain(config: object, prompt: str) -> str:
             assert "progress_score" in prompt and "stage-admin" not in prompt and "陈知夏" not in prompt
             assert "journal_scoring" in prompt and "rp-23501001" not in prompt and "结合培养进展复核" not in prompt
+            assert "23501001" not in prompt and "已补充复核依据" not in prompt
+            instructions, raw_facts = prompt.rsplit("\n", 1)
+            for heading in ("1. 综合定档：", "2. 优势表现：", "3. 待提升与复核建议："):
+                assert heading in instructions
+            facts = json.loads(raw_facts)
+            assert facts["comparison"] == {
+                "rule_total": 82, "rule_tier": "普通学生", "rule_threshold": 90,
+                "rule_pass_threshold": 60, "candidate_recommended": True,
+                "status": "存在分歧", "progress_score": 80,
+            }
+            assert facts["overdue_nodes"] == ["中期检查"]
+            assert facts["research_confirmed_points"] == 22
             return "两项模拟结果采用不同判定依据。"
 
         monkeypatch.setattr("aqp.model_connection.default_runner", explain)
@@ -78,6 +99,7 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
         assert history[0]["reviewer"] == "stage-admin" and history[0]["reviewed_at"]
         assert history[0]["snapshot"]["comparison"] == first["review_comparison"]
         assert client.get(url.format(74)).json()["review_history"] == []
+        assert client.post(explanation_url, headers=headers).status_code == 200
         assert first["candidate_mode"] == first["warning_mode"] == "simulation"
         assert first["candidate_recommended"] is True
         assert set(first["candidate_models"]) == {"decision_tree", "neural_network"}
@@ -123,8 +145,18 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
         assert first["items"][2]["status"] == "本阶段不适用"
         assert missing["total"] is None and missing["items"][2]["status"] == "必需材料待补"
         assert complete["total"] == 85
+        for progress, total, tier in (
+            (52.5, 60, "普通学生"), (52.49, 59.99, "预警学生"), (90, 90, "拔尖学生"),
+        ):
+            with connection(database) as db:
+                db.execute("UPDATE stage_simulation_students SET progress_score=? WHERE student_id=73", (progress,))
+            scored = client.get(url.format(73)).json()
+            assert scored["total"] == total
+            assert scored["score_tier"] == scored["review_comparison"]["rule_tier"] == tier
+            assert scored["review_comparison"]["rule_recommended"] is (total >= 90)
         assert client.get(url.format(73), params={"mode": "official"}).status_code == 422
         with connection(database) as db:
+            db.execute("UPDATE stage_simulation_students SET progress_score=80 WHERE student_id=73")
             db.execute("UPDATE simulation_research_rules SET stage_version='other-stage-v1'")
         unconfigured = client.get(url.format(73))
         assert unconfigured.status_code == 200

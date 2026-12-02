@@ -19,11 +19,11 @@ from aqp.exports import excel_report
 from aqp.model_connection import invoke_model
 from aqp.research_outputs import current_participant
 from aqp.stage_expert_review import (
-    SIMULATION_CANDIDATE_THRESHOLD,
     StageReview,
     comparison_snapshot,
     review_context,
     review_history,
+    score_tier,
 )
 from aqp.stage_publication import publication_block, publish_stage_evaluation
 from aqp.stage_scoring import stage_portrait
@@ -40,7 +40,7 @@ class StagePublication(BaseModel):
 def simulation_band(total: float | None, dimensions: list[float]) -> str:
     if total is None:
         return "数据不完整"
-    if total >= SIMULATION_CANDIDATE_THRESHOLD:
+    if total >= 85:
         return "拔尖潜力（模拟分数段）"
     if total < 70:
         return "常规培养（模拟分数段）"
@@ -365,6 +365,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     )
                     result["items"] = snap.get("items", result["items"])
                 result.update(
+                    score_tier=score_tier(result["total"]),
                     review_comparison=snapshot["comparison"],
                     review_context=review_context(snapshot),
                     review_can_write=can_write and not restricted,
@@ -430,18 +431,46 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 raise HTTPException(404, "暂无阶段试算")
             snapshot = comparison_snapshot(result)
         facts = {
-            "comparison": snapshot["comparison"],
+            "stage": snapshot["stage"],
+            "comparison": {
+                **{
+                    key: snapshot["comparison"][key] for key in (
+                        "rule_total", "rule_tier", "rule_threshold", "rule_pass_threshold",
+                        "candidate_recommended", "status",
+                    )
+                },
+                "progress_score": (result["candidate_evidence"] or {}).get("progress_score"),
+            },
             "items": snapshot["items"],
+            "thesis_review": {
+                "thesis_status": result["thesis_status"],
+                "thesis_score": result["thesis_score"],
+                "items": [
+                    {key: item[key] for key in ("name", "score", "weight")}
+                    for item in result["thesis_items"]
+                ],
+            },
             "journal_scoring": [
                 {key: item[key] for key in ("role", "status", "base", "personal")}
                 for item in result["research_scores"] if item["kind"] == "论文"
             ],
-            "research_version": result["research_version"],
+            "research_confirmed_points": result["research_confirmed_points"],
+            "warning_triggered": result["warning_triggered"],
+            "overdue_nodes": [node["node"] for node in result["warning_nodes"] if node["overdue"]],
         }
         explanation = invoke_model(
             path, "review",
-            "用中文简述以下模拟口径的规则综合分、分项、期刊成果折算和分类建议。"
-            "只复述提供的事实，不推断分歧原因或学生表现；依据不足写「原因待核」。\n"
+            "你是一位经验丰富的研究生教育与评审专家。请根据以下模拟评价数据，"
+            "用温和、专业、清晰的中文为导师解读该生的阶段表现。只写三个自然段，"
+            "每段以对应的编号和标题原样开头。"
+            "严禁使用 Markdown 星号 **、井号 # 或竖线表格 |。\n"
+            "1. 综合定档：说明当前培养阶段的综合分和模拟分档。90分及以上为拔尖学生，"
+            "60分及以上且低于90分为普通学生，60分以下为预警学生。若暂缓出分，说明已知缺项。\n"
+            "2. 优势表现：结合导师组实力、培养进展、学位论文评阅分项或已核定科研成果等事实，"
+            "说明高分维度及其得分支撑。\n"
+            "3. 待提升与复核建议：指出拉低总分、待补齐或待人工匹配的项目，说明培养进度预警和逾期节点。"
+            "若规则分档与分类模型推荐存在分歧，请点明并建议专家复核。"
+            "事实未提供的信息写「原因待核」，不得编造。\n"
             + json.dumps(facts, ensure_ascii=False),
         )
         return {"review_explanation": explanation}

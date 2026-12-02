@@ -7,7 +7,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SIMULATION_CANDIDATE_THRESHOLD = 85
+SIMULATION_CANDIDATE_THRESHOLD = 90
+SIMULATION_PASS_THRESHOLD = 60
+
+
+def score_tier(total: float | None) -> str | None:
+    if total is None:
+        return None
+    if total >= SIMULATION_CANDIDATE_THRESHOLD:
+        return "拔尖学生"
+    if total >= SIMULATION_PASS_THRESHOLD:
+        return "普通学生"
+    return "预警学生"
 
 
 class StageReview(BaseModel):
@@ -34,6 +45,8 @@ def comparison_snapshot(portrait: dict[str, Any]) -> dict[str, Any]:
         "comparison": {
             "rule_total": total,
             "rule_threshold": SIMULATION_CANDIDATE_THRESHOLD,
+            "rule_pass_threshold": SIMULATION_PASS_THRESHOLD,
+            "rule_tier": score_tier(total),
             "rule_recommended": rule_candidate,
             "candidate_recommended": candidate,
             "candidate_evidence": portrait["candidate_evidence"],

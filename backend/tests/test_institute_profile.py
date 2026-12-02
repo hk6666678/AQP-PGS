@@ -41,6 +41,11 @@ def test_institute_profile_scopes_and_permissions(tmp_path: Path) -> None:
         assert middle["overlap_students"][0]["id"] == 73
         assert thesis["pending"] == {"numerator": 1, "denominator": 2}
         assert thesis["warning"] == {"numerator": 0, "denominator": 1}
+        assert thesis["tier_distribution"] == [
+            {"tier": "拔尖学生（≥90分）", "key": "top", "numerator": 0, "denominator": 1},
+            {"tier": "普通学生（60–89分）", "key": "normal", "numerator": 1, "denominator": 1},
+            {"tier": "预警学生（<60分）", "key": "warning_score", "numerator": 0, "denominator": 1},
+        ]
         response = client.get(url, params={"scope": "due"})
         assert response.status_code == 200, response.text
         thesis = next(row for row in response.json()["stages"] if row["stage"] == "论文评阅期")
@@ -48,7 +53,17 @@ def test_institute_profile_scopes_and_permissions(tmp_path: Path) -> None:
         assert thesis["missing_materials"] == 1
         assert thesis["warning"] == {"numerator": 1, "denominator": 2}
         assert thesis["score_distribution"] == [{"score": 85, "numerator": 1, "denominator": 2}]
+        assert [(row["numerator"], row["denominator"]) for row in thesis["tier_distribution"]] == [
+            (0, 2), (1, 2), (0, 2),
+        ]
         assert client.get(url, params={"scope": "invalid"}).status_code == 422
+        with connection(database) as db:
+            db.execute("UPDATE stage_simulation_students SET progress_score=90 WHERE student_id=73")
+            db.execute("UPDATE stage_simulation_students SET progress_score=50 WHERE student_id=74")
+        middle = next(row for row in client.get(url).json()["stages"] if row["stage"] == "培养中期")
+        assert [(row["numerator"], row["denominator"]) for row in middle["tier_distribution"]] == [
+            (1, 2), (0, 2), (1, 2),
+        ]
     with TestClient(create_app(database)) as client:
         assert client.post("/api/login", json={"username": "profile-mentor", "password": password}).status_code == 200
         response = client.get(url)

@@ -5,6 +5,7 @@ from collections import Counter
 from typing import Any
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.stage_expert_review import score_tier
 from aqp.stage_publication import current_publication
 from aqp.stage_scoring import stage_portrait
 
@@ -54,6 +55,7 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
         denominator = len(selected)
         pending = due - len(evaluated)
         scores = Counter(portrait["total"] for _, portrait in selected if portrait["total"] is not None)
+        tiers = Counter(score_tier(portrait["total"]) for _, portrait in selected)
         overlap = [
             {"id": student["id"], "name": student["name"]}
             for student, portrait in selected if portrait["candidate_recommended"] and portrait["warning_triggered"]
@@ -79,6 +81,14 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
             "score_distribution": [
                 {"score": score, "numerator": count, "denominator": denominator}
                 for score, count in sorted(scores.items())
+            ],
+            "tier_distribution": [
+                {"tier": label, "key": key, "numerator": tiers[tier], "denominator": denominator}
+                for tier, label, key in (
+                    ("拔尖学生", "拔尖学生（≥90分）", "top"),
+                    ("普通学生", "普通学生（60–89分）", "normal"),
+                    ("预警学生", "预警学生（<60分）", "warning_score"),
+                )
             ],
         })
     return {"mode": "simulation", "cycle": cycle, "scope": scope, "stages": stages}
