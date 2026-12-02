@@ -9,7 +9,8 @@ from aqp.thesis_review import thesis_portrait
 
 
 def stage_portrait(
-    db: sqlite3.Connection, actor: int, student_id: int, cycle: str | None = None
+    db: sqlite3.Connection, actor: int, student_id: int, cycle: str | None = None,
+    *, corrected_progress_score: float | None = None, corrected_thesis_score: float | None = None,
 ) -> dict[str, Any] | None:
     record = db.execute(
         """SELECT r.*, s.progress_score, s.thesis_score
@@ -36,14 +37,22 @@ def stage_portrait(
         if thesis["thesis_status"] == "已计分" and thesis["thesis_source"]
         else thesis["thesis_summary"]
     )
+    progress_score = record["progress_score"]
+    if corrected_progress_score is not None:
+        progress_score = corrected_progress_score
+    thesis_score = thesis["thesis_score"]
+    if corrected_thesis_score is not None and record["thesis_weight"] and not thesis["thesis_restricted"]:
+        thesis_score = corrected_thesis_score
+        thesis_basis = "发布更正"
     items = []
     total = 0.0
     complete = True
     for name, score, weight, basis in (
         ("导师组实力", group["score"] if group else None, record["mentor_weight"],
          (group["basis"] if group else None) or "待核对当期导师组认定记录"),
-        ("培养进展", record["progress_score"], record["progress_weight"], "模拟阶段评议"),
-        ("学位论文", thesis["thesis_score"], record["thesis_weight"], thesis_basis),
+        ("培养进展", progress_score, record["progress_weight"],
+         "发布更正" if corrected_progress_score is not None else "模拟阶段评议"),
+        ("学位论文", thesis_score, record["thesis_weight"], thesis_basis),
     ):
         if weight == 0:
             status = "本阶段不适用"

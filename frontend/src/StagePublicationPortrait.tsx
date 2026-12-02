@@ -66,7 +66,11 @@ export function StagePublicationPortrait({
       });
       const data = await response.json();
       if (!response.ok) {
-        setMessage(data.detail ?? "发布失败");
+        const detail: unknown = data.detail;
+        const error = Array.isArray(detail)
+          ? detail.map((entry) => typeof entry?.msg === "string" ? entry.msg : "").filter(Boolean).join("；")
+          : typeof detail === "string" ? detail : "";
+        setMessage(error || "发布失败");
         return;
       }
       onPublished(data);

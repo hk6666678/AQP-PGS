@@ -1,12 +1,14 @@
 """Stage evaluation publication and revision-based correction."""
 
 import json
+import math
 import sqlite3
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
+
+from aqp.stage_scoring import stage_portrait
 
 
 def missing_formal_rules(db: sqlite3.Connection) -> list[str]:
@@ -63,10 +65,10 @@ def current_publication(
 
 
 def publication_block(
-    db: sqlite3.Connection, student_id: int, cycle: str
+    db: sqlite3.Connection, student_id: int, cycle: str, *, restricted: bool
 ) -> dict[str, Any]:
     missing = missing_formal_rules(db)
-    history = publication_history(db, student_id, cycle)
+    history = [] if restricted else publication_history(db, student_id, cycle)
     current = next((item for item in history if item["is_current"]), None)
     return {
         "publication_caliber": current["caliber"] if current else "模拟口径",
@@ -86,7 +88,6 @@ def publish_stage_evaluation(
     reason: str,
     corrected_progress_score: float | None,
     corrected_thesis_score: float | None,
-    portrait_fn: Callable[[sqlite3.Connection, int, int, str | None], dict[str, Any] | None],
 ) -> dict[str, Any]:
     if mode == "formal":
         missing = missing_formal_rules(db)
@@ -100,20 +101,24 @@ def publish_stage_evaluation(
     if prev is not None and not reason.strip():
         raise HTTPException(422, "更正已发布评价必须填写更正原因")
 
-    if corrected_progress_score is not None:
-        db.execute(
-            "UPDATE stage_simulation_students SET progress_score=? WHERE student_id=? AND cycle=?",
-            (corrected_progress_score, student_id, cycle),
-        )
-    if corrected_thesis_score is not None:
-        db.execute(
-            "UPDATE stage_simulation_students SET thesis_score=? WHERE student_id=? AND cycle=?",
-            (corrected_thesis_score, student_id, cycle),
-        )
+    corrections = dict(prev["snapshot"].get("corrections", {})) if prev else {}
+    for field, score in (
+        ("progress_score", corrected_progress_score),
+        ("thesis_score", corrected_thesis_score),
+    ):
+        if score is not None:
+            if not math.isfinite(score) or not 0 <= score <= 100:
+                raise HTTPException(422, f"{field} 更正分必须为 0–100 之间的有限数值")
+            corrections[field] = score
 
-    portrait = portrait_fn(db, actor["id"], student_id, cycle)
+    portrait = stage_portrait(
+        db, actor["id"], student_id, cycle,
+        corrected_progress_score=corrections.get("progress_score"),
+        corrected_thesis_score=corrections.get("thesis_score"),
+    )
     if portrait is None:
         raise HTTPException(404, "暂无阶段试算")
+    portrait["corrections"] = corrections
 
     caliber = "正式口径" if mode == "formal" else "模拟口径"
     now_iso = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
@@ -157,4 +162,7 @@ def publish_stage_evaluation(
             json.dumps(diff_summary, ensure_ascii=False),
         ),
     )
-    return publication_block(db, student_id, cycle)
+    return publication_block(
+        db, student_id, cycle,
+        restricted=portrait["thesis_restricted"] or bool(portrait["research_restricted"]),
+    )

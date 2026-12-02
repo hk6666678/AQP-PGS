@@ -27,6 +27,7 @@ from aqp.stage_expert_review import (
 )
 from aqp.stage_publication import publication_block, publish_stage_evaluation
 from aqp.stage_scoring import stage_portrait
+from aqp.store import audit, connection
 
 
 class StagePublication(BaseModel):
@@ -34,7 +35,6 @@ class StagePublication(BaseModel):
     reason: str = ""
     corrected_progress_score: float | None = None
     corrected_thesis_score: float | None = None
-from aqp.store import audit, connection
 
 
 def simulation_band(total: float | None, dimensions: list[float]) -> str:
@@ -352,7 +352,10 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             if result is not None:
                 snapshot = comparison_snapshot(result)
                 restricted = result["thesis_restricted"]
-                pub = publication_block(db, student_id, result["cycle"])
+                pub = publication_block(
+                    db, student_id, result["cycle"],
+                    restricted=restricted or bool(result["research_restricted"]),
+                )
                 current_pub = pub["publication_current"]
                 if current_pub is not None:
                     snap = current_pub["snapshot"]
@@ -391,7 +394,6 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 body.reason,
                 body.corrected_progress_score,
                 body.corrected_thesis_score,
-                stage_portrait,
             )
             audit(db, actor["id"], "evaluation.stage_publish", str(student_id), body.mode)
             return pub
