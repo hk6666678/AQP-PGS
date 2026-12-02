@@ -335,6 +335,13 @@ function Growth({ snapshots }: { snapshots: SnapshotItem[] }) {
   );
 }
 const tongjiMajorNames = new Set(tongjiMajors);
+const QUICK_SAMPLES = [
+  { name: "陈知夏", researchId: "R-fa57f658ef034f6b9d6e85fbda60245c", label: "陈知夏 · 培养中期" },
+  { name: "林昱辰", researchId: "R-d088f93bf8384d09b740a01a85163ffd", label: "林昱辰 · 培养中期" },
+  { name: "陈若岚", researchId: "R-870a027c7c06427e91815074a2c954db", label: "陈若岚 · 待补材料" },
+  { name: "林一帆", researchId: "R-c07b833aebfe4a61b0cc1367cb74fb90", label: "林一帆 · 论文已评" },
+] as const;
+
 export function EvaluationPanel({ csrf }: { csrf: string }) {
   const [rules, setRules] = useState<Rule[]>([]),
     [selected, setSelected] = useState<number>(),
@@ -447,42 +454,35 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
       {error && <p role="alert">{error}</p>}
       {notice && <p className="notice compact-notice" role="status">{notice}</p>}
 
-      <InstituteProfile />
       <article className="card">
-        <h3>为学生生成模拟评分</h3>
-        <p>{rule ? `当前规则：${rule.config.name} / v${rule.version}` : "自动使用该生适用的规则。首次可直接使用内置模拟方案。"}</p>
-        <details className="task-details"><summary>按专业缩小学生列表</summary>
-        <label>
-          学生列表专业筛选
-          <select
-            aria-label="学生列表专业筛选"
-            value={studentMajor}
-            onChange={(e) => {
-              setStudentMajor(e.target.value);
-              setPortraitStudent("");
-              void perform(() => fetchStudents(e.target.value));
-            }}
-          >
-            <option value="">全部专业（超过200人时请选择具体专业）</option>
-            <optgroup label="同济大学硕士招生专业">
-              {tongjiMajors.map((option) => (
-                <option key={option}>{option}</option>
+        <h3>学生综合评价画像</h3>
+        <p className="evaluation-subtitle">综合分 ≥90 拔尖学生 · 60–89 普通学生 · &lt;60 预警学生（模拟口径）</p>
+        {(() => {
+          const matchedSamples = QUICK_SAMPLES.map((sample) => {
+            const found = students.find(
+              (s) => s.name === sample.name || s.research_id === sample.researchId,
+            );
+            return found ? { ...sample, id: String(found.id) } : null;
+          }).filter((item): item is (typeof QUICK_SAMPLES)[number] & { id: string } => item !== null);
+          if (matchedSamples.length === 0) return null;
+          return (
+            <div className="quick-sample-bar" aria-label="重点模拟样例一键查看">
+              <span className="quick-sample-label">重点模拟样例：</span>
+              {matchedSamples.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  className={`quick-sample-pill${portraitStudent === sample.id ? " is-active" : ""}`}
+                  onClick={() => setPortraitStudent(sample.id)}
+                >
+                  {sample.label}
+                </button>
               ))}
-            </optgroup>
-            {otherMajors.length > 0 && (
-              <optgroup label="其他已导入专业">
-                {otherMajors.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        </details>
-        {studentTotal !== undefined && studentTotal > students.length && (
-          <p>目前显示前 {students.length} 人，可按专业缩小范围。</p>
-        )}
+            </div>
+          );
+        })()}
         <form
+          className="evaluation-toolbar-row"
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -513,40 +513,74 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
           </label>
           <button disabled={!!rule && !rule.enabled}>保存新评分快照</button>
         </form>
+        <div className="evaluation-secondary-actions">
+          <details className="task-details"><summary>按专业缩小学生列表</summary>
+          <label>
+            学生列表专业筛选
+            <select
+              aria-label="学生列表专业筛选"
+              value={studentMajor}
+              onChange={(e) => {
+                setStudentMajor(e.target.value);
+                setPortraitStudent("");
+                void perform(() => fetchStudents(e.target.value));
+              }}
+            >
+              <option value="">全部专业（超过200人时请选择具体专业）</option>
+              <optgroup label="同济大学硕士招生专业">
+                {tongjiMajors.map((option) => (
+                  <option key={option}>{option}</option>
+                ))}
+              </optgroup>
+              {otherMajors.length > 0 && (
+                <optgroup label="其他已导入专业">
+                  {otherMajors.map((option) => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          </details>
+          <button type="button" className="secondary" onClick={() => {
+            const id = snapshot?.id;
+            const request = ++snapshotRequest.current;
+            setSnapshot(undefined);
+            void perform(async () => {
+              const items = await loadSnapshots();
+              if (request === snapshotRequest.current && id !== undefined &&
+                  items.some(item => item.id === id)) await openSnapshot(id);
+            });
+          }}>刷新当前授权范围</button>
+          <details className="task-details"><summary>查看历史评分</summary>
+          <label>
+            历史快照（进入本页自动读取，选中即重查当前授权）
+            <select
+              aria-label="历史快照"
+              value={snapshot?.id ?? ""}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                void perform(() => openSnapshot(Number(e.target.value)));
+              }}
+            >
+              <option value="">请选择历史快照</option>
+              {snapshots.map((s) => (
+                <option key={s.id} value={s.id}>
+                  #{s.id} · {s.research_id} ·{" "}
+                  {s.total === null ? "未形成总分" : s.total.toFixed(2)} ·{" "}
+                  {new Date(s.as_of * 1000).toLocaleDateString()}
+                </option>
+              ))}
+            </select>
+          </label>
+          </details>
+        </div>
+        {studentTotal !== undefined && studentTotal > students.length && (
+          <p className="evaluation-subtitle">目前显示前 {students.length} 人，可按专业缩小范围。</p>
+        )}
         {portraitStudent && <StagePortrait key={`${portraitStudent}-${dashboardRefresh}`} studentId={Number(portraitStudent)} csrf={csrf} />}
-        <button type="button" className="secondary" onClick={() => {
-          const id = snapshot?.id;
-          const request = ++snapshotRequest.current;
-          setSnapshot(undefined);
-          void perform(async () => {
-            const items = await loadSnapshots();
-            if (request === snapshotRequest.current && id !== undefined &&
-                items.some(item => item.id === id)) await openSnapshot(id);
-          });
-        }}>刷新当前授权范围</button>
-        <details className="task-details"><summary>查看历史评分</summary>
-        <label>
-          历史快照（进入本页自动读取，选中即重查当前授权）
-          <select
-            aria-label="历史快照"
-            value={snapshot?.id ?? ""}
-            onChange={(e) => {
-              if (!e.target.value) return;
-              void perform(() => openSnapshot(Number(e.target.value)));
-            }}
-          >
-            <option value="">请选择历史快照</option>
-            {snapshots.map((s) => (
-              <option key={s.id} value={s.id}>
-                #{s.id} · {s.research_id} ·{" "}
-                {s.total === null ? "未形成总分" : s.total.toFixed(2)} ·{" "}
-                {new Date(s.as_of * 1000).toLocaleDateString()}
-              </option>
-            ))}
-          </select>
-        </label>
-        </details>
       </article>
+      <InstituteProfile />
       <details className="card task-details"><summary>查看或更换评分规则</summary>
         <p>
           规则草稿与独立授权启用已集中到「业务规则管理」；本页选择已授权规则进行评分。

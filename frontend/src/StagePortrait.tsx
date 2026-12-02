@@ -16,8 +16,16 @@ type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewB
   cutoff: string;
   rule_version: string;
   total: number | null;
+  score_tier?: string | null;
   items: { name: string; score: number | null; weight: number; status: string; basis: string }[];
 };
+
+function getTierBadge(total: number | null) {
+  if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending" };
+  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top" };
+  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal" };
+  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning" };
+}
 
 export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
   const [portrait, setPortrait] = useState<Portrait | null>();
@@ -42,27 +50,58 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
   return <section aria-label="阶段评分与个人画像">
     <h3>阶段评分与个人画像</h3>
     {error ? <p role="alert">{error}</p> : portrait ? <>
-      <p>模拟试算 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
-      <p>阶段综合分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
-      <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>{["分项", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
-        <tbody>{portrait.items.map(item => <tr key={item.name}>
-          <td>{item.name}</td><td>{item.score ?? "—"}</td><td>{item.weight}%</td>
-          <td>{item.status}</td><td>{item.weight ? item.basis : "—"}</td>
-        </tr>)}</tbody>
-      </table></div></div>
-      <h4>科研成果计分 · 模拟口径</h4>
-      {portrait.research_version !== null && portrait.research_weight !== null && portrait.research_cap !== null ? <>
-        <p>可见成果已核定小计 {portrait.research_confirmed_points} 分 · {portrait.research_version}</p>
-        <p>计入科研后的综合试算 {portrait.research_weighted_total ?? "暂缓出分"} · 阶段分占 {100 - portrait.research_weight}% ，科研占 {portrait.research_weight}%（上限 {portrait.research_cap} 分）</p>
-        {portrait.research_restricted.length > 0 ? <p>{portrait.research_restricted.join("、")}评分查看权限不足</p> : null}
-        {portrait.research_scores.length > 0 ? <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>
-          {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
-        </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
-          <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
-          <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
-          <td>{row.basis}{row.matches.length > 0 ? <div>目录命中 · {row.matches.join("、")}</div> : null}</td>
-        </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果</p>}
-      </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
+      <div className="score-hero-banner">
+        <div>
+          <div className="score-hero-main">
+            <span className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
+            <span className={getTierBadge(portrait.total).className}>{getTierBadge(portrait.total).label}</span>
+          </div>
+          <p className="score-hero-meta">阶段综合分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
+          <p className="score-hero-meta">模拟试算 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
+        </div>
+        <div className="score-hero-metrics">
+          <div className="hero-metric-item">
+            <span className="hero-metric-label">培养阶段</span>
+            <span className="hero-metric-val">{portrait.stage}</span>
+          </div>
+          <div className="hero-metric-item">
+            <span className="hero-metric-label">计入科研试算分</span>
+            <span className="hero-metric-val">{portrait.research_weighted_total ?? "暂缓出分"}</span>
+          </div>
+          <div className="hero-metric-item">
+            <span className="hero-metric-label">论文评阅得分</span>
+            <span className="hero-metric-val">{portrait.thesis_score ?? "—"}</span>
+          </div>
+          <div className="hero-metric-item">
+            <span className="hero-metric-label">进度预警状态</span>
+            <span className="hero-metric-val">{portrait.warning_triggered ? "已触发预警" : "正常"}</span>
+          </div>
+        </div>
+      </div>
+      <div className="portrait-section-card">
+        <h4>阶段分项明细</h4>
+        <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>{["分项", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{portrait.items.map(item => <tr key={item.name}>
+            <td>{item.name}</td><td>{item.score ?? "—"}</td><td>{item.weight}%</td>
+            <td><span className="status-tag">{item.status}</span></td><td>{item.weight ? item.basis : "—"}</td>
+          </tr>)}</tbody>
+        </table></div></div>
+      </div>
+      <div className="portrait-section-card">
+        <h4>科研成果计分 · 模拟口径</h4>
+        {portrait.research_version !== null && portrait.research_weight !== null && portrait.research_cap !== null ? <>
+          <p>可见成果已核定小计 {portrait.research_confirmed_points} 分 · {portrait.research_version}</p>
+          <p>计入科研后的综合试算 {portrait.research_weighted_total ?? "暂缓出分"} · 阶段分占 {100 - portrait.research_weight}% ，科研占 {portrait.research_weight}%（上限 {portrait.research_cap} 分）</p>
+          {portrait.research_restricted.length > 0 ? <p>{portrait.research_restricted.join("、")}评分查看权限不足</p> : null}
+          {portrait.research_scores.length > 0 ? <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>
+            {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
+          </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
+            <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
+            <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
+            <td>{row.basis}{row.matches.length > 0 ? <div>目录命中 · {row.matches.join("、")}</div> : null}</td>
+          </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果</p>}
+        </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
+      </div>
       <ThesisReviewPortrait portrait={portrait} />
       <CandidateWarningPortrait portrait={portrait} />
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />

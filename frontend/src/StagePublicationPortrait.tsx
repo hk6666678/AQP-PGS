@@ -85,7 +85,7 @@ export function StagePublicationPortrait({
   }
 
   return (
-    <section aria-label="评价发布与更正">
+    <section className="portrait-section-card" aria-label="评价发布与更正">
       <h4>评价发布与更正 · {portrait.publication_caliber}</h4>
       {!portrait.publication_can_publish_formal ? (
         <p>
