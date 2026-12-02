@@ -511,7 +511,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
           </label>
           <button disabled={!!rule && !rule.enabled}>保存新评分快照</button>
         </form>
-        {portraitStudent && <StagePortrait key={`${portraitStudent}-${dashboardRefresh}`} studentId={Number(portraitStudent)} />}
+        {portraitStudent && <StagePortrait key={`${portraitStudent}-${dashboardRefresh}`} studentId={Number(portraitStudent)} csrf={csrf} />}
         <button type="button" className="secondary" onClick={() => {
           const id = snapshot?.id;
           const request = ++snapshotRequest.current;

@@ -2,11 +2,12 @@
 
 import hashlib
 import json
+import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
 from statistics import mean, quantiles
-from typing import Any, Literal
+from typing import Any, Literal, Never
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -15,14 +16,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from aqp.analysis import Scope, credit_progress, outcome, sources
 from aqp.authorization import allowed, student_allowed
 from aqp.exports import excel_report
+from aqp.model_connection import invoke_model
 from aqp.research_outputs import current_participant
+from aqp.stage_expert_review import (
+    SIMULATION_CANDIDATE_THRESHOLD,
+    StageReview,
+    comparison_snapshot,
+    review_context,
+    review_history,
+)
+from aqp.stage_scoring import stage_portrait
 from aqp.store import audit, connection
 
 
 def simulation_band(total: float | None, dimensions: list[float]) -> str:
     if total is None:
         return "数据不完整"
-    if total >= 85:
+    if total >= SIMULATION_CANDIDATE_THRESHOLD:
         return "拔尖潜力（模拟分数段）"
     if total < 70:
         return "常规培养（模拟分数段）"
@@ -272,7 +282,7 @@ class OutputIndex:
 
 
 def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -> tuple[Callable[..., dict[str, Any]], Callable[..., dict[str, Any]], Callable[..., dict[str, Any]]]:
-    def deny(db: Any, actor: int, target: str, message: str) -> None:
+    def deny(db: Any, actor: int, target: str, message: str) -> Never:
         # Matches the analysis module: refusals stay auditable.
         audit(db, actor, "evaluation.access", target, "denied")
         db.commit()
@@ -289,30 +299,92 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         ):
             deny(db, actor, "restricted", "人才评价授权不足")
 
+    def authorized_stage(
+        db: sqlite3.Connection, actor: int, student_id: int,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        student = db.execute(
+            "SELECT college,major FROM students WHERE id=? AND active=1", (student_id,)
+        ).fetchone()
+        if not student or not student_allowed(db, actor, student_id):
+            deny(db, actor, str(student_id), "学生当前范围不可访问")
+        scope = student["college"], student["major"]
+        for category in ("basic", "mentor_groups", "talent_evaluation"):
+            if not all(allowed(db, actor, category, op, *scope)
+                       for op in ("view", "identity", "analyze")):
+                deny(db, actor, str(student_id), "阶段评价查看授权不足")
+        try:
+            result = stage_portrait(db, actor, student_id)
+        except PermissionError:
+            deny(db, actor, str(student_id), "导师或课题组不在授权范围")
+        return result, allowed(db, actor, "talent_evaluation", "maintain", *scope)
+
     @app.get("/api/students/{student_id}/stage-evaluation")
     def student_stage_evaluation(
         student_id: int, request: Request, mode: Literal["simulation"] = "simulation"
     ) -> dict[str, Any] | None:
-        from aqp.stage_scoring import stage_portrait
-
         with connection(path) as db:
             actor, _ = current(db, request)
-            student = db.execute(
-                "SELECT college,major FROM students WHERE id=? AND active=1", (student_id,)
-            ).fetchone()
-            if not student or not student_allowed(db, actor["id"], student_id):
-                deny(db, actor["id"], str(student_id), "学生当前范围不可访问")
-            for category in ("basic", "mentor_groups", "talent_evaluation"):
-                if not all(allowed(db, actor["id"], category, op, student["college"], student["major"])
-                           for op in ("view", "identity", "analyze")):
-                    deny(db, actor["id"], str(student_id), "阶段评价查看授权不足")
-            try:
-                result = stage_portrait(db, actor["id"], student_id)
-            except PermissionError:
-                deny(db, actor["id"], str(student_id), "导师或课题组不在授权范围")
+            result, can_write = authorized_stage(db, actor["id"], student_id)
+            if result is not None:
+                snapshot = comparison_snapshot(result)
+                restricted = result["thesis_restricted"]
+                result.update(
+                    review_comparison=snapshot["comparison"],
+                    review_context=review_context(snapshot),
+                    review_can_write=can_write and not restricted,
+                    review_history=[] if restricted else review_history(db, student_id, result["cycle"]),
+                )
             audit(db, actor["id"], "evaluation.stage_trial", str(student_id), mode)
             db.commit()
             return result
+
+    @app.post("/api/students/{student_id}/stage-evaluation/reviews", status_code=201)
+    def save_stage_review(student_id: int, body: StageReview, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            result, can_write = authorized_stage(db, actor["id"], student_id)
+            if result is None:
+                raise HTTPException(404, "暂无阶段试算")
+            if not can_write or result["thesis_restricted"]:
+                deny(db, actor["id"], str(student_id), "专家复核授权不足")
+            snapshot = comparison_snapshot(result)
+            if body.context != review_context(snapshot):
+                raise HTTPException(409, "试算结果已变化，请重新打开画像后复核")
+            cursor = db.execute(
+                """INSERT INTO simulation_stage_reviews
+                   (student_id, cycle, decision, reason, reviewer_id, reviewer, snapshot)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (student_id, result["cycle"], body.decision, body.reason, actor["id"],
+                 actor["username"], json.dumps(snapshot, ensure_ascii=False)),
+            )
+            audit(db, actor["id"], "evaluation.stage_review", str(cursor.lastrowid))
+            return {"review_history": review_history(db, student_id, result["cycle"])}
+
+    @app.post("/api/students/{student_id}/stage-evaluation/explanation")
+    def explain_stage_review(student_id: int, request: Request) -> dict[str, str]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            result, _ = authorized_stage(db, actor["id"], student_id)
+            if result is None:
+                raise HTTPException(404, "暂无阶段试算")
+            snapshot = comparison_snapshot(result)
+        facts = {
+            "comparison": snapshot["comparison"],
+            "items": snapshot["items"],
+            "journal_scoring": [
+                {key: item[key] for key in ("role", "status", "base", "personal")}
+                for item in result["research_scores"] if item["kind"] == "论文"
+            ],
+            "research_version": result["research_version"],
+        }
+        explanation = invoke_model(
+            path, "review",
+            "用中文简述以下模拟口径的规则综合分、分项、期刊成果折算和分类建议。"
+            "只复述提供的事实，不推断分歧原因或学生表现；依据不足写「原因待核」。\n"
+            + json.dumps(facts, ensure_ascii=False),
+        )
+        return {"review_explanation": explanation}
 
     @app.get("/api/evaluation-rules")
     def listing(request: Request) -> dict[str, Any]:

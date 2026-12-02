@@ -32,6 +32,8 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 def model_target_allowed(path: Path, config: "ModelConfig", purpose: str) -> bool:
     if urlsplit(config.endpoint).hostname in LOOPBACK_HOSTS:
         return True
+    if purpose == "review":
+        return False
     if (
         not config.external_authorized
         or config.endpoint != "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -56,7 +58,7 @@ class ModelConfig(BaseModel):
     key_env: str = Field(
         default="AQP_MODEL_KEY_LOCAL", pattern=r"^AQP_MODEL_KEY_[A-Z0-9_]+$"
     )
-    allowed_purposes: list[Literal["papers", "agent"]] = Field(default_factory=list)
+    allowed_purposes: list[Literal["papers", "agent", "review"]] = Field(default_factory=list)
     max_input_chars: int = Field(default=60000, ge=1000, le=200000)
     max_output_tokens: int = Field(default=4096, ge=128, le=8192)
     timeout_seconds: int = Field(default=60, ge=5, le=120)

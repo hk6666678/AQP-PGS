@@ -1,8 +1,9 @@
 import { CandidateWarningBlock, CandidateWarningPortrait } from "./CandidateWarningPortrait";
 import { useEffect, useState } from "react";
+import { StageExpertReview, type StageExpertReviewBlock } from "./StageExpertReview";
 import { ThesisPortraitBlock, ThesisReviewPortrait } from "./ThesisReviewPortrait";
 
-type Portrait = ThesisPortraitBlock & CandidateWarningBlock & {
+type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewBlock & {
   research_scores: { kind: string; key: string; title: string; role: string; status: string;
     base: number | null; personal: number | null; basis: string; matches: string[] }[];
   research_confirmed_points: number | null;
@@ -17,7 +18,7 @@ type Portrait = ThesisPortraitBlock & CandidateWarningBlock & {
   items: { name: string; score: number | null; weight: number; status: string; basis: string }[];
 };
 
-export function StagePortrait({ studentId }: { studentId: number }) {
+export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
   const [portrait, setPortrait] = useState<Portrait | null>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -63,6 +64,7 @@ export function StagePortrait({ studentId }: { studentId: number }) {
       </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       <ThesisReviewPortrait portrait={portrait} />
       <CandidateWarningPortrait portrait={portrait} />
+      <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;
 }
