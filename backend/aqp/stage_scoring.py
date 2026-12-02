@@ -8,11 +8,14 @@ from aqp.research_scoring import research_scores
 from aqp.thesis_review import thesis_portrait
 
 
-def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[str, Any] | None:
+def stage_portrait(
+    db: sqlite3.Connection, actor: int, student_id: int, cycle: str | None = None
+) -> dict[str, Any] | None:
     record = db.execute(
         """SELECT r.*, s.progress_score, s.thesis_score
            FROM stage_simulation_students s JOIN stage_simulation_rules r USING (cycle,stage)
-           WHERE s.student_id=? ORDER BY r.cutoff DESC LIMIT 1""", (student_id,)
+           WHERE s.student_id=? AND (? IS NULL OR s.cycle=?)
+           ORDER BY r.cutoff DESC LIMIT 1""", (student_id, cycle, cycle)
     ).fetchone()
     if record is None:
         return None

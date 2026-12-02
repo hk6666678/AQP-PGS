@@ -1,0 +1,75 @@
+﻿"""Current-cycle institute profile over the existing simulation roster."""
+
+import sqlite3
+from collections import Counter
+from typing import Any
+
+from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.stage_scoring import stage_portrait
+
+CATEGORIES = ("basic", "mentor_groups", "talent_evaluation")
+OPERATIONS = ("view", "identity", "analyze")
+
+
+def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[str, Any]:
+    if not all(has_category_grant(db, actor, category, op) for category in CATEGORIES for op in OPERATIONS):
+        raise PermissionError
+    current = db.execute(
+        "SELECT cycle FROM stage_simulation_rules ORDER BY cutoff DESC, cycle DESC LIMIT 1"
+    ).fetchone()
+    cycle = current["cycle"] if current else None
+    groups: dict[str, list[tuple[sqlite3.Row, dict[str, Any]]]] = {}
+    for student in db.execute(
+        """SELECT s.id, s.name, s.college, s.major
+           FROM stage_simulation_students e JOIN students s ON s.id=e.student_id
+           WHERE e.cycle=? AND s.active=1 ORDER BY e.stage, s.id""",
+        (cycle,),
+    ):
+        if not student_allowed(db, actor, student["id"]) or not all(
+            allowed(db, actor, category, op, student["college"], student["major"])
+            for category in CATEGORIES for op in OPERATIONS
+        ):
+            continue
+        try:
+            portrait = stage_portrait(db, actor, student["id"], cycle)
+        except PermissionError:
+            continue
+        if portrait is not None and not portrait["thesis_restricted"]:
+            groups.setdefault(portrait["stage"], []).append((student, portrait))
+
+    stages = []
+    for stage, rows in groups.items():
+        evaluated = [(student, portrait) for student, portrait in rows if portrait["total"] is not None]
+        selected = evaluated if scope == "evaluated" else rows
+        due = len(rows)
+        denominator = len(selected)
+        pending = due - len(evaluated)
+        scores = Counter(portrait["total"] for _, portrait in selected if portrait["total"] is not None)
+        overlap = [
+            {"id": student["id"], "name": student["name"]}
+            for student, portrait in selected if portrait["candidate_recommended"] and portrait["warning_triggered"]
+        ]
+        stages.append({
+            "stage": stage,
+            "due": due,
+            "evaluated": {"numerator": len(evaluated), "denominator": due},
+            "pending": {"numerator": pending, "denominator": due},
+            "missing_materials": sum(
+                any(item["status"] == "必需材料待补" for item in portrait["items"]) for _, portrait in rows
+            ),
+            "candidate": {
+                "numerator": sum(bool(portrait["candidate_recommended"]) for _, portrait in selected),
+                "denominator": denominator,
+            },
+            "warning": {
+                "numerator": sum(bool(portrait["warning_triggered"]) for _, portrait in selected),
+                "denominator": denominator,
+            },
+            "overlap": {"numerator": len(overlap), "denominator": denominator},
+            "overlap_students": overlap,
+            "score_distribution": [
+                {"score": score, "numerator": count, "denominator": denominator}
+                for score, count in sorted(scores.items())
+            ],
+        })
+    return {"mode": "simulation", "cycle": cycle, "scope": scope, "stages": stages}

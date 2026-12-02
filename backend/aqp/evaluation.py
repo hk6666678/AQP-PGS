@@ -289,6 +289,22 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         ):
             deny(db, actor, "restricted", "人才评价授权不足")
 
+    @app.get("/api/evaluation/institute-profile")
+    def institute_profile(
+        request: Request, scope: Literal["evaluated", "due"] = "evaluated"
+    ) -> dict[str, Any]:
+        from aqp.institute_profile import institute_portrait
+
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            try:
+                result = institute_portrait(db, actor["id"], scope)
+            except PermissionError:
+                deny(db, actor["id"], "institute-profile", "阶段评价查看授权不足")
+            audit(db, actor["id"], "evaluation.institute_trial", "institute-profile", scope)
+            db.commit()
+            return result
+
     @app.get("/api/students/{student_id}/stage-evaluation")
     def student_stage_evaluation(
         student_id: int, request: Request, mode: Literal["simulation"] = "simulation"
