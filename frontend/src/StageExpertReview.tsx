@@ -3,6 +3,8 @@ import { useState, type FormEvent } from "react";
 type Comparison = {
   rule_total: number | null;
   rule_threshold: number;
+  rule_pass_threshold?: number;
+  rule_tier?: string | null;
   rule_recommended: boolean | null;
   candidate_recommended: boolean | null;
   candidate_evidence: { progress_score: number; recorded_on: string } | null;
@@ -73,14 +75,14 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   return <section className="portrait-section-card" aria-label="专家复核">
     <h4>AI 评审专家解读与专家复核 · 模拟口径</h4>
     <div className="table-wrap"><table>
-      <thead><tr><th>规则综合分</th><th>分类建议</th><th>对照结果</th></tr></thead>
+      <thead><tr><th>规则综合分与分档</th><th>分类模型建议</th><th>对照结果</th></tr></thead>
       <tbody><tr>
-        <td>{comparison.rule_total ?? "暂缓出分"} · {recommendation(comparison.rule_recommended)}</td>
-        <td>{recommendation(comparison.candidate_recommended)}</td>
+        <td>{comparison.rule_total ?? "暂缓出分"} · {comparison.rule_tier ?? "待补材料（暂缓分档）"}（{recommendation(comparison.rule_recommended)}）</td>
+        <td>{recommendation(comparison.candidate_recommended)}{comparison.candidate_recommended !== null ? "（拔尖模型预测）" : ""}</td>
         <td><span className="status-tag">{comparison.status}</span></td>
       </tr></tbody>
     </table></div>
-    <p>规则依据 · 模拟拔尖分界 {comparison.rule_threshold} 分，分项得分和权重见上表。</p>
+    <p>分档标准 · 综合分 ≥{comparison.rule_threshold} 分为拔尖学生，{comparison.rule_pass_threshold ?? 60}–{comparison.rule_threshold - 1} 分为普通学生，&lt;{comparison.rule_pass_threshold ?? 60} 分为预警学生。</p>
     {comparison.candidate_evidence && <p>
       分类依据 · 截止日前的培养进展 {comparison.candidate_evidence.progress_score} 分
       （{comparison.candidate_evidence.recorded_on}）。

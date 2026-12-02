@@ -81,7 +81,7 @@ function ThesisItemsTable({ items }: { items: ThesisItem[] }) {
 
 export function ThesisReviewPortrait({ portrait }: { portrait: ThesisPortraitBlock }) {
   return (
-    <div aria-label="学位论文评阅">
+    <div className="portrait-section-card" aria-label="学位论文评阅">
       <h4>学位论文评阅 · 模拟口径</h4>
       <p>{portrait.thesis_expert_notice}</p>
       {portrait.thesis_status === "本阶段不适用" ? (
