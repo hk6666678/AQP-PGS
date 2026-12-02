@@ -25,7 +25,15 @@ from aqp.stage_expert_review import (
     review_context,
     review_history,
 )
+from aqp.stage_publication import publication_block, publish_stage_evaluation
 from aqp.stage_scoring import stage_portrait
+
+
+class StagePublication(BaseModel):
+    mode: Literal["formal", "simulation"] = "formal"
+    reason: str = ""
+    corrected_progress_score: float | None = None
+    corrected_thesis_score: float | None = None
 from aqp.store import audit, connection
 
 
@@ -344,15 +352,49 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             if result is not None:
                 snapshot = comparison_snapshot(result)
                 restricted = result["thesis_restricted"]
+                pub = publication_block(db, student_id, result["cycle"])
+                current_pub = pub["publication_current"]
+                if current_pub is not None:
+                    snap = current_pub["snapshot"]
+                    result["total"] = snap.get("total", result["total"])
+                    result["research_weighted_total"] = snap.get(
+                        "research_weighted_total", result["research_weighted_total"]
+                    )
+                    result["items"] = snap.get("items", result["items"])
                 result.update(
                     review_comparison=snapshot["comparison"],
                     review_context=review_context(snapshot),
                     review_can_write=can_write and not restricted,
                     review_history=[] if restricted else review_history(db, student_id, result["cycle"]),
+                    **pub,
                 )
             audit(db, actor["id"], "evaluation.stage_trial", str(student_id), mode)
             db.commit()
             return result
+
+    @app.post("/api/students/{student_id}/stage-evaluation/publications", status_code=201)
+    def publish_stage(student_id: int, body: StagePublication, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            result, can_write = authorized_stage(db, actor["id"], student_id)
+            if result is None:
+                raise HTTPException(404, "暂无阶段试算")
+            if not can_write:
+                deny(db, actor["id"], str(student_id), "阶段评价发布授权不足")
+            pub = publish_stage_evaluation(
+                db,
+                actor,
+                student_id,
+                result["cycle"],
+                body.mode,
+                body.reason,
+                body.corrected_progress_score,
+                body.corrected_thesis_score,
+                stage_portrait,
+            )
+            audit(db, actor["id"], "evaluation.stage_publish", str(student_id), body.mode)
+            return pub
 
     @app.post("/api/students/{student_id}/stage-evaluation/reviews", status_code=201)
     def save_stage_review(student_id: int, body: StageReview, request: Request) -> dict[str, Any]:

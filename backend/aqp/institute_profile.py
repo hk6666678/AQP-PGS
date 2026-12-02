@@ -5,6 +5,7 @@ from collections import Counter
 from typing import Any
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.stage_publication import current_publication
 from aqp.stage_scoring import stage_portrait
 
 CATEGORIES = ("basic", "mentor_groups", "talent_evaluation")
@@ -19,12 +20,15 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
     ).fetchone()
     cycle = current["cycle"] if current else None
     groups: dict[str, list[tuple[sqlite3.Row, dict[str, Any]]]] = {}
+    seen_students: set[int] = set()
     for student in db.execute(
         """SELECT s.id, s.name, s.college, s.major
            FROM stage_simulation_students e JOIN students s ON s.id=e.student_id
            WHERE e.cycle=? AND s.active=1 ORDER BY e.stage, s.id""",
         (cycle,),
     ):
+        if student["id"] in seen_students:
+            continue
         if not student_allowed(db, actor, student["id"]) or not all(
             allowed(db, actor, category, op, student["college"], student["major"])
             for category in CATEGORIES for op in OPERATIONS
@@ -35,6 +39,11 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
         except PermissionError:
             continue
         if portrait is not None and not portrait["thesis_restricted"]:
+            if cycle is not None:
+                pub = current_publication(db, student["id"], cycle)
+                if pub is not None:
+                    portrait = pub["snapshot"]
+            seen_students.add(student["id"])
             groups.setdefault(portrait["stage"], []).append((student, portrait))
 
     stages = []
