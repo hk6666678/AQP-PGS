@@ -3,6 +3,7 @@ import sqlite3
 from typing import Any
 
 from aqp.mentor_groups import relation_allowed
+from aqp.research_scoring import research_scores
 
 
 def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[str, Any] | None:
@@ -42,6 +43,9 @@ def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[
             status = "已计分"
             total += score * weight / 100
         items.append({"name": name, "score": score, "weight": weight, "status": status, "basis": basis})
+    rule = db.execute("SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)).fetchone()
+    stage_total = round(total, 2) if complete else None
     return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
-            "total": round(total, 2) if complete else None}
+            "total": stage_total,
+            **research_scores(db, actor, student_id, record["cutoff"], rule, stage_total)}

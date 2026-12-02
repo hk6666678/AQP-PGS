@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 
 type Portrait = {
+  research_scores: { kind: string; key: string; title: string; role: string; status: string;
+    base: number | null; personal: number | null; basis: string; matches: string[] }[];
+  research_confirmed_points: number;
+  research_weighted_total: number | null;
+  research_version: string; research_cap: number; research_weight: number;
+  research_restricted: string[];
   cycle: string;
   stage: string;
   cutoff: string;
@@ -40,6 +46,17 @@ export function StagePortrait({ studentId }: { studentId: number }) {
           <td>{item.status}</td><td>{item.weight ? item.basis : "—"}</td>
         </tr>)}</tbody>
       </table>
+      <h4>科研成果计分 · 模拟口径</h4>
+      <p>可见成果已核定小计 {portrait.research_confirmed_points} 分 · {portrait.research_version}</p>
+      <p>计入科研后的综合试算 {portrait.research_weighted_total ?? "暂缓出分"} · 阶段分占 {100 - portrait.research_weight}% ，科研占 {portrait.research_weight}%（上限 {portrait.research_cap} 分）</p>
+      {portrait.research_restricted.length > 0 && <p>{portrait.research_restricted.join("、")}评分查看权限不足</p>}
+      {portrait.research_scores.length > 0 && <table><thead><tr>
+        {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
+      </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
+        <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
+        <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
+        <td>{row.basis}{row.matches.length > 0 && <div>目录命中 · {row.matches.join("、")}</div>}</td>
+      </tr>)}</tbody></table>}
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;
 }

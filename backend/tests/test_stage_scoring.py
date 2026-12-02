@@ -28,6 +28,22 @@ def test_stage_portraits_through_student_archive(tmp_path):
             assert response.status_code == 200, response.text
             portraits.append(response.json())
         first, peer, missing, complete = portraits
+        papers = {row["key"]: row for row in first["research_scores"]}
+        assert papers["rp-23501001-01"]["base"] == 8
+        assert len(papers["rp-23501001-01"]["matches"]) == 2
+        assert papers["rp-23501001-02"]["status"] == "待人工匹配"
+        assert papers["rp-23501001-03"]["status"] == "确认未收录"
+        assert missing["research_scores"][0]["status"] == "目录待补齐"
+        assert papers["P-23501001"]["personal"] == 6
+        assert papers["P-23501001-02"]["status"] == "已受理"
+        assert papers["P-23501001-02"]["personal"] == 0
+        assert next(r for r in peer["research_scores"] if r["key"] == "stage-demo-shared")["personal"] == 4
+        assert papers["stage-demo-shared"]["personal"] == 8
+        assert first["research_confirmed_points"] == 22
+        assert first["research_weighted_total"] is None
+        assert peer["research_weighted_total"] == 69.4
+        assert papers["rp-23501001-02"]["personal"] is None
+        assert papers["rp-23501001-03"]["base"] == 0
         assert first["mode"] == "simulation" and first["rule_version"] == "stage-demo-v1"
         assert first["total"] == 82 and peer["total"] == 74
         assert first["items"][0] == peer["items"][0]

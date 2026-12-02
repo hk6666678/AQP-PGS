@@ -76,8 +76,9 @@ def register_research_outputs(
         "research_papers": (
             "评价体系", "评价年度", "期刊分区", "影响因子",
             "中科院分区", "中科院分区年度", "JCR分区", "JCR分区年度", "发表日期",
+            "期刊名称", "ISSN", "共一署名依据",
         ),
-        "patents": ("转化状态", "转化日期"),
+        "patents": ("转化状态", "转化日期", "受理日期", "授权日期"),
         "awards": ("获奖日期", "资源类型"),
         "conferences": ("会议范围",),
     }.get(category, ())
@@ -771,7 +772,9 @@ def register_research_outputs(
             )
             supported_headers: tuple[tuple[str, ...], ...] = (expected_header, expected_header + optional_labels)
             if category == "research_papers":
-                supported_headers += (expected_header + optional_labels[:4], expected_header + optional_labels[:8])
+                supported_headers += tuple(expected_header + optional_labels[:n] for n in (4, 8, 9))
+            if category == "patents":
+                supported_headers += (expected_header + optional_labels[:2],)
             if category == "awards":
                 supported_headers += (expected_header + optional_labels[:1],)
             if imported_header not in supported_headers and not (
@@ -852,6 +855,14 @@ def register_research_outputs(
                             or not 1900 <= int(zone_year) <= 2100
                         ):
                             raise ValueError()
+                if category == "patents":
+                    dates = [details.get(field) for field in ("申请日期", "受理日期", "授权日期")]
+                    known_dates = [value for value in dates if value]
+                    for value in known_dates:
+                        if date.fromisoformat(value).isoformat() != value:
+                            raise ValueError()
+                    if known_dates != sorted(known_dates):
+                        raise ValueError()
                 if category == "patents" and (conversion_date := details.get("转化日期")):
                     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", conversion_date) is None:
                         raise ValueError()
