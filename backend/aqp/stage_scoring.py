@@ -4,6 +4,7 @@ from typing import Any
 
 from aqp.mentor_groups import relation_allowed
 from aqp.research_scoring import research_scores
+from aqp.thesis_review import thesis_portrait
 
 
 def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[str, Any] | None:
@@ -25,6 +26,12 @@ def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[
         if not all(relation_allowed(db, actor, op, relation) for op in ("view", "identity", "analyze")):
             raise PermissionError
     group = groups[0] if len({row["group_id"] for row in groups}) == 1 else None
+    thesis = thesis_portrait(db, actor, student_id, record)
+    thesis_basis = (
+        thesis["thesis_source"]
+        if thesis["thesis_status"] == "已计分" and thesis["thesis_source"]
+        else thesis["thesis_summary"]
+    )
     items = []
     total = 0.0
     complete = True
@@ -32,10 +39,13 @@ def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[
         ("导师组实力", group["score"] if group else None, record["mentor_weight"],
          (group["basis"] if group else None) or "待核对当期导师组认定记录"),
         ("培养进展", record["progress_score"], record["progress_weight"], "模拟阶段评议"),
-        ("学位论文", record["thesis_score"], record["thesis_weight"], "模拟学位论文评阅材料"),
+        ("学位论文", thesis["thesis_score"], record["thesis_weight"], thesis_basis),
     ):
         if weight == 0:
             status = "本阶段不适用"
+        elif name == "学位论文" and thesis["thesis_restricted"]:
+            status = "授权不足"
+            complete = False
         elif score is None:
             status = "必需材料待补"
             complete = False
@@ -48,4 +58,5 @@ def stage_portrait(db: sqlite3.Connection, actor: int, student_id: int) -> dict[
     return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
             "total": stage_total,
+            **thesis,
             **research_scores(db, actor, student_id, record["cutoff"], rule, stage_total)}

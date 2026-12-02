@@ -125,6 +125,8 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
             expect(portrait.get_by_role("cell", name="确认未收录", exact=True)).to_be_visible()
             expect(portrait.get_by_role("cell", name="已授权", exact=True)).to_be_visible()
             expect(portrait.get_by_role("cell", name="已受理", exact=True)).to_be_visible()
+            expect(portrait.get_by_role("heading", name="学位论文评阅 · 模拟口径")).to_be_visible()
+            expect(portrait.get_by_text("学位论文评阅状态：本阶段不适用（权重 0%）")).to_be_visible()
 
             select.select_option("74")
             expect(portrait.get_by_text("计入科研后的综合试算 69.4")).to_be_visible()
@@ -132,6 +134,13 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
 
             select.select_option("49")
             expect(portrait.get_by_role("cell", name="目录待补齐", exact=True).first).to_be_visible()
+            expect(portrait.get_by_text("评阅状态：必需材料待补（权重 40% · 暂缓阶段总分）")).to_be_visible()
+
+            select.select_option("50")
+            expect(portrait.get_by_text("阶段综合分 85 · 规则版本 stage-demo-v1")).to_be_visible()
+            expect(portrait.get_by_text("评阅状态：已计分 · 评阅得分 82.5（权重 40%） · 标准版本 thesis-demo-v1")).to_be_visible()
+            expect(portrait.get_by_role("cell", name="选题与研究意义", exact=True)).to_be_visible()
+            expect(portrait.get_by_text("原文摘录：“1 Introduction”")).to_be_visible()
 
             page.get_by_role("button", name="基础导入与学生档案", exact=True).click()
             page.get_by_label("查找学生档案", exact=True).fill("陈知夏")
@@ -139,6 +148,12 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path):
             page.get_by_role("row").filter(has_text="陈知夏").get_by_role("button", name="查看来源").click()
             archive_portrait = page.get_by_role("region", name="阶段评分与个人画像")
             expect(archive_portrait.get_by_text("可见成果已核定小计 22 分 · research-demo-v1")).to_be_visible()
+            expect(archive_portrait.get_by_text("学位论文评阅状态：本阶段不适用（权重 0%）")).to_be_visible()
+
+            page.get_by_label("查找学生档案", exact=True).fill("林一帆")
+            page.get_by_role("button", name="查找学生", exact=True).click()
+            page.get_by_role("row").filter(has_text="林一帆").get_by_role("button", name="查看来源").click()
+            expect(archive_portrait.get_by_text("评阅状态：已计分 · 评阅得分 82.5（权重 40%） · 标准版本 thesis-demo-v1")).to_be_visible()
             browser.close()
     finally:
         server.should_exit = True

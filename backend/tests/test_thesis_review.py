@@ -1,0 +1,397 @@
+"""Public acceptance tests for thesis review scoring, model boundary, and stage integration."""
+
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+from aqp import model_connection
+from aqp.accounts import create_user
+from aqp.app import create_app
+from aqp.paper_worker import run_once
+from aqp.store import connection, migrate
+from fastapi.testclient import TestClient
+from test_papers import text_pdf
+
+
+def _extract_demo(tmp_path: Path, with_attachments: bool = False) -> Path:
+    database = tmp_path / "aqp.sqlite3"
+    bundle = Path(__file__).resolve().parents[2] / "demo/aqp-demo.zip"
+    with ZipFile(bundle) as archive:
+        database.write_bytes(archive.read("aqp.sqlite3"))
+        if with_attachments:
+            attachments_dir = tmp_path / "attachments"
+            attachments_dir.mkdir(exist_ok=True)
+            for member in archive.namelist():
+                if member.startswith("attachments/") and not member.endswith("/"):
+                    target = attachments_dir / Path(member).name
+                    target.write_bytes(archive.read(member))
+    migrate(database)
+    return database
+
+
+def _login_admin(client: TestClient, database: Path, username: str = "thesis-admin") -> tuple[int, dict[str, str]]:
+    with connection(database) as db:
+        admin_id = create_user(db, username, "Synthetic-thesis-pass1!", ["platform_admin"])
+        db.execute("UPDATE users SET school_full=1,school_view=1 WHERE id=?", (admin_id,))
+    login = client.post(
+        "/api/login",
+        json={"username": username, "password": "Synthetic-thesis-pass1!"},
+    )
+    assert login.status_code == 200, login.text
+    return admin_id, {"X-CSRF-Token": login.json()["csrf_token"]}
+
+
+def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
+    database = _extract_demo(tmp_path)
+    with TestClient(create_app(database)) as client:
+        admin_id, _ = _login_admin(client, database)
+        url = "/api/students/{}/stage-evaluation"
+
+        first = client.get(url.format(73)).json()
+        peer = client.get(url.format(74)).json()
+        missing = client.get(url.format(49)).json()
+        complete = client.get(url.format(50)).json()
+
+        # Existing stage totals for the four demo students must remain unchanged.
+        assert first["total"] == 82
+        assert peer["total"] == 74
+        assert peer["research_weighted_total"] == 69.4
+        assert missing["total"] is None
+        assert complete["total"] == 85
+
+        # Midterm students: thesis review is not applicable at this stage.
+        for midterm in (first, peer):
+            assert midterm["thesis_status"] == "本阶段不适用"
+            assert midterm["thesis_weight"] == 0
+            assert midterm["thesis_score"] is None
+            assert midterm["thesis_items"] == []
+            assert midterm["thesis_paper"] is None
+            assert midterm["thesis_restricted"] is False
+            assert midterm["items"][2]["status"] == "本阶段不适用"
+            assert "模拟口径" in midterm["thesis_expert_notice"]
+            assert "专家确认" in midterm["thesis_expert_notice"]
+
+        # Thesis-review stage with missing review material: deferred total.
+        assert missing["thesis_status"] == "必需材料待补"
+        assert missing["thesis_weight"] == 40
+        assert missing["thesis_score"] is None
+        assert missing["thesis_items"] == []
+        assert missing["thesis_restricted"] is False
+        assert missing["thesis_paper"]["version_id"] == 45
+        assert missing["thesis_paper"]["title"] == "面向科学文献的信息抽取研究"
+        assert missing["items"][2]["status"] == "必需材料待补"
+        assert missing["total"] is None
+
+        # Thesis-review stage with verified simulated review: scored with evidence.
+        assert complete["thesis_status"] == "已计分"
+        assert complete["thesis_weight"] == 40
+        assert complete["thesis_score"] == 82.5
+        assert complete["thesis_version"] == "thesis-demo-v1"
+        assert complete["thesis_restricted"] is False
+        assert complete["thesis_paper"]["version_id"] == 46
+        assert complete["thesis_paper"]["title"] == "联邦学习的非独立同分布优化研究"
+        assert complete["thesis_review_id"] is not None
+        assert "模拟口径" in complete["thesis_source"]
+        assert "专家确认" in complete["thesis_source"]
+        assert complete["thesis_summary"].strip()
+        assert len(complete["thesis_items"]) == 4
+        assert sum(item["weight"] for item in complete["thesis_items"]) == 100
+        weighted = round(
+            sum(item["score"] * item["weight"] / 100 for item in complete["thesis_items"]),
+            2,
+        )
+        assert weighted == 82.5
+        with connection(database) as db:
+            pages = json.loads(
+                db.execute("SELECT result FROM paper_versions WHERE id=46").fetchone()["result"]
+            )["pages"]
+        for item in complete["thesis_items"]:
+            assert item["status"] == "已核验"
+            assert item["comment"].strip()
+            ev = item["evidence"]
+            assert ev is not None
+            assert ev["page"] == 1
+            assert any(p["page"] == ev["page"] and ev["quote"] in p["text"] for p in pages)
+
+        # Unconfigured thesis rubric: midterm unaffected, review-stage defers total.
+        with connection(database) as db:
+            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='other-stage-v1'")
+        midterm_unconfigured = client.get(url.format(73)).json()
+        assert midterm_unconfigured["total"] == 82
+        assert midterm_unconfigured["thesis_status"] == "本阶段不适用"
+        review_unconfigured = client.get(url.format(50)).json()
+        assert review_unconfigured["thesis_version"] is None
+        assert review_unconfigured["thesis_status"] == "必需材料待补"
+        assert review_unconfigured["thesis_score"] is None
+        assert review_unconfigured["total"] is None
+        with connection(database) as db:
+            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='stage-demo-v1'")
+
+        # Permission enforcement: missing papers grants must hide thesis data and withhold total.
+        with connection(database) as db:
+            db.execute("UPDATE users SET school_full=0,school_view=0 WHERE id=?", (admin_id,))
+            for category in ("basic", "mentor_groups", "talent_evaluation"):
+                for op in ("view", "identity", "analyze"):
+                    db.execute(
+                        "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                        (admin_id, category, op),
+                    )
+        restricted = client.get(url.format(50)).json()
+        assert restricted["thesis_restricted"] is True
+        assert restricted["thesis_status"] == "授权不足"
+        assert restricted["thesis_score"] is None
+        assert restricted["thesis_items"] == []
+        assert restricted["thesis_paper"] is None
+        assert restricted["total"] is None
+
+        # Partial papers grant (without analyze) must still be restricted.
+        with connection(database) as db:
+            for op in ("view", "identity"):
+                db.execute(
+                    "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                    (admin_id, "papers", op),
+                )
+        still_restricted = client.get(url.format(50)).json()
+        assert still_restricted["thesis_restricted"] is True
+        assert still_restricted["total"] is None
+
+        # Granting papers analyze completes view/identity/analyze set and restores access.
+        with connection(database) as db:
+            db.execute(
+                "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                (admin_id, "papers", "analyze"),
+            )
+        restored = client.get(url.format(50)).json()
+        assert restored["thesis_restricted"] is False
+        assert restored["thesis_score"] == 82.5
+        assert restored["total"] == 85
+
+
+def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path, monkeypatch):
+    database = _extract_demo(tmp_path, with_attachments=True)
+    with TestClient(create_app(database)) as client:
+        admin_id, headers = _login_admin(client, database, username="thesis-model-admin")
+        review_url = "/api/papers/45/thesis-review"
+        portrait_url = "/api/students/49/stage-evaluation"
+
+        sent: list[str] = []
+        monkeypatch.setattr(
+            model_connection,
+            "default_runner",
+            lambda config, text: sent.append(text) or "{}",
+        )
+
+        # 1. Demo DB model config only allows ["agent"]; papers purpose is disabled.
+        disabled = client.post(review_url, headers=headers)
+        assert disabled.status_code == 200, disabled.text
+        assert disabled.json()["status"] == "disabled"
+        assert disabled.json()["overall_score"] is None
+        assert sent == []
+        portrait = client.get(portrait_url).json()
+        assert portrait["thesis_status"] == "必需材料待补"
+        assert portrait["total"] is None
+
+        # 2. ADR 0003: External Bailian model is blocked for papers purpose even when agent DB is set.
+        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database))
+        monkeypatch.setenv("AQP_MODEL_KEY_BAILIAN", "Synthetic-secret")
+        cfg_version = client.get("/api/model/config").json()["version"]
+        assert (
+            client.put(
+                "/api/model/config",
+                headers=headers,
+                json={
+                    "expected_version": cfg_version,
+                    "enabled": True,
+                    "approved": True,
+                    "external_authorized": True,
+                    "approval_reference": "Synthetic boundary test",
+                    "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                    "model": "qwen3.8-max-0902",
+                    "key_env": "AQP_MODEL_KEY_BAILIAN",
+                    "allowed_purposes": ["agent", "papers"],
+                },
+            ).status_code
+            == 200
+        )
+        blocked = client.post(review_url, headers=headers)
+        assert blocked.status_code == 200, blocked.text
+        assert blocked.json()["status"] == "failed"
+        assert blocked.json()["overall_score"] is None
+        assert sent == []
+
+        # 3. Configure approved local loopback model for papers purpose.
+        cfg_version = client.get("/api/model/config").json()["version"]
+        assert (
+            client.put(
+                "/api/model/config",
+                headers=headers,
+                json={
+                    "expected_version": cfg_version,
+                    "enabled": True,
+                    "approved": True,
+                    "approval_reference": "Synthetic local model test",
+                    "endpoint": "http://127.0.0.1:9999/v1",
+                    "model": "synthetic-local-reviewer",
+                    "allowed_purposes": ["papers"],
+                },
+            ).status_code
+            == 200
+        )
+
+        # 4. Fabricated quote on one criterion -> partial, marked 原因待核, total remains deferred.
+        def partial_runner(config, text):
+            sent.append(text)
+            assert "1 Introduction" in text
+            return json.dumps(
+                {
+                    "summary": "存在一项无法核验的引用",
+                    "items": {
+                        "topic_significance": {
+                            "score": 88,
+                            "comment": "引言明确研究问题",
+                            "page": 1,
+                            "section": "1 Introduction",
+                            "quote": "1 Introduction",
+                        },
+                        "methodology_rigor": {
+                            "score": 85,
+                            "comment": "方法部分清晰",
+                            "page": 1,
+                            "section": "2 Experimental Method",
+                            "quote": "2 Experimental Method",
+                        },
+                        "innovation_contribution": {
+                            "score": 92,
+                            "comment": "虚构依据测试",
+                            "page": 1,
+                            "quote": "不存在于原文的伪造引文",
+                        },
+                        "writing_structure": {
+                            "score": 82,
+                            "comment": "结构规范",
+                            "page": 1,
+                            "section": "References",
+                            "quote": "References",
+                        },
+                    },
+                },
+                ensure_ascii=False,
+            )
+
+        monkeypatch.setattr(model_connection, "default_runner", partial_runner)
+        partial = client.post(review_url, headers=headers)
+        assert partial.status_code == 200, partial.text
+        partial_data = partial.json()
+        assert partial_data["status"] == "partial"
+        assert partial_data["overall_score"] is None
+        items_by_key = {item["key"]: item for item in partial_data["items"]}
+        assert items_by_key["topic_significance"]["status"] == "已核验"
+        assert items_by_key["innovation_contribution"]["status"] == "原因待核"
+        assert items_by_key["innovation_contribution"]["score"] is None
+        assert items_by_key["innovation_contribution"]["evidence"] is None
+        portrait_partial = client.get(portrait_url).json()
+        assert portrait_partial["thesis_status"] == "必需材料待补"
+        assert portrait_partial["thesis_score"] is None
+        assert portrait_partial["total"] is None
+        assert any(i["status"] == "原因待核" for i in portrait_partial["thesis_items"])
+
+        # 5. All verified quotes -> succeeded, overall score calculated and stage total computed.
+        def valid_runner(config, text):
+            sent.append(text)
+            return json.dumps(
+                {
+                    "summary": "获准本地模型模拟评阅完成，全部维度具备原文页序依据。",
+                    "items": {
+                        "topic_significance": {
+                            "score": 90,
+                            "comment": "选题紧扣科学文献信息抽取",
+                            "page": 1,
+                            "section": "1 Introduction",
+                            "quote": "1 Introduction",
+                        },
+                        "methodology_rigor": {
+                            "score": 88,
+                            "comment": "实验方法设计合理",
+                            "page": 1,
+                            "section": "2 Experimental Method",
+                            "quote": "2 Experimental Method",
+                        },
+                        "innovation_contribution": {
+                            "score": 86,
+                            "comment": "结论凝练核心贡献",
+                            "page": 1,
+                            "section": "3 Conclusion",
+                            "quote": "3 Conclusion",
+                        },
+                        "writing_structure": {
+                            "score": 84,
+                            "comment": "参考文献与章节结构完整",
+                            "page": 1,
+                            "section": "References",
+                            "quote": "References",
+                        },
+                    },
+                },
+                ensure_ascii=False,
+            )
+
+        monkeypatch.setattr(model_connection, "default_runner", valid_runner)
+        succeeded = client.post(review_url, headers=headers)
+        assert succeeded.status_code == 200, succeeded.text
+        succ_data = succeeded.json()
+        assert succ_data["status"] == "succeeded"
+        assert succ_data["overall_score"] == 87.2
+        assert succ_data["model"] == "synthetic-local-reviewer"
+        portrait_scored = client.get(portrait_url).json()
+        assert portrait_scored["thesis_status"] == "已计分"
+        assert portrait_scored["thesis_score"] == 87.2
+        assert portrait_scored["total"] == 86.88
+        assert "synthetic-local-reviewer" in portrait_scored["thesis_source"]
+        assert "模拟口径" in portrait_scored["thesis_source"]
+
+        # 6. Provider error preserves prior verified score and never leaks error text.
+        def failing_runner(config, text):
+            raise TimeoutError("sensitive-provider-secret")
+
+        monkeypatch.setattr(model_connection, "default_runner", failing_runner)
+        failed = client.post(review_url, headers=headers)
+        assert failed.status_code == 200
+        assert failed.json()["status"] == "failed"
+        assert "sensitive-provider-secret" not in failed.text
+
+        history = client.get(review_url)
+        assert history.status_code == 200
+        runs = history.json()["items"]
+        assert len(runs) == 5
+        assert [r["status"] for r in runs] == ["failed", "succeeded", "partial", "failed", "disabled"]
+        assert "sensitive-provider-secret" not in history.text
+
+        still_scored = client.get(portrait_url).json()
+        assert still_scored["thesis_score"] == 87.2
+        assert still_scored["total"] == 86.88
+
+        # 7. Uploading a newer thesis version supersedes v1 until v2 is reviewed.
+        upload = client.post(
+            "/api/papers",
+            headers=headers,
+            data={
+                "student_id": 49,
+                "expected_version": 1,
+                "covered_student_ids": "[49]",
+                "title": "面向科学文献的信息抽取研究（修订稿）",
+            },
+            files={"file": ("v2.pdf", text_pdf())},
+        )
+        assert upload.status_code == 200, upload.text
+        assert run_once(database)
+        superseded = client.get(portrait_url).json()
+        assert superseded["thesis_paper"]["version"] == 2
+        assert superseded["thesis_status"] == "必需材料待补"
+        assert superseded["thesis_score"] is None
+        assert superseded["total"] is None
+
+        # 8. Paper thesis review endpoints enforce papers grants.
+        with connection(database) as db:
+            db.execute("UPDATE users SET school_full=0,school_view=0 WHERE id=?", (admin_id,))
+        assert client.get(review_url).status_code == 403
+        assert client.post(review_url, headers=headers).status_code == 403

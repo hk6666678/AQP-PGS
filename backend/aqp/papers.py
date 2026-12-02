@@ -270,6 +270,44 @@ def register_papers(
             actor, _ = current(db, request)
             return semantic_history_for(db, actor["id"], version_id)
 
+    @app.post("/api/papers/{version_id}/thesis-review")
+    def thesis_review_run(version_id: int, request: Request) -> dict[str, object]:
+        from aqp.thesis_review import review_paper
+
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            row = record(db, version_id)
+            access(
+                db,
+                actor["id"],
+                row,
+                ("maintain", "view", "identity", "analyze", "download"),
+            )
+            read_version_blob(root, row)
+            if row["status"] != "succeeded" or not row["result"]:
+                raise HTTPException(409, "请先完成本地解析")
+            # Keep authorization stable through dispatch, then recheck before delivery.
+            result = review_paper(path, row, actor["id"])
+            access(db, actor["id"], row, ("view", "identity", "analyze", "download"))
+            return result
+
+    @app.get("/api/papers/{version_id}/thesis-review")
+    def thesis_review_history(version_id: int, request: Request) -> dict[str, object]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            row = record(db, version_id)
+            access(db, actor["id"], row, ("view", "identity", "analyze", "download"))
+            read_version_blob(root, row)
+            items = [
+                {**json.loads(r["result"]), "id": r["id"], "created_at": r["created_at"]}
+                for r in db.execute(
+                    "SELECT * FROM paper_thesis_reviews WHERE version_id=? ORDER BY id DESC",
+                    (version_id,),
+                )
+            ]
+            audit(db, actor["id"], "paper.thesis_review.history", str(version_id))
+            return {"items": items}
+
     @app.get("/api/papers/{version_id}/evidence")
     def evidence(version_id: int, request: Request) -> dict[str, object]:
         with connection(path) as db:

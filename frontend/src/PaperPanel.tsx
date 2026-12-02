@@ -113,6 +113,8 @@ export function PaperPanel({csrf}:{csrf:string}) {
        {paper.status === "succeeded" && <>
          <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "智能特征", `/api/papers/${paper.id}/semantic`, true)}>提取智能特征</button>
          <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "智能特征与历史依据", `/api/papers/${paper.id}/semantic`)}>智能特征与历史依据</button>
+         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "模拟论文评阅", `/api/papers/${paper.id}/thesis-review`, true)}>模拟论文评阅</button>
+         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "论文评阅历史", `/api/papers/${paper.id}/thesis-review`)}>论文评阅历史</button>
        </>}
        <a href={`/api/papers/${paper.id}/download`}>下载原件</a>
        {paper.status === "failed" && <button onClick={() => void call(`/api/papers/${paper.id}/retry`, { method: "POST", headers: { "X-CSRF-Token": csrf } }).then(refresh).catch((error) => setError(String(error)))}>重试解析</button>}
