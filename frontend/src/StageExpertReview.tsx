@@ -70,14 +70,14 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
     }
   }
 
-  return <section aria-label="专家复核">
-    <h4>规则与分类对照 · 专家复核 · 模拟口径</h4>
+  return <section className="portrait-section-card" aria-label="专家复核">
+    <h4>AI 评审专家解读与专家复核 · 模拟口径</h4>
     <div className="table-wrap"><table>
       <thead><tr><th>规则综合分</th><th>分类建议</th><th>对照结果</th></tr></thead>
       <tbody><tr>
         <td>{comparison.rule_total ?? "暂缓出分"} · {recommendation(comparison.rule_recommended)}</td>
         <td>{recommendation(comparison.candidate_recommended)}</td>
-        <td>{comparison.status}</td>
+        <td><span className="status-tag">{comparison.status}</span></td>
       </tr></tbody>
     </table></div>
     <p>规则依据 · 模拟拔尖分界 {comparison.rule_threshold} 分，分项得分和权重见上表。</p>
@@ -87,8 +87,14 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       决策树 {recommendation(comparison.candidate_models.decision_tree)}，
       神经网络 {recommendation(comparison.candidate_models.neural_network)}。
     </p>}
-    <button type="button" disabled={busy} onClick={() => void submit("explanation")}>生成模型解释</button>
-    {explanation && <p>模型辅助解释 · {explanation}</p>}
+    <button type="button" disabled={busy} onClick={() => void submit("explanation")}>
+      {busy ? "正在以评审专家视角生成解读…" : "生成模型解释"}
+    </button>
+    {explanation && (
+      <div className="expert-explanation-box">
+        {explanation.replace(/\*\*/g, "")}
+      </div>
+    )}
     {error && <p role="alert">{error}</p>}
     {portrait.review_can_write && <form onSubmit={event => void submit("reviews", event)}>
       <label>复核判断<select name="decision">

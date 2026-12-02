@@ -13,6 +13,7 @@ type Stage = {
   overlap: Ratio;
   overlap_students: { id: number; name: string }[];
   score_distribution: (Ratio & { score: number })[];
+  tier_distribution?: (Ratio & { tier: string })[];
 };
 type Profile = { cycle: string | null; scope: Scope; stages: Stage[] };
 
@@ -45,16 +46,20 @@ export function InstituteProfile() {
   }, [scope]);
 
   return <section className="card" aria-label="研究院总体画像">
-    <h3>研究院总体画像</h3>
-    <p>模拟口径{profile?.cycle && ` · ${profile.cycle}`}</p>
-    <label>统计范围<select value={scope} onChange={(event) => {
-      setScope(event.target.value === "due" ? "due" : "evaluated");
-      setProfile(undefined);
-      setError("");
-    }}>
-      <option value="evaluated">仅看已评</option>
-      <option value="due">全部应评</option>
-    </select></label>
+    <div className="institute-header-bar">
+      <div>
+        <h3>研究院总体画像</h3>
+        <p className="evaluation-subtitle">模拟口径{profile?.cycle && ` · ${profile.cycle}`}</p>
+      </div>
+      <label>统计范围 <select value={scope} onChange={(event) => {
+        setScope(event.target.value === "due" ? "due" : "evaluated");
+        setProfile(undefined);
+        setError("");
+      }}>
+        <option value="evaluated">仅看已评</option>
+        <option value="due">全部应评</option>
+      </select></label>
+    </div>
     <p>已评率和待评率以应评人数为分母。统计范围适用于候选、预警、重合和分数分布。</p>
     {error && <p role="alert">{error}</p>}
     {!error && !profile && <p role="status">正在加载总体画像…</p>}
@@ -81,7 +86,12 @@ export function InstituteProfile() {
           </td>
           <td>{stage.score_distribution.length === 0 ? "暂无分数" : <ul>
             {stage.score_distribution.map(bucket => <li key={bucket.score}>{bucket.score} 分 · {ratio(bucket)}</li>)}
-          </ul>}</td>
+          </ul>}
+          {stage.tier_distribution && stage.tier_distribution.length > 0 && (
+            <ul>
+              {stage.tier_distribution.map(tier => <li key={tier.tier}>{tier.tier} · {ratio(tier)}</li>)}
+            </ul>
+          )}</td>
         </tr>)}</tbody>
       </table>
     </div>}
