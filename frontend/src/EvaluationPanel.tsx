@@ -3,6 +3,7 @@ import { EvidenceDetails } from "./EvidenceDetails";
 import { useEffect, useRef, useState } from "react";
 import { tongjiMajors } from "./tongjiMajors";
 import { EvaluationDashboard } from "./EvaluationDashboard";
+import { InstituteProfile } from "./InstituteProfile";
 type Rule = {
   id: number;
   version: number;
@@ -446,6 +447,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
       {error && <p role="alert">{error}</p>}
       {notice && <p className="notice compact-notice" role="status">{notice}</p>}
 
+      <InstituteProfile />
       <article className="card">
         <h3>为学生生成模拟评分</h3>
         <p>{rule ? `当前规则：${rule.config.name} / v${rule.version}` : "自动使用该生适用的规则。首次可直接使用内置模拟方案。"}</p>
