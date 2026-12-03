@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+
+const explanationCache = new Map<string, string>();
 
 type Comparison = {
   rule_total: number | null;
@@ -37,38 +39,81 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   studentId: number;
   csrf: string;
 }) {
+  const cacheKey = `${studentId}:${portrait.review_context}`;
   const [history, setHistory] = useState(portrait.review_history);
-  const [explanation, setExplanation] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [explanation, setExplanation] = useState(() => explanationCache.get(cacheKey) ?? "");
+  const [explanationError, setExplanationError] = useState("");
+  const [explanationBusy, setExplanationBusy] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
   const comparison = portrait.review_comparison;
 
-  async function submit(action: "reviews" | "explanation", event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-    const form = event?.currentTarget;
-    const fields = form && new FormData(form);
-    setBusy(true);
-    setError("");
+  useEffect(() => {
+    setHistory(portrait.review_history);
+  }, [portrait.review_history]);
+
+  async function loadExplanation(force: boolean, signal?: AbortSignal) {
+    if (!force) {
+      const cached = explanationCache.get(cacheKey);
+      if (cached) {
+        setExplanation(cached);
+        setExplanationError("");
+        setExplanationBusy(false);
+        return;
+      }
+    }
+    setExplanationBusy(true);
+    setExplanationError("");
+    if (force) setExplanation("");
     try {
-      const response = await fetch(`/api/students/${studentId}/stage-evaluation/${action}`, {
+      const response = await fetch(`/api/students/${studentId}/stage-evaluation/explanation`, {
         method: "POST",
         headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
-        body: fields ? JSON.stringify({
+        signal,
+      });
+      const data = await response.json();
+      if (signal?.aborted) return;
+      if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "模型解释生成失败");
+      const text = typeof data.review_explanation === "string" ? data.review_explanation : "";
+      explanationCache.set(cacheKey, text);
+      setExplanation(text);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) return;
+      setExplanationError(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      if (!signal?.aborted) setExplanationBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setExplanation(explanationCache.get(cacheKey) ?? "");
+    void loadExplanation(false, controller.signal);
+    return () => controller.abort();
+  }, [cacheKey, csrf, studentId]);
+
+  async function submitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setReviewBusy(true);
+    setReviewError("");
+    try {
+      const response = await fetch(`/api/students/${studentId}/stage-evaluation/reviews`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({
           decision: fields.get("decision"), reason: fields.get("reason"), context: portrait.review_context,
-        }) : undefined,
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "请检查复核判断和理由");
-      if (action === "reviews") {
-        setHistory(data.review_history);
-        form?.reset();
-      } else {
-        setExplanation(data.review_explanation);
-      }
+      setHistory(data.review_history);
+      form.reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "操作失败");
+      setReviewError(err instanceof Error ? err.message : "操作失败");
     } finally {
-      setBusy(false);
+      setReviewBusy(false);
     }
   }
 
@@ -89,22 +134,23 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       决策树 {recommendation(comparison.candidate_models.decision_tree)}，
       神经网络 {recommendation(comparison.candidate_models.neural_network)}。
     </p>}
-    <button type="button" disabled={busy} onClick={() => void submit("explanation")}>
-      {busy ? "正在以评审专家视角生成解读…" : "生成模型解释"}
+    <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
+      {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
     </button>
     {explanation && (
       <div className="expert-explanation-box">
         {explanation.replace(/\*\*/g, "")}
       </div>
     )}
-    {error && <p role="alert">{error}</p>}
-    {portrait.review_can_write && <form onSubmit={event => void submit("reviews", event)}>
+    {explanationError && <p role="alert">{explanationError}</p>}
+    {portrait.review_can_write && <form onSubmit={event => void submitReview(event)}>
       <label>复核判断<select name="decision">
         <option>建议列为候选</option><option>不建议列为候选</option><option>待补充材料</option>
       </select></label>
       <label>复核理由<textarea name="reason" required maxLength={2000} /></label>
-      <button disabled={busy}>保存专家复核</button>
+      <button disabled={reviewBusy}>保存专家复核</button>
     </form>}
+    {reviewError && <p role="alert">{reviewError}</p>}
     {history.length > 0 && <ul aria-label="专家复核历史">{history.map(entry => <li key={entry.id}>
       <strong>{entry.decision}</strong> · {entry.reviewer} · <time dateTime={entry.reviewed_at}>
         {new Date(entry.reviewed_at).toLocaleString()}
