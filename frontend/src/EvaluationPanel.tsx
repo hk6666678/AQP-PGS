@@ -6,14 +6,11 @@ import { tongjiMajors } from "./tongjiMajors";
 const tongjiMajorNames = new Set(tongjiMajors);
 
 type Student = { id: number; research_id: string; name?: string | null };
-
-const QUICK_SAMPLES = [
-  { name: "陈宇谦", researchId: "", label: "陈宇谦 · 拔尖博士（论文期）", kind: "top" },
-  { name: "林知夏", researchId: "", label: "林知夏 · 普通+预警（中期）", kind: "normal" },
-  { name: "陆一帆", researchId: "", label: "陆一帆 · 论文评阅（交通）", kind: "normal" },
-  { name: "周泽言", researchId: "", label: "周泽言 · 预警学生（<60）", kind: "warning" },
-  { name: "唐若岚", researchId: "", label: "唐若岚 · 待补材料", kind: "pending" },
-];
+type QuickSample = { id: string; label: string; kind: "top" | "normal" | "warning" | "pending" };
+type ProfileStage = {
+  stage: string;
+  tier_students?: { id: number; name: string; total: number | null; tier: string; warning?: boolean }[];
+};
 
 export function EvaluationPanel({ csrf }: { csrf: string }) {
   const [students, setStudents] = useState<Student[]>([]);
@@ -24,6 +21,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
     levels: [],
   });
   const [portraitStudent, setPortraitStudent] = useState("");
+  const [quickSamples, setQuickSamples] = useState<QuickSample[]>([]);
   const [error, setError] = useState("");
   const studentRequest = useRef(0);
 
@@ -62,6 +60,34 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
         setMajorFilters(value.filters),
       )
       .catch(() => {});
+    void call("/api/evaluation/institute-profile?scope=evaluated")
+      .then((profile: { stages?: ProfileStage[] }) => {
+        const all = (profile.stages ?? []).flatMap((st) =>
+          (st.tier_students ?? []).map((item) => ({ ...item, stage: st.stage })),
+        );
+        const picks: QuickSample[] = [];
+        const addPick = (
+          item: (typeof all)[number] | undefined,
+          label: string,
+          kind: QuickSample["kind"],
+        ) => {
+          if (item && !picks.some((p) => p.id === String(item.id))) {
+            picks.push({ id: String(item.id), label, kind });
+          }
+        };
+        const top = all.find((x) => x.tier === "拔尖学生");
+        const normalWarn = all.find((x) => x.tier === "普通学生" && x.warning);
+        const thesisNormal = all.find((x) => x.stage === "论文评阅期" && x.tier === "普通学生");
+        const warn = all.find((x) => x.tier === "预警学生");
+        const pending = all.find((x) => x.total === null);
+        addPick(top, `${top?.name} · 拔尖（${top?.total}）`, "top");
+        addPick(normalWarn, `${normalWarn?.name} · 普通+预警（${normalWarn?.total}）`, "normal");
+        addPick(thesisNormal, `${thesisNormal?.name} · 论文评阅（${thesisNormal?.total}）`, "normal");
+        addPick(warn, `${warn?.name} · 预警（${warn?.total}）`, "warning");
+        addPick(pending, `${pending?.name} · 待补材料`, "pending");
+        setQuickSamples(picks);
+      })
+      .catch(() => {});
   }, []);
 
   const otherMajors = majorFilters.majors.filter(
@@ -75,12 +101,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
     );
   }
 
-  const matchedSamples = QUICK_SAMPLES.map((sample) => {
-    const found = students.find(
-      (s) => s.name === sample.name || s.research_id === sample.researchId,
-    );
-    return found ? { ...sample, id: String(found.id) } : null;
-  }).filter((item): item is (typeof QUICK_SAMPLES)[number] & { id: string } => item !== null);
+  const matchedSamples = quickSamples;
 
   return (
     <section className="evaluation-panel">

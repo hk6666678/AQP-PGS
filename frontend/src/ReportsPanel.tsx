@@ -297,18 +297,29 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         const profileRes = await fetch("/api/evaluation/institute-profile?scope=evaluated");
         if (profileRes.ok) {
           const profile = await profileRes.json();
-          const tierMap = profile.tier_students as Record<string, { id: number; name: string; total: number | null; warning?: boolean }[]> | undefined;
-          if (tierMap) {
-            const list: FeaturedStudent[] = [];
-            for (const tier of TIER_ORDER) {
-              for (const item of tierMap[tier] ?? []) {
-                list.push({ id: item.id, name: item.name, tier, total: item.total, warning: Boolean(item.warning) });
-              }
-            }
-            setFeatured(list);
-            if (list.length > 0) {
-              void perform(() => loadStudentById(list[0].id));
-            }
+          const stages = (profile.stages ?? []) as {
+            tier_students?: { id: number; name: string; total: number | null; tier?: string; warning?: boolean }[];
+          }[];
+          const toTier = (label?: string, total?: number | null): FeaturedStudent["tier"] => {
+            if (total === null || total === undefined) return "pending";
+            if (label === "拔尖学生" || total >= 90) return "top";
+            if (label === "预警学生" || total < 60) return "warning";
+            return "normal";
+          };
+          const flat = stages.flatMap((st) =>
+            (st.tier_students ?? []).map((item) => ({
+              id: item.id,
+              name: item.name,
+              tier: toTier(item.tier, item.total),
+              total: item.total,
+              warning: Boolean(item.warning),
+            })),
+          );
+          flat.sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || (b.total ?? -1) - (a.total ?? -1));
+          const deduped = flat.filter((item, idx) => flat.findIndex((x) => x.id === item.id) === idx);
+          setFeatured(deduped.slice(0, 12));
+          if (deduped.length > 0) {
+            void perform(() => loadStudentById(deduped[0].id));
           }
         }
       } catch {

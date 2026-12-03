@@ -79,15 +79,28 @@ export function AnalysisPanel({ csrf }: { csrf: string }) {
     if (snapshot) resultHeading.current?.focus();
   }, [snapshot]);
 
-  const [milestoneAlerts, setMilestoneAlerts] = useState<{ total?: number; overdue?: number; due_soon?: number; items?: unknown[] } | null>(null);
+  const [processSummary, setProcessSummary] = useState<{ due: number; evaluated: number; warning: number; missing: number } | null>(null);
 
   useEffect(() => {
     void (async () => {
       try {
-        const res = await fetch("/api/cultivation/milestone-alerts");
-        if (res.ok) setMilestoneAlerts(await res.json());
+        const res = await fetch("/api/evaluation/institute-profile?scope=evaluated");
+        if (!res.ok) return;
+        const data = await res.json();
+        const stages = (data.stages ?? []) as {
+          due?: number;
+          evaluated?: { numerator?: number };
+          warning?: { numerator?: number };
+          missing_materials?: number;
+        }[];
+        setProcessSummary({
+          due: stages.reduce((s, x) => s + (x.due ?? 0), 0),
+          evaluated: stages.reduce((s, x) => s + (x.evaluated?.numerator ?? 0), 0),
+          warning: stages.reduce((s, x) => s + (x.warning?.numerator ?? 0), 0),
+          missing: stages.reduce((s, x) => s + (x.missing_materials ?? 0), 0),
+        });
       } catch {
-        /* 预警只读总览失败不阻塞 */
+        /* 培养概览失败不阻塞 */
       }
     })();
   }, []);
@@ -100,22 +113,22 @@ export function AnalysisPanel({ csrf }: { csrf: string }) {
   return (
     <section className="card cockpit-stage-enter">
       <h2>培养过程监测与按学生分析</h2>
-      {milestoneAlerts && (
+      {processSummary && (
         <div className="cockpit-kpi-strip" aria-label="全院培养节点监测概览">
           <div className="cockpit-kpi-tile">
-            <span className="cockpit-kpi-label">全院预警监测</span>
-            <strong className="cockpit-kpi-val">{milestoneAlerts.total ?? milestoneAlerts.items?.length ?? 0} 条</strong>
-            <span className="cockpit-kpi-sub">基于当前授权范围实时统计</span>
+            <span className="cockpit-kpi-label">在册应评研究生</span>
+            <strong className="cockpit-kpi-val">{processSummary.due} 人</strong>
+            <span className="cockpit-kpi-sub">已完成当期评价 {processSummary.evaluated} 人</span>
           </div>
           <div className="cockpit-kpi-tile">
-            <span className="cockpit-kpi-label">已逾期节点</span>
-            <strong className="cockpit-kpi-val">{milestoneAlerts.overdue ?? 0}</strong>
-            <span className="cockpit-kpi-sub">需导师与学院重点督办</span>
+            <span className="cockpit-kpi-label">培养进度预警</span>
+            <strong className="cockpit-kpi-val">{processSummary.warning} 人</strong>
+            <span className="cockpit-kpi-sub">存在节点逾期或学业风险</span>
           </div>
           <div className="cockpit-kpi-tile">
-            <span className="cockpit-kpi-label">临近截止提醒</span>
-            <strong className="cockpit-kpi-val">{milestoneAlerts.due_soon ?? 0}</strong>
-            <span className="cockpit-kpi-sub">建议提前跟进培养进度</span>
+            <span className="cockpit-kpi-label">待补材料暂缓</span>
+            <strong className="cockpit-kpi-val">{processSummary.missing} 人</strong>
+            <span className="cockpit-kpi-sub">缺论文送审或中期进展记录</span>
           </div>
         </div>
       )}
