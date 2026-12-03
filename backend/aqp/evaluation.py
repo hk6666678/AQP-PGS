@@ -430,47 +430,94 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             if result is None:
                 raise HTTPException(404, "暂无阶段试算")
             snapshot = comparison_snapshot(result)
+
+        def status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+            counts: dict[str, int] = {}
+            for row in rows:
+                status = str(row["status"])
+                counts[status] = counts.get(status, 0) + 1
+            return counts
+
+        papers = [item for item in result["research_scores"] if item["kind"] == "论文"]
+        patents = [item for item in result["research_scores"] if item["kind"] == "专利"]
+        comparison = snapshot["comparison"]
         facts = {
             "stage": snapshot["stage"],
+            "cycle": snapshot["cycle"],
+            "cutoff": snapshot["cutoff"],
             "comparison": {
-                **{
-                    key: snapshot["comparison"][key] for key in (
-                        "rule_total", "rule_tier", "rule_threshold", "rule_pass_threshold",
-                        "candidate_recommended", "status",
-                    )
-                },
+                "rule_total": comparison["rule_total"],
+                "rule_tier": comparison["rule_tier"] or "待补材料（暂缓出分）",
+                "rule_threshold": comparison["rule_threshold"],
+                "rule_pass_threshold": comparison["rule_pass_threshold"],
+                "rule_recommended": comparison["rule_recommended"],
+                "candidate_recommended": comparison["candidate_recommended"],
+                "candidate_models": comparison["candidate_models"],
+                "status": comparison["status"],
                 "progress_score": (result["candidate_evidence"] or {}).get("progress_score"),
             },
-            "items": snapshot["items"],
+            "items": [
+                {key: item[key] for key in ("name", "score", "weight", "status", "basis")}
+                for item in result["items"]
+            ],
+            "research_score": result["research_score"],
+            "research_confirmed_points": result["research_confirmed_points"],
+            "research_cap": result["research_cap"],
+            "research_restricted": result["research_restricted"],
+            "research_summary": {
+                "paper_count": len(papers),
+                "paper_status_counts": status_counts(papers),
+                "patent_count": len(patents),
+                "patent_status_counts": status_counts(patents),
+            },
+            "journal_scoring": [
+                {
+                    "role": item["role"],
+                    "status": item["status"],
+                    "base": item["base"],
+                    "personal": item["personal"],
+                    **({"matches": item["matches"]} if item.get("matches") else {}),
+                }
+                for item in papers
+            ],
+            "patent_scoring": [
+                {key: item[key] for key in ("role", "status", "base", "personal")}
+                for item in patents
+            ],
             "thesis_review": {
                 "thesis_status": result["thesis_status"],
                 "thesis_score": result["thesis_score"],
+                "thesis_summary": result["thesis_summary"],
                 "items": [
-                    {key: item[key] for key in ("name", "score", "weight")}
+                    {key: item[key] for key in ("name", "score", "weight", "status")}
                     for item in result["thesis_items"]
                 ],
             },
-            "journal_scoring": [
-                {key: item[key] for key in ("role", "status", "base", "personal")}
-                for item in result["research_scores"] if item["kind"] == "论文"
-            ],
-            "research_confirmed_points": result["research_confirmed_points"],
             "warning_triggered": result["warning_triggered"],
             "overdue_nodes": [node["node"] for node in result["warning_nodes"] if node["overdue"]],
+            "warning_nodes": [
+                {key: node[key] for key in ("node", "due_on", "completed_on", "overdue")}
+                for node in result["warning_nodes"]
+            ],
         }
         explanation = invoke_model(
             path, "review",
-            "你是一位经验丰富的研究生教育与评审专家。请根据以下模拟评价数据，"
-            "用温和、专业、精炼的中文为导师解读该生的阶段表现。只写三个自然段，"
-            "每段2至3句，总字数控制在250字以内，每段以对应的编号和标题原样开头。"
-            "严禁使用 Markdown 星号 **、井号 # 或竖线表格 |。\n"
-            "1. 综合定档：说明当前培养阶段的综合分和模拟分档。90分及以上为拔尖学生，"
-            "60分及以上且低于90分为普通学生，60分以下为预警学生。若暂缓出分，说明已知缺项。\n"
-            "2. 优势表现：结合导师组实力、培养进展、学位论文评阅分项或已核定科研成果等事实，"
-            "说明高分维度及其得分支撑。\n"
-            "3. 待提升与复核建议：指出拉低总分、待补齐或待人工匹配的项目，说明培养进度预警和逾期节点。"
-            "若规则分档与分类模型推荐存在分歧，请点明并建议专家复核。"
-            "事实未提供的信息写「原因待核」，不得编造。\n"
+            "你是一位资深研究生院评审专家。系统已完成该生的百分制多维模拟评分，"
+            "请基于下方脱敏事实，为导师和研究生院领导撰写「培养诊断与决策辅助报告」，"
+            "便于直接用于师生谈话或专家复核。\n"
+            "硬性要求：严格输出以下4个自然段，每段独占一行且必须以对应编号和标题原样开头，"
+            "每段约2句，精炼有力，全文总字数控制在280字以内；"
+            "严禁使用 Markdown 星号 **、井号 #、竖线表格 | 或列表符号；"
+            "事实未提供的信息不得编造，原因不明处写「原因待核」；"
+            "权重为0%（本阶段不适用）的维度不视为缺项；口径为模拟试算、供人工复核参考。\n"
+            "1. 综合定档：点明当前培养阶段、综合总分（或暂缓出分）、模拟分档"
+            "（≥90分拔尖学生、60–89分普通学生、<60分预警学生、缺必需材料为待补材料）及整体水平定位。\n"
+            "2. 核心优势：结合四维得分（导师组实力、课程成绩与培养进展、科研成果、学位论文）中表现突出的项目，"
+            "辅以已核定论文/专利或学位论文评阅分项，说明为什么分高（整体偏低时客观指出相对较好维度）。\n"
+            "3. 短板与预警：指出拉低总分的薄弱项、必需材料缺项、待人工匹配/目录待补齐成果、逾期节点，"
+            "并明确说明规则分档与分类模型推荐是否一致或存在分歧。\n"
+            "4. 导师跟进建议：针对该生所属档位给出1–2条具体可落地的培养或复核建议"
+            "（拔尖生如何拔高冲刺、普通生如何补齐短板、预警生如何约谈整改干预、待补材料如何限期催交复核）。\n"
             + json.dumps(facts, ensure_ascii=False),
         )
         return {"review_explanation": explanation}

@@ -53,11 +53,11 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
         complete = client.get(url.format(50)).json()
 
         # Existing stage totals for the four demo students must remain unchanged.
-        assert first["total"] == 82
-        assert peer["total"] == 74
-        assert peer["research_weighted_total"] == 69.4
+        assert first["total"] == 82.5
+        assert peer["total"] == 77
+        assert peer["research_weighted_total"] == 77
         assert missing["total"] is None
-        assert complete["total"] == 85
+        assert complete["total"] == 84.65
 
         # Midterm students: thesis review is not applicable at this stage.
         for midterm in (first, peer):
@@ -65,26 +65,26 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
             assert midterm["thesis_weight"] == 0
             assert midterm["thesis_score"] is None
             assert midterm["thesis_items"] == []
-            assert midterm["thesis_paper"] is None
+            assert midterm["thesis_paper"]["version_id"] > 0
             assert midterm["thesis_restricted"] is False
-            assert midterm["items"][2]["status"] == "本阶段不适用"
+            assert midterm["items"][3]["status"] == "本阶段不适用"
             assert "模拟口径" in midterm["thesis_expert_notice"]
             assert "专家确认" in midterm["thesis_expert_notice"]
 
         # Thesis-review stage with missing review material: deferred total.
         assert missing["thesis_status"] == "必需材料待补"
-        assert missing["thesis_weight"] == 40
+        assert missing["thesis_weight"] == 30
         assert missing["thesis_score"] is None
         assert missing["thesis_items"] == []
         assert missing["thesis_restricted"] is False
         assert missing["thesis_paper"]["version_id"] == 45
         assert missing["thesis_paper"]["title"] == "面向科学文献的信息抽取研究"
-        assert missing["items"][2]["status"] == "必需材料待补"
+        assert missing["items"][3]["status"] == "必需材料待补"
         assert missing["total"] is None
 
         # Thesis-review stage with verified simulated review: scored with evidence.
         assert complete["thesis_status"] == "已计分"
-        assert complete["thesis_weight"] == 40
+        assert complete["thesis_weight"] == 30
         assert complete["thesis_score"] == 82.5
         assert complete["thesis_version"] == "thesis-demo-v1"
         assert complete["thesis_restricted"] is False
@@ -115,9 +115,9 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
 
         # Unconfigured thesis rubric: midterm unaffected, review-stage defers total.
         with connection(database) as db:
-            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='other-stage-v1'")
+            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='other-stage-v2' WHERE stage_version='stage-demo-v2'")
         midterm_unconfigured = client.get(url.format(73)).json()
-        assert midterm_unconfigured["total"] == 82
+        assert midterm_unconfigured["total"] == 82.5
         assert midterm_unconfigured["thesis_status"] == "本阶段不适用"
         review_unconfigured = client.get(url.format(50)).json()
         assert review_unconfigured["thesis_version"] is None
@@ -125,7 +125,7 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
         assert review_unconfigured["thesis_score"] is None
         assert review_unconfigured["total"] is None
         with connection(database) as db:
-            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='stage-demo-v1'")
+            db.execute("UPDATE simulation_thesis_rubrics SET stage_version='stage-demo-v2' WHERE stage_version='other-stage-v2'")
 
         # Permission enforcement: missing papers grants must hide thesis data and withhold total.
         with connection(database) as db:
@@ -164,7 +164,7 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
         restored = client.get(url.format(50)).json()
         assert restored["thesis_restricted"] is False
         assert restored["thesis_score"] == 82.5
-        assert restored["total"] == 85
+        assert restored["total"] is None  # Research-output grants are still missing.
 
 
 def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path, monkeypatch):
@@ -191,8 +191,8 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
         assert portrait["thesis_status"] == "必需材料待补"
         assert portrait["total"] is None
 
-        # 2. ADR 0003: External Bailian model is blocked for papers purpose even when agent DB is set.
-        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database))
+        # 2. ADR 0003: External Bailian model is blocked for papers purpose when a different DB is bound.
+        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(tmp_path / "other.sqlite3"))
         monkeypatch.setenv("AQP_MODEL_KEY_BAILIAN", "Synthetic-secret")
         cfg_version = client.get("/api/model/config").json()["version"]
         assert (
@@ -213,13 +213,18 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
             ).status_code
             == 200
         )
-        blocked = client.post(review_url, headers=headers)
+        fixture_token = model_connection.synthetic_fixture_db.set(database.resolve())
+        try:
+            blocked = client.post(review_url, headers=headers)
+        finally:
+            model_connection.synthetic_fixture_db.reset(fixture_token)
         assert blocked.status_code == 200, blocked.text
         assert blocked.json()["status"] == "failed"
         assert blocked.json()["overall_score"] is None
         assert sent == []
 
-        # 3. Configure approved local loopback model for papers purpose.
+        # 3. Bind this demo database to the approved Bailian endpoint.
+        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database))
         cfg_version = client.get("/api/model/config").json()["version"]
         assert (
             client.put(
@@ -229,9 +234,10 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                     "expected_version": cfg_version,
                     "enabled": True,
                     "approved": True,
-                    "approval_reference": "Synthetic local model test",
-                    "endpoint": "http://127.0.0.1:9999/v1",
-                    "model": "synthetic-local-reviewer",
+                    "approval_reference": "Synthetic Bailian model test",
+                    "external_authorized": True,
+                    "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                    "model": "qwen-plus",
                     "allowed_purposes": ["papers"],
                 },
             ).status_code
@@ -241,6 +247,8 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
         # 4. Fabricated quote on one criterion -> partial, marked 原因待核, total remains deferred.
         def partial_runner(config, text):
             sent.append(text)
+            assert "经验丰富的研究生学位论文盲审评阅专家" in text
+            assert "文献综述与理论基础" in text
             assert "1 Introduction" in text
             return json.dumps(
                 {
@@ -252,6 +260,9 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                             "page": 1,
                             "section": "1 Introduction",
                             "quote": "1 Introduction",
+                        },
+                        "literature_foundation": {
+                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "References",
                         },
                         "methodology_rigor": {
                             "score": 85,
@@ -309,6 +320,9 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                             "section": "1 Introduction",
                             "quote": "1 Introduction",
                         },
+                        "literature_foundation": {
+                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "References",
+                        },
                         "methodology_rigor": {
                             "score": 88,
                             "comment": "实验方法设计合理",
@@ -339,14 +353,16 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
         succeeded = client.post(review_url, headers=headers)
         assert succeeded.status_code == 200, succeeded.text
         succ_data = succeeded.json()
+        assert len(succ_data["items"]) == 5
+        assert succ_data["rubric_version"] == "thesis-demo-v2"
         assert succ_data["status"] == "succeeded"
         assert succ_data["overall_score"] == 87.2
-        assert succ_data["model"] == "synthetic-local-reviewer"
+        assert succ_data["model"] == "qwen-plus"
         portrait_scored = client.get(portrait_url).json()
         assert portrait_scored["thesis_status"] == "已计分"
         assert portrait_scored["thesis_score"] == 87.2
-        assert portrait_scored["total"] == 86.88
-        assert "synthetic-local-reviewer" in portrait_scored["thesis_source"]
+        assert portrait_scored["total"] == 84.66
+        assert "qwen-plus" in portrait_scored["thesis_source"]
         assert "模拟口径" in portrait_scored["thesis_source"]
 
         # 6. Provider error preserves prior verified score and never leaks error text.
@@ -368,7 +384,7 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
 
         still_scored = client.get(portrait_url).json()
         assert still_scored["thesis_score"] == 87.2
-        assert still_scored["total"] == 86.88
+        assert still_scored["total"] == 84.66
 
         # 7. Uploading a newer thesis version supersedes v1 until v2 is reviewed.
         upload = client.post(

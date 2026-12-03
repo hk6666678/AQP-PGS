@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-type Paper = { id: number; version: number; title?: string; level: string; discipline: string; year: string };
+import { PaperReviewActions } from "./ThesisReviewPortrait";
+
+type Paper = { status: string; id: number; version: number; title?: string; level: string; discipline: string; year: string };
 type Label = { version: number; label: string; basis: string; confirmed_by: string };
 type History = { label: string; version: number; items: Label[] };
 type Comparison = {
@@ -65,6 +67,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
     return () => { current = false; };
   }, [id]);
 
+  const selectedPaper = papers?.find((paper) => String(paper.id) === id);
   return (
     <section className="card">
       <h2>专家样本标签与同类比较</h2>
@@ -87,6 +90,8 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
           </option>)}
         </select>
       </label>
+      {selectedPaper?.title && <PaperReviewActions key={`review-${id}`} id={selectedPaper.id}
+        ready={selectedPaper.status === "succeeded"} csrf={csrf} />}
       {papers?.length === 0 && <p>{canViewPapers ? "当前授权范围内暂无学位论文。" : "当前账号没有学位论文查看权限。"}</p>}
       <form onSubmit={async (event) => {
         event.preventDefault();

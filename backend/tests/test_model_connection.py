@@ -131,6 +131,6 @@ def test_external_config_cannot_send_from_ordinary_app(client, tmp_path, monkeyp
     result = client.post(f"/api/papers/{paper['id']}/semantic", headers=headers)
     assert result.status_code == 200
     assert result.json()["status"] == "failed"
-    assert len(sent) == 1
+    assert len(sent) == 2
     monkeypatch.delenv("AQP_MODEL_KEY_BAILIAN")
     assert client.get("/api/model/status").json()["message"] == "模型凭证尚未配置"

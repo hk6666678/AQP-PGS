@@ -29,6 +29,7 @@ function getTierBadge(total: number | null) {
 
 export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
   const [portrait, setPortrait] = useState<Portrait | null>();
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +47,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
     }
     void load();
     return () => controller.abort();
-  }, [studentId]);
+  }, [studentId, revision]);
 
   const researchItemScore = portrait?.research_score
     ?? portrait?.items.find((item) => item.name === "科研成果")?.score
@@ -125,7 +126,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       </div>
 
-      <ThesisReviewPortrait portrait={portrait} />
+      <ThesisReviewPortrait portrait={portrait} csrf={csrf} onReviewed={() => setRevision((value) => value + 1)} />
       <CandidateWarningPortrait portrait={portrait} />
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}

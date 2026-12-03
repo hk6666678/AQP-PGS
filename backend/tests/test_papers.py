@@ -50,7 +50,9 @@ def test_paper_queue_and_worker_failure_retains_version(client, tmp_path):
     result = client.get("/api/papers").json()["items"][0]
     assert result["status"] == "failed"
     assert result["failure_code"] == "no_text"
-    assert client.get(f"/api/papers/{item['id']}/download").status_code == 200
+    preview = client.get(f"/api/papers/{item['id']}/download?inline=true")
+    assert preview.headers["content-disposition"].startswith("inline;")
+    assert client.get(f"/api/papers/{item['id']}/download").headers["content-disposition"].startswith("attachment;")
     assert (
         client.post(f"/api/papers/{item['id']}/retry", headers=headers).status_code
         == 200

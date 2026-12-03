@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 export type ThesisEvidence = {
   page: number;
   section: string;
@@ -79,11 +81,56 @@ function ThesisItemsTable({ items }: { items: ThesisItem[] }) {
   );
 }
 
-export function ThesisReviewPortrait({ portrait }: { portrait: ThesisPortraitBlock }) {
+type Review = { model: string; overall_score: number | null; summary: string; items: ThesisItem[] };
+
+export function PaperReviewActions({ id, ready, csrf, onReviewed }: {
+  id: number; ready: boolean; csrf: string; onReviewed?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Review>();
+  const [error, setError] = useState("");
+  async function review() {
+    setBusy(true);
+    setError("");
+    setResult(undefined);
+    try {
+      const response = await fetch(`/api/papers/${id}/thesis-review`, {
+        method: "POST", headers: { "X-CSRF-Token": csrf },
+      });
+      const data = await response.json();
+      if (!response.ok) throw Error(data.detail || "论文评阅失败");
+      setResult(data);
+      onReviewed?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "无法读取评阅结果");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div>
+    <a href={`/api/papers/${id}/download?inline=true`} target="_blank" rel="noreferrer">查看论文 PDF</a>
+    <button type="button" className="secondary" disabled={busy || !ready} onClick={review}>
+      {busy ? "模型正在评阅…" : "发起模型盲审"}
+    </button>
+    {error && <p role="alert">{error}</p>}
+    {result && <details open><summary>本次评阅 · {result.model} · {result.overall_score ?? "暂缓计分"}</summary>
+      <p>{result.summary}</p><ThesisItemsTable items={result.items} />
+    </details>}
+  </div>;
+}
+
+export function ThesisReviewPortrait({ portrait, csrf, onReviewed }: {
+  portrait: ThesisPortraitBlock; csrf: string; onReviewed: () => void;
+}) {
   return (
     <div className="portrait-section-card" aria-label="学位论文评阅">
       <h4>学位论文评阅 · 模拟口径</h4>
       <p>{portrait.thesis_expert_notice}</p>
+      {portrait.thesis_paper && <>
+        {portrait.thesis_weight === 0 && <p>{portrait.thesis_paper.title}</p>}
+        <PaperReviewActions key={portrait.thesis_paper.version_id} id={portrait.thesis_paper.version_id}
+          ready={portrait.thesis_paper.status === "succeeded"} csrf={csrf} onReviewed={onReviewed} />
+      </>}
       {portrait.thesis_status === "本阶段不适用" ? (
         <>
           <p>

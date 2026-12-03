@@ -32,7 +32,7 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 def model_target_allowed(path: Path, config: "ModelConfig", purpose: str) -> bool:
     if urlsplit(config.endpoint).hostname in LOOPBACK_HOSTS:
         return True
-    if purpose not in {"agent", "review"}:
+    if purpose not in {"agent", "review", "papers"}:
         return False
     if (
         not config.external_authorized
@@ -41,7 +41,7 @@ def model_target_allowed(path: Path, config: "ModelConfig", purpose: str) -> boo
     ):
         return False
     target_db = path.resolve()
-    if synthetic_fixture_db.get() == target_db:
+    if purpose != "papers" and synthetic_fixture_db.get() == target_db:
         return True
     business_db = os.environ.get("AQP_BAILIAN_AGENT_DB")
     return bool(business_db and Path(business_db).resolve() == target_db)

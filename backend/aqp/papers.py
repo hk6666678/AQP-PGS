@@ -322,7 +322,7 @@ def register_papers(
             }
 
     @app.get("/api/papers/{version_id}/download")
-    def download(version_id: int, request: Request) -> Response:
+    def download(version_id: int, request: Request, inline: bool = False) -> Response:
         with connection(path) as db:
             actor, _ = current(db, request)
             row = record(db, version_id)
@@ -333,7 +333,7 @@ def register_papers(
                 content,
                 media_type="application/pdf",
                 headers={
-                    "Content-Disposition": "attachment; filename*=UTF-8''"
+                    "Content-Disposition": ("inline" if inline else "attachment") + "; filename*=UTF-8''"
                     + quote(row["original_filename"]),
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
