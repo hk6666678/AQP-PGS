@@ -336,10 +336,11 @@ function Growth({ snapshots }: { snapshots: SnapshotItem[] }) {
 }
 const tongjiMajorNames = new Set(tongjiMajors);
 const QUICK_SAMPLES = [
-  { name: "陈知夏", researchId: "R-fa57f658ef034f6b9d6e85fbda60245c", label: "陈知夏 · 培养中期" },
-  { name: "林昱辰", researchId: "R-d088f93bf8384d09b740a01a85163ffd", label: "林昱辰 · 培养中期" },
-  { name: "陈若岚", researchId: "R-870a027c7c06427e91815074a2c954db", label: "陈若岚 · 待补材料" },
-  { name: "林一帆", researchId: "R-c07b833aebfe4a61b0cc1367cb74fb90", label: "林一帆 · 论文已评" },
+  { name: "陈宇谦", researchId: "R-6f41ca5c01ba45d1bf7fd7c8711820e9", label: "拔尖 · 陈宇谦", kind: "top" },
+  { name: "陈知夏", researchId: "R-fa57f658ef034f6b9d6e85fbda60245c", label: "普通 · 陈知夏（候选且预警）", kind: "normal" },
+  { name: "林泽言", researchId: "R-d11f313ad3f94124954821863bfb11ec", label: "预警 · 林泽言", kind: "warning" },
+  { name: "孙晨曦", researchId: "R-7ba69ecc21eb44349111f6692107edc6", label: "待补材料 · 孙晨曦", kind: "pending" },
+  { name: "林一帆", researchId: "R-c07b833aebfe4a61b0cc1367cb74fb90", label: "论文已评 · 林一帆", kind: "thesis" },
 ] as const;
 
 export function EvaluationPanel({ csrf }: { csrf: string }) {
@@ -446,62 +447,64 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
       .catch(() => {});
   }, []);
   const rule = rules.find((r) => r.id === selected);
+  function selectStudent(id: number) {
+    setPortraitStudent(String(id));
+    window.requestAnimationFrame(() =>
+      document.getElementById("student-portrait-card")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+  function saveSnapshot() {
+    if (!portraitStudent) return;
+    const request = ++snapshotRequest.current;
+    setSnapshot(undefined);
+    void perform(async () => {
+      const saved = await call("/api/evaluation-snapshots", {
+        student_id: Number(portraitStudent),
+        rule_id: selected,
+      });
+      if (request !== snapshotRequest.current) return;
+      setSnapshot(saved);
+      await loadSnapshots();
+    });
+  }
+  const matchedSamples = QUICK_SAMPLES.map((sample) => {
+    const found = students.find(
+      (s) => s.name === sample.name || s.research_id === sample.researchId,
+    );
+    return found ? { ...sample, id: String(found.id) } : null;
+  }).filter((item): item is (typeof QUICK_SAMPLES)[number] & { id: string } => item !== null);
   return (
     <section className="evaluation-panel">
-      <p>
-        评分仅供模拟研究。
+      <p className="evaluation-demo-banner">
+        模拟演示 · 评分仅供模拟研究。演示顺序：全院四类分布 → 点选学生 → 个人画像、拔尖候选与预警 → 专家复核与发布。
       </p>
       {error && <p role="alert">{error}</p>}
       {notice && <p className="notice compact-notice" role="status">{notice}</p>}
 
-      <article className="card">
-        <h3>学生综合评价画像</h3>
-        <p className="evaluation-subtitle">综合分 ≥90 拔尖学生 · 60–89 普通学生 · &lt;60 预警学生（模拟口径）</p>
-        {(() => {
-          const matchedSamples = QUICK_SAMPLES.map((sample) => {
-            const found = students.find(
-              (s) => s.name === sample.name || s.research_id === sample.researchId,
-            );
-            return found ? { ...sample, id: String(found.id) } : null;
-          }).filter((item): item is (typeof QUICK_SAMPLES)[number] & { id: string } => item !== null);
-          if (matchedSamples.length === 0) return null;
-          return (
-            <div className="quick-sample-bar" aria-label="重点模拟样例一键查看">
-              <span className="quick-sample-label">重点模拟样例：</span>
-              {matchedSamples.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  className={`quick-sample-pill${portraitStudent === sample.id ? " is-active" : ""}`}
-                  onClick={() => setPortraitStudent(sample.id)}
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
-          );
-        })()}
-        <form
-          className="evaluation-toolbar-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            const request = ++snapshotRequest.current;
-            setSnapshot(undefined);
-            void perform(async () => {
-              const saved = await call("/api/evaluation-snapshots", {
-                student_id: Number(f.get("student_id")),
-                rule_id: selected,
-              });
-              if (request !== snapshotRequest.current) return;
-              setSnapshot(saved);
-              await loadSnapshots();
-            });
-          }}
-        >
+      <InstituteProfile onSelectStudent={selectStudent} />
+
+      <article className="card" id="student-portrait-card">
+        <h3>学生个人画像</h3>
+        <p className="evaluation-subtitle">综合分 ≥90 拔尖学生 · 60–89 普通学生 · &lt;60 预警学生 · 缺必需材料暂缓出分（模拟口径）</p>
+        {matchedSamples.length > 0 && (
+          <div className="quick-sample-bar" aria-label="重点模拟样例一键查看">
+            <span className="quick-sample-label">典型样例：</span>
+            {matchedSamples.map((sample) => (
+              <button
+                key={sample.id}
+                type="button"
+                className={`quick-sample-pill quick-sample-pill--${sample.kind}${portraitStudent === sample.id ? " is-active" : ""}`}
+                onClick={() => setPortraitStudent(sample.id)}
+              >
+                {sample.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="evaluation-toolbar-row">
           <label>
             学生研究编号
-            <select aria-label="学生研究编号" name="student_id" required value={portraitStudent}
+            <select aria-label="学生研究编号" name="student_id" value={portraitStudent}
               onChange={e => setPortraitStudent(e.target.value)}>
               <option value="">请选择已读取的授权学生</option>
               {students.map((student) => (
@@ -511,9 +514,6 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          <button disabled={!!rule && !rule.enabled}>保存新评分快照</button>
-        </form>
-        <div className="evaluation-secondary-actions">
           <details className="task-details"><summary>按专业缩小学生列表</summary>
           <label>
             学生列表专业筛选
@@ -542,6 +542,24 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
             </select>
           </label>
           </details>
+        </div>
+        {studentTotal !== undefined && studentTotal > students.length && (
+          <p className="evaluation-subtitle">目前显示前 {students.length} 人，可按专业缩小范围。</p>
+        )}
+        {portraitStudent
+          ? <StagePortrait key={`${portraitStudent}-${dashboardRefresh}`} studentId={Number(portraitStudent)} csrf={csrf} />
+          : <p className="muted">从上方四类分布中点击姓名，或选择典型样例，查看个人画像。</p>}
+      </article>
+
+      <details className="card task-details advanced-tools">
+        <summary>研究工具（高级）· AHP 快照评分、评分规则、模型分群与六类信号试算</summary>
+        <p className="evaluation-subtitle">
+          面向研究人员的 AHP 快照评分链路，与上方阶段评价相互独立，领导演示时可不展开。规则草稿与独立授权启用在「系统管理 → 业务规则管理」。
+        </p>
+        <div className="evaluation-secondary-actions">
+          <button type="button" disabled={!portraitStudent || (!!rule && !rule.enabled)} onClick={saveSnapshot}>
+            为所选学生保存新评分快照
+          </button>
           <button type="button" className="secondary" onClick={() => {
             const id = snapshot?.id;
             const request = ++snapshotRequest.current;
@@ -552,9 +570,8 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
                   items.some(item => item.id === id)) await openSnapshot(id);
             });
           }}>刷新当前授权范围</button>
-          <details className="task-details"><summary>查看历史评分</summary>
           <label>
-            历史快照（进入本页自动读取，选中即重查当前授权）
+            历史快照
             <select
               aria-label="历史快照"
               value={snapshot?.id ?? ""}
@@ -573,19 +590,9 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          </details>
         </div>
-        {studentTotal !== undefined && studentTotal > students.length && (
-          <p className="evaluation-subtitle">目前显示前 {students.length} 人，可按专业缩小范围。</p>
-        )}
-        {portraitStudent && <StagePortrait key={`${portraitStudent}-${dashboardRefresh}`} studentId={Number(portraitStudent)} csrf={csrf} />}
-      </article>
-      <InstituteProfile />
-      <details className="card task-details"><summary>查看或更换评分规则</summary>
-        <p>
-          规则草稿与独立授权启用已集中到「业务规则管理」；本页选择已授权规则进行评分。
-        </p>
-        <div className="evaluation-table"><p className="table-hint">可左右滑动查看完整表格</p><div className="table-wrap"><table>
+        <h4>评分规则</h4>
+        <div className="evaluation-table"><div className="table-wrap"><table>
           <thead>
             <tr>
               <th>选择</th>
@@ -626,7 +633,6 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
             ))}
           </tbody>
         </table></div></div>
-      </details>
       <EvaluationDashboard key={dashboardRefresh} refresh={dashboardRefresh} openSnapshot={(id) => {
         void perform(async () => {
           await openSnapshot(id);
@@ -811,6 +817,7 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
           </details>
         </article>
       )}
+      </details>
     </section>
   );
 }

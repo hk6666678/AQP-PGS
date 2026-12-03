@@ -44,6 +44,8 @@ type User = {
   preset_college?: string;
 };
 type Session = { user: User; csrf_token: string };
+const HOME_PAGE = "evaluation";
+const HOME_LABEL = "拔尖人才模拟评价";
 const roleNames: Record<Role, string> = {
   platform_admin: "平台管理员",
   school_data_admin: "校级数据管理员",
@@ -102,8 +104,12 @@ function App() {
   const [editingAccount, setEditingAccount] = useState<User | null>(null);
   const accountFormRef = useRef<HTMLElement>(null);
   const [navOpen, setNavOpen] = useState(false);
-  const [navLabel, setNavLabel] = useState("Agent 智能问答");
-  const [page, setPage] = useState("overview");
+  const [navLabel, setNavLabel] = useState(HOME_LABEL);
+  const [page, setPage] = useState(HOME_PAGE);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("aqp-nav-expanded") ?? "[]"); } catch { return []; }
+  });
+  useEffect(() => { localStorage.setItem("aqp-nav-expanded", JSON.stringify(expandedGroups)); }, [expandedGroups]);
   const contentRef = useRef<HTMLElement>(null);
   useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [page]);
   useEffect(() => {
@@ -112,8 +118,8 @@ function App() {
       setUsers([]);
       setPassword("");
       setUsername("");
-      setPage("overview");
-      setNavLabel("Agent 智能问答");
+      setPage(HOME_PAGE);
+      setNavLabel(HOME_LABEL);
       setEditingAccount(null);
     };
     window.addEventListener("session-expired", expired);
@@ -153,8 +159,8 @@ function App() {
       );
       setPassword("");
       setUsername("");
-      setPage("overview");
-      setNavLabel("Agent 智能问答");
+      setPage(HOME_PAGE);
+      setNavLabel(HOME_LABEL);
     });
   }
   async function create(event: React.FormEvent) {
@@ -282,20 +288,26 @@ function App() {
         </div>
         <button className="mobile-nav-toggle" aria-expanded={navOpen} aria-controls="workspace-navigation" onClick={() => setNavOpen(!navOpen)}>{navLabel} · {navOpen ? "收起导航" : "展开导航"}</button>
         <nav id="workspace-navigation" className={navOpen ? "is-open" : ""} aria-label="主导航">
-          {[
-            { label: "工作台", items: [["overview", "Agent 智能问答"]] },
+          {([
             {
-              label: "研究分析",
+              label: "演示主线",
+              items: [
+                ["evaluation", "拔尖人才模拟评价"],
+                ["reports", "三级报告"],
+                ["thesis_quality", "学位论文质量"],
+              ],
+            },
+            {
+              label: "专题分析",
               items: [
                 ["analysis", "培养过程分析"],
                 ["factors", "培养影响因素"],
-                ["thesis_quality", "学位论文质量"],
-                ["evaluation", "拔尖人才模拟评价"],
-                ["reports", "三级报告"],
+                ["overview", "Agent 智能问答"],
               ],
             },
             {
               label: "数据管理",
+              collapsible: true,
               items: [
                 ["students", "基础导入与学生档案"],
                 ["courses", "课程导入与待关联"],
@@ -309,6 +321,7 @@ function App() {
             },
             {
               label: "系统管理",
+              collapsible: true,
               items: [
                 ...(admin
                   ? [
@@ -319,10 +332,18 @@ function App() {
                 ["rules", "业务规则管理"],
               ],
             },
-          ].map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map(([key, label]) => (
+          ] as { label: string; collapsible?: boolean; items: string[][] }[]).map((group) => {
+            const expanded = !group.collapsible || expandedGroups.includes(group.label) || group.items.some(([key]) => key === page);
+            return (
+            <div className={`nav-group${group.collapsible ? " nav-group--secondary" : ""}`} key={group.label}>
+              {group.collapsible ? (
+                <button type="button" className="nav-group-toggle" aria-expanded={expanded}
+                  onClick={() => setExpandedGroups(current => current.includes(group.label)
+                    ? current.filter(label => label !== group.label) : [...current, group.label])}>
+                  {group.label}<span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                </button>
+              ) : <div className="nav-group-label">{group.label}</div>}
+              {expanded && group.items.map(([key, label]) => (
                 <button
                   key={key}
                   className={page === key ? "active" : ""}
@@ -333,10 +354,11 @@ function App() {
                 </button>
               ))}
             </div>
-          ))}
+            );
+          })}
         </nav>
         <div className="aside-foot">
-          学院试用版
+          模拟演示版 · 数据均为合成样例
         </div>
       </aside>
       <main className="content" ref={contentRef}>
@@ -382,8 +404,8 @@ function App() {
                   );
                   setSession(null);
                   setUsers([]);
-                  setPage("overview");
-                  setNavLabel("Agent 智能问答");
+                  setPage(HOME_PAGE);
+                  setNavLabel(HOME_LABEL);
                   setUsername("");
                   setPassword("");
                 })

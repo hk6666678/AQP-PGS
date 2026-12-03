@@ -78,6 +78,20 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
             },
             "overlap": {"numerator": len(overlap), "denominator": denominator},
             "overlap_students": overlap,
+            "tier_students": [
+                {
+                    "id": student["id"],
+                    "name": student["name"],
+                    "total": portrait["total"],
+                    "tier": score_tier(portrait["total"]) or "待补材料",
+                    "candidate": bool(portrait["candidate_recommended"]),
+                    "warning": bool(portrait["warning_triggered"]),
+                }
+                for student, portrait in sorted(
+                    rows,
+                    key=lambda pair: (pair[1]["total"] is None, -(pair[1]["total"] or 0)),
+                )
+            ],
             "score_distribution": [
                 {"score": score, "numerator": count, "denominator": denominator}
                 for score, count in sorted(scores.items())

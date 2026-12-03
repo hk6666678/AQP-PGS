@@ -212,7 +212,7 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -
             page.get_by_label("用户名", exact=True).fill("stage-browser")
             page.get_by_label("密码", exact=True).fill("Synthetic-stage-pass1!")
             page.get_by_role("button", name="登录平台").click()
-            expect(page.get_by_role("heading", name="Agent 智能问答")).to_be_visible()
+            expect(page.get_by_role("heading", name="拔尖人才模拟评价")).to_be_visible()
 
             page.get_by_role("button", name="拔尖人才模拟评价", exact=True).click()
             institute = page.get_by_role("region", name="研究院总体画像").filter(visible=True)
@@ -261,6 +261,7 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -
             expect(portrait.get_by_role("cell", name="选题与研究意义", exact=True)).to_be_visible()
             expect(portrait.get_by_text("原文摘录：“1 Introduction”")).to_be_visible()
 
+            page.get_by_role("button", name="数据管理", exact=True).click()
             page.get_by_role("button", name="基础导入与学生档案", exact=True).click()
             page.get_by_label("查找学生档案", exact=True).fill("陈知夏")
             page.get_by_role("button", name="查找学生", exact=True).click()

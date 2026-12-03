@@ -37,7 +37,7 @@ def model_target_allowed(path: Path, config: "ModelConfig", purpose: str) -> boo
     if (
         not config.external_authorized
         or config.endpoint != "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        or config.model != "qwen3.8-max-0902"
+        or config.model not in {"qwen3.8-max-0902", "qwen-plus"}
     ):
         return False
     target_db = path.resolve()
