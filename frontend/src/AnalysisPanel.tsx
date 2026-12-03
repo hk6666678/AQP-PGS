@@ -79,14 +79,46 @@ export function AnalysisPanel({ csrf }: { csrf: string }) {
     if (snapshot) resultHeading.current?.focus();
   }, [snapshot]);
 
+  const [milestoneAlerts, setMilestoneAlerts] = useState<{ total?: number; overdue?: number; due_soon?: number; items?: unknown[] } | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/cultivation/milestone-alerts");
+        if (res.ok) setMilestoneAlerts(await res.json());
+      } catch {
+        /* 预警只读总览失败不阻塞 */
+      }
+    })();
+  }, []);
+
   const orderedGroups = [...(snapshot?.result.groups ?? [])].sort((left, right) =>
     left.course_code.localeCompare(right.course_code) ||
     left.grading.localeCompare(right.grading) ||
     left.term.localeCompare(right.term, "zh-CN", { numeric: true })
   );
   return (
-    <section className="card">
-      <h2>按学生查看</h2>
+    <section className="card cockpit-stage-enter">
+      <h2>培养过程监测与按学生分析</h2>
+      {milestoneAlerts && (
+        <div className="cockpit-kpi-strip" aria-label="全院培养节点监测概览">
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">全院预警监测</span>
+            <strong className="cockpit-kpi-val">{milestoneAlerts.total ?? milestoneAlerts.items?.length ?? 0} 条</strong>
+            <span className="cockpit-kpi-sub">基于当前授权范围实时统计</span>
+          </div>
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">已逾期节点</span>
+            <strong className="cockpit-kpi-val">{milestoneAlerts.overdue ?? 0}</strong>
+            <span className="cockpit-kpi-sub">需导师与学院重点督办</span>
+          </div>
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">临近截止提醒</span>
+            <strong className="cockpit-kpi-val">{milestoneAlerts.due_soon ?? 0}</strong>
+            <span className="cockpit-kpi-sub">建议提前跟进培养进度</span>
+          </div>
+        </div>
+      )}
       <CultivationOverview csrf={csrf} showSnapshot={setSnapshot} />
       <details className="task-details" onToggle={(event) => {
         setShowAlertSummary(event.currentTarget.open);
@@ -100,6 +132,23 @@ export function AnalysisPanel({ csrf }: { csrf: string }) {
             分析版本 {snapshot.id} ·{" "}
             {snapshot.stale ? "已过时，请生成新版本" : "当前有效"}
           </h3>
+          <div className="cockpit-kpi-strip">
+            <div className="cockpit-kpi-tile">
+              <span className="cockpit-kpi-label">考核记录 / 学生</span>
+              <strong className="cockpit-kpi-val">{snapshot.result.assessment_count} / {snapshot.result.student_count}</strong>
+              <span className="cockpit-kpi-sub">已知状态 {snapshot.result.known_count} 条</span>
+            </div>
+            <div className="cockpit-kpi-tile">
+              <span className="cockpit-kpi-label">考核通过率</span>
+              <strong className="cockpit-kpi-val">{snapshot.result.pass_rate === null ? "待核" : `${snapshot.result.pass_rate}%`}</strong>
+              <span className="cockpit-kpi-sub">通过 {snapshot.result.passed} 条</span>
+            </div>
+            <div className="cockpit-kpi-tile">
+              <span className="cockpit-kpi-label">不通过 / 未知</span>
+              <strong className="cockpit-kpi-val">{snapshot.result.failed} / {snapshot.result.unknown}</strong>
+              <span className="cockpit-kpi-sub">缺成绩 {snapshot.result.missing_scores} 条</span>
+            </div>
+          </div>
           {snapshot.result.assessment_count === 0 && (
             <p>当前筛选范围内没有可分析的考核记录。可清空可选筛选，或检查对应环节的数据是否已导入。</p>
           )}

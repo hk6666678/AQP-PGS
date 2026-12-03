@@ -99,6 +99,22 @@ type CollegeReport = {
   basis: string;
 };
 
+type FeaturedStudent = {
+  id: number;
+  name: string;
+  tier: "top" | "normal" | "warning" | "pending";
+  total: number | null;
+  warning: boolean;
+};
+
+type StageBrief = {
+  total: number | null;
+  stage: string;
+  warning_triggered?: boolean;
+};
+
+const TIER_ORDER: FeaturedStudent["tier"][] = ["top", "normal", "warning", "pending"];
+
 const categoryNames: Record<string, string> = {
   research_papers: "科研论文",
   patents: "专利",
@@ -168,8 +184,12 @@ function Bars({ data, unit }: { data: { label: string; value: number }[]; unit: 
 }
 
 export function ReportsPanel({ csrf }: { csrf: string }) {
+  const [activeTab, setActiveTab] = useState<"student" | "group" | "college">("student");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [featured, setFeatured] = useState<FeaturedStudent[]>([]);
+  const [activeStudentId, setActiveStudentId] = useState<number | null>(null);
+  const [stageBrief, setStageBrief] = useState<StageBrief | null>(null);
   const [studentReport, setStudentReport] = useState<StudentReport>();
   const [groupReport, setGroupReport] = useState<GroupReport>();
   const [collegeReport, setCollegeReport] = useState<CollegeReport>();
@@ -237,9 +257,63 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   const otherMajors = majorFilters.majors.filter(
     (name) => !tongjiMajorNames.has(name),
   );
+  async function loadStudentById(id: number) {
+    setActiveStudentId(id);
+    setStageBrief(null);
+    const [reportRes, stageRes] = await Promise.all([
+      get(`/api/reports/students/${id}`),
+      fetch(`/api/students/${id}/stage-evaluation`).catch(() => null),
+    ]);
+    const report: StudentReport = await reportRes.json();
+    setStudentReport(report);
+    if (!college && report.student.college) setCollege(report.student.college);
+    if (!major && report.student.major) setMajor(report.student.major);
+    if (stageRes && stageRes.ok) {
+      const stageData = await stageRes.json();
+      if (stageData) setStageBrief({ total: stageData.total, stage: stageData.stage, warning_triggered: stageData.warning_triggered });
+    }
+  }
+
+  function switchTab(next: "student" | "group" | "college") {
+    setActiveTab(next);
+    if (next === "group" && !groupReport) {
+      void perform(async () => {
+        const res = await get(`/api/reports/mentor-groups?as_of=${encodeURIComponent(groupDate)}`);
+        setGroupReport(await res.json());
+      });
+    } else if (next === "college" && !collegeReport && college && major) {
+      void perform(async () => {
+        const params = new URLSearchParams({ college, major });
+        const res = await get(`/api/reports/colleges?${params}`);
+        setCollegeReport(await res.json());
+      });
+    }
+  }
+
   useEffect(() => {
     void fetchStudents("").catch(() => {});
     void (async () => {
+      try {
+        const profileRes = await fetch("/api/evaluation/institute-profile?scope=evaluated");
+        if (profileRes.ok) {
+          const profile = await profileRes.json();
+          const tierMap = profile.tier_students as Record<string, { id: number; name: string; total: number | null; warning?: boolean }[]> | undefined;
+          if (tierMap) {
+            const list: FeaturedStudent[] = [];
+            for (const tier of TIER_ORDER) {
+              for (const item of tierMap[tier] ?? []) {
+                list.push({ id: item.id, name: item.name, tier, total: item.total, warning: Boolean(item.warning) });
+              }
+            }
+            setFeatured(list);
+            if (list.length > 0) {
+              void perform(() => loadStudentById(list[0].id));
+            }
+          }
+        }
+      } catch {
+        /* 重点学生列表加载失败不阻塞页面 */
+      }
       try {
         const filters = await (
           await get("/api/students?include_filters=true&limit=1")
@@ -273,78 +347,61 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
       )
     : [];
 
+  const totalOutputsCount = outputSections.reduce(
+    (sum, item) => sum + (item.section?.status === "ok" && typeof item.section.count === "number" ? item.section.count : 0),
+    0,
+  );
+
   return (
     <section className="reports-panel" aria-label="三级报告">
-      <details className="report-guidance"><summary>报告范围与导出细则</summary><p>
-        三级报告按读取时当前权限现算：无授权段落仅标注不计数，缺数据标注缺失不填零，每项数值保留记录与版本依据。导出需要相应类别的独立导出授权。
-      </p>
-      </details>
-      {error && <p role="alert">{error}</p>}
-      {notice && <p className="notice compact-notice" role="status">{notice}</p>}
-      <p className="export-format-picker">
-        <label>
-          导出格式
+      <div className="cockpit-tabbar">
+        <div className="cockpit-tabs" role="tablist" aria-label="报告层级切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "student"}
+            className={`cockpit-tab${activeTab === "student" ? " is-active" : ""}`}
+            onClick={() => switchTab("student")}
+          >
+            学生发展报告
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "group"}
+            className={`cockpit-tab${activeTab === "group" ? " is-active" : ""}`}
+            onClick={() => switchTab("group")}
+          >
+            导师课题组报告
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "college"}
+            className={`cockpit-tab${activeTab === "college" ? " is-active" : ""}`}
+            onClick={() => switchTab("college")}
+          >
+            学院学科报告
+          </button>
+        </div>
+        <label className="cockpit-export-select">
+          <span>导出格式</span>
           <select aria-label="导出格式" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}>
             <option value="xlsx">Excel（全部字段与证据）</option>
             <option value="pdf">PDF（阅读版）</option>
             <option value="docx">Word（阅读版）</option>
           </select>
         </label>
-      </p>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p className="notice compact-notice" role="status">{notice}</p>}
 
-      <article className="card">
-        <h3>学生发展报告</h3>
-        <details className="task-details"><summary>按专业缩小学生列表</summary>
-        <label>
-          学生列表专业筛选
-          <select
-            aria-label="学生列表专业筛选"
-            value={studentMajor}
-            onChange={(e) => {
-              setStudentMajor(e.target.value);
-              void perform(() => fetchStudents(e.target.value));
-            }}
-          >
-            <option value="">全部专业（超过200人时请选择具体专业）</option>
-            <optgroup label="同济大学硕士招生专业">
-              {tongjiMajors.map((option) => (
-                <option key={option}>{option}</option>
-              ))}
-            </optgroup>
-            {otherMajors.length > 0 && (
-              <optgroup label="其他已导入专业">
-                {otherMajors.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        </details>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            setStudentReport(undefined);
-            void perform(async () => {
-              const response = await get(`/api/reports/students/${f.get("student_id")}`);
-              setStudentReport(await response.json());
-            });
-          }}
-        >
-          <label>
-            学生研究编号
-            <select aria-label="学生研究编号" name="student_id" required defaultValue="">
-              <option value="">请选择已读取的授权学生</option>
-              {students.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {[s.name, s.student_number].filter(Boolean).join(" · ") || s.research_id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="action-row">
-          <button disabled={!students.length}>查看学生报告</button>
+      {activeTab === "student" && <article className="card cockpit-stage-enter">
+        <div className="cockpit-card-head">
+          <div>
+            <h3>学生发展报告</h3>
+            <p className="evaluation-subtitle">点选下方重点学生即时生成个人发展与成果报告，或展开全量筛选切换其他授权学生。</p>
+          </div>
           {studentReport && (
             <button className="secondary"
               type="button"
@@ -357,13 +414,113 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
                 )
               }
             >
-              导出学生报告（需独立导出授权）
+              导出学生报告
             </button>
           )}
+        </div>
+        {featured.length > 0 && (
+          <div className="quick-sample-bar" aria-label="重点学生报告快捷切换">
+            <span className="quick-sample-label">重点学生：</span>
+            {featured.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`quick-sample-pill quick-sample-pill--${item.tier}${activeStudentId === item.id ? " is-active" : ""}`}
+                onClick={() => void perform(() => loadStudentById(item.id))}
+              >
+                {item.name} · {item.total ?? "待补"}{item.warning ? " ⚠" : ""}
+              </button>
+            ))}
           </div>
-        </form>
+        )}
+        <details className="task-details"><summary>按专业或全部学生切换</summary>
+          <label>
+            学生列表专业筛选
+            <select
+              aria-label="学生列表专业筛选"
+              value={studentMajor}
+              onChange={(e) => {
+                setStudentMajor(e.target.value);
+                void perform(() => fetchStudents(e.target.value));
+              }}
+            >
+              <option value="">全部专业（超过200人时请选择具体专业）</option>
+              <optgroup label="同济大学硕士招生专业">
+                {tongjiMajors.map((option) => (
+                  <option key={option}>{option}</option>
+                ))}
+              </optgroup>
+              {otherMajors.length > 0 && (
+                <optgroup label="其他已导入专业">
+                  {otherMajors.map((option) => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              const picked = Number(f.get("student_id"));
+              if (!picked) return;
+              setStudentReport(undefined);
+              void perform(() => loadStudentById(picked));
+            }}
+          >
+            <label>
+              学生研究编号
+              <select aria-label="学生研究编号" name="student_id" required defaultValue="">
+                <option value="">请选择已读取的授权学生</option>
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {[s.name, s.student_number].filter(Boolean).join(" · ") || s.research_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="action-row">
+              <button disabled={!students.length}>查看学生报告</button>
+            </div>
+          </form>
+        </details>
         {studentReport && (
           <div className="report-body">
+            <div className="cockpit-kpi-strip">
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">阶段综合评分</span>
+                <strong className="cockpit-kpi-val">{stageBrief?.total ?? "待补"}</strong>
+                <span className="cockpit-kpi-sub">{stageBrief?.stage ?? "综合评价口径"}</span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">课程通过率</span>
+                <strong className="cockpit-kpi-val">
+                  {studentReport.sections.courses.status === "ok" && studentReport.sections.courses.pass_ratio != null
+                    ? `${Math.round(studentReport.sections.courses.pass_ratio * 100)}%`
+                    : "待核"}
+                </strong>
+                <span className="cockpit-kpi-sub">
+                  {studentReport.sections.courses.status === "ok"
+                    ? `共 ${studentReport.sections.courses.total} 门 · 通过 ${studentReport.sections.courses.passed}`
+                    : "按当前授权统计"}
+                </span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">科研成果累计</span>
+                <strong className="cockpit-kpi-val">{totalOutputsCount} 项</strong>
+                <span className="cockpit-kpi-sub">论文 / 专利 / 获奖 / 会议</span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">培养节点状态</span>
+                <strong className="cockpit-kpi-val">
+                  {stageBrief?.warning_triggered ? "已触发预警 ⚠" : "推进正常"}
+                </strong>
+                <span className="cockpit-kpi-sub">
+                  选题 {studentReport.sections.milestones.topic.status === "ok" ? "✓" : "待补"} · 中期 {studentReport.sections.milestones.midterm.status === "ok" ? "✓" : "待补"}
+                </span>
+              </div>
+            </div>
             <p>
               {studentReport.student.identity_masked
                 ? `研究编号 ${studentReport.student.research_id}（身份未授权，姓名学号不显示）`
@@ -450,9 +607,10 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             )}
           </div>
         )}
-      </article>
+      </article>}
 
-      <details className="card task-details"><summary>导师课题组报告</summary>
+      {activeTab === "group" && <article className="card cockpit-stage-enter">
+        <h3>导师课题组报告</h3>
         <p>
           按指定日期统计当前有效导师课题组关系下的学生与成果事实；毕业与延期缺少确认口径时标注缺失，不作优劣排名。
         </p>
@@ -580,9 +738,10 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             <p>延期：{groupReport.delay.reason}。</p>
           </div>
         )}
-      </details>
+      </article>}
 
-      <details className="card task-details"><summary>学院学科报告</summary>
+      {activeTab === "college" && <article className="card cockpit-stage-enter">
+        <h3>学院学科报告</h3>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -602,10 +761,14 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             专业
             <input
               name="major"
+              list="report-major-options"
               required
               value={major}
               onChange={(e) => setMajor(e.target.value)}
             />
+            <datalist id="report-major-options">
+              {majorFilters.majors.map((m) => <option key={m} value={m} />)}
+            </datalist>
           </label>
           <label>缺失率核查届别（可选）
             <input name="entry_year" type="number" min="1900" max="2100" placeholder="入学年份" />
@@ -715,7 +878,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             )}
           </div>
         )}
-      </details>
+      </article>}
     </section>
   );
 }
