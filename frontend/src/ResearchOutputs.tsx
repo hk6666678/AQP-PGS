@@ -14,6 +14,7 @@ export function ResearchOutputs({csrf,category="research_outputs"}:{csrf:string;
   const [voided,setVoided]=useState(false);
   const [search,setSearch]=useState("");
   const [pageIndex,setPageIndex]=useState(1);
+  const [viewMode,setViewMode]=useState<"by_student" | "raw">("by_student");
   const pageSize = 10;
   const listRequest = useRef(0);
   const historyRequest = useRef(0);
@@ -83,30 +84,116 @@ export function ResearchOutputs({csrf,category="research_outputs"}:{csrf:string;
     {error&&<p role="alert">{error}</p>}{busy&&<p role="status">处理中…</p>}
     <h3>当前授权范围</h3><button type="button" className="secondary" onClick={() => { closeHistory(); setError(""); void reload(); }}>刷新当前授权范围</button><label style={{display:"flex",alignItems:"center",gap:"0.5rem"}}><input style={{width:"auto"}} type="checkbox" checked={voided} onChange={e=>{closeHistory();listRequest.current++;setVoided(e.target.checked);}}/>查看已作废成果</label>{counts?.can_view === false && <p>当前账号没有此类成果的查看权限。</p>}{counts && counts.can_view !== false && <><p>仅统计当前账号获准查看的成果。</p><dl className="summary-pair"><div><dt>成果数（去重）</dt><dd>{counts.distinct_outputs} 项</dd></div><div><dt>个人参与次数</dt><dd>{counts.personal_participations} 人次</dd></div></dl></>}
     {counts?.can_view === false ? null : !loaded?<p>正在加载…</p>:items.length===0?<p>当前授权范围内暂无{title}。</p>:(() => {
+      const studentMap = new Map<string, { key: string; name: string; studentNumber: string; records: Output[] }>();
+      for (const item of items) {
+        for (const p of item.participants) {
+          const sKey = p.student_number || p.name || "未具名";
+          const cur = studentMap.get(sKey) ?? { key: sKey, name: p.name || "身份未授权", studentNumber: p.student_number || "", records: [] };
+          cur.records.push(item);
+          studentMap.set(sKey, cur);
+        }
+      }
+      const studentList = Array.from(studentMap.values()).sort((a, b) => b.records.length - a.records.length || a.name.localeCompare(b.name, "zh-CN"));
+      const topStudents = studentList.slice(0, 6);
+      const maxCount = Math.max(1, ...topStudents.map((s) => s.records.length));
+
       const q = search.trim().toLowerCase();
-      const filtered = q
+      const filteredStudents = q
+        ? studentList.filter((s) => `${s.name} ${s.studentNumber} ${s.records.map((r) => r.title).join(" ")}`.toLowerCase().includes(q))
+        : studentList;
+      const filteredRaw = q
         ? items.filter((item) =>
             `${item.business_key} ${item.title} ${item.participants.map((p) => `${p.name ?? ""} ${p.student_number ?? ""}`).join(" ")}`.toLowerCase().includes(q),
           )
         : items;
-      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      const activeList = viewMode === "by_student" ? filteredStudents : filteredRaw;
+      const totalPages = Math.max(1, Math.ceil(activeList.length / pageSize));
       const safePage = Math.min(pageIndex, totalPages);
-      const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
       return <>
-        <div className="action-row" style={{ margin: "10px 0" }}>
+        <div className="cockpit-kpi-strip">
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">{title}总数（去重）</span>
+            <strong className="cockpit-kpi-val">{counts?.distinct_outputs ?? items.length} 项</strong>
+            <span className="cockpit-kpi-sub">个人参与 {counts?.personal_participations ?? items.length} 人次</span>
+          </div>
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">覆盖研究生</span>
+            <strong className="cockpit-kpi-val">{studentList.length} 人</strong>
+            <span className="cockpit-kpi-sub">人均 {studentList.length ? (items.length / studentList.length).toFixed(1) : "0"} 项</span>
+          </div>
+          <div className="cockpit-kpi-tile">
+            <span className="cockpit-kpi-label">最高个人产出</span>
+            <strong className="cockpit-kpi-val">{topStudents[0]?.records.length ?? 0} 项</strong>
+            <span className="cockpit-kpi-sub">{topStudents[0] ? `${topStudents[0].name} ${topStudents[0].studentNumber}` : "—"}</span>
+          </div>
+        </div>
+
+        {topStudents.length > 0 && (
+          <div className="portrait-section-card" style={{ marginBottom: 14 }}>
+            <h4>产出排名前 {topStudents.length} 名学生</h4>
+            <div style={{ display: "grid", gap: 8 }}>
+              {topStudents.map((s) => (
+                <div key={s.key} className="score-bar-cell">
+                  <span style={{ minWidth: 130, fontSize: "0.82rem" }}>{s.name} {s.studentNumber}</span>
+                  <div className="score-bar-track">
+                    <div className="score-bar-fill is-top" style={{ width: `${(s.records.length / maxCount) * 100}%` }} />
+                  </div>
+                  <span style={{ minWidth: 46, textAlign: "right", fontSize: "0.82rem" }}>{s.records.length} 项</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="action-row" style={{ margin: "10px 0", justifyContent: "space-between", flexWrap: "wrap" }}>
+          <div className="action-row">
+            <button type="button" className={viewMode === "by_student" ? "" : "secondary"} onClick={() => { setViewMode("by_student"); setPageIndex(1); }}>按学生汇总</button>
+            <button type="button" className={viewMode === "raw" ? "" : "secondary"} onClick={() => { setViewMode("raw"); setPageIndex(1); }}>逐条明细</button>
+          </div>
           <input
             type="search"
             placeholder={`搜索${title}编号 / 标题 / 参与者姓名学号…`}
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPageIndex(1); }}
             aria-label={`筛选${title}`}
-            style={{ minWidth: 260, margin: 0 }}
+            style={{ minWidth: 240, margin: 0 }}
           />
         </div>
-        <div className="table-wrap"><table><thead><tr><th>业务编号</th><th>标题</th><th>版本</th><th>可见参与者</th><th>操作</th></tr></thead><tbody>{paged.map(item=><tr key={item.id}><td>{item.business_key}</td><td>{item.title}{Object.entries(item.details||{}).map(([key,value])=><p key={key}>{key}：{value}</p>)}</td><td>{item.version}</td><td>{item.participants.map(p=><p key={p.order}>{p.order} · {p.name||"身份未授权"} {p.student_number||""} · {p.role} · {p.association==="pending"?"待关联":"已关联"}</p>)}</td><td><button onClick={()=>void showHistory(item)}>来源与历史</button></td></tr>)}</tbody></table></div>
-        {filtered.length > pageSize && (
+
+        {viewMode === "by_student" ? (
+          <div className="table-wrap"><table>
+            <thead><tr><th>学生</th><th>学号</th><th>{title}数</th><th>代表成果与详情</th></tr></thead>
+            <tbody>
+              {filteredStudents.slice((safePage - 1) * pageSize, safePage * pageSize).map((s) => (
+                <tr key={s.key}>
+                  <td><strong>{s.name}</strong></td>
+                  <td>{s.studentNumber || "—"}</td>
+                  <td><span className="status-tag">{s.records.length} 项</span></td>
+                  <td>
+                    <details className="task-details">
+                      <summary>{s.records[0]?.title}{s.records.length > 1 ? ` 等 ${s.records.length} 项` : ""}</summary>
+                      <ul>
+                        {s.records.map((rec) => (
+                          <li key={rec.id} style={{ marginBottom: 6 }}>
+                            <strong>{rec.title}</strong>（{rec.business_key} · v{rec.version}）{" "}
+                            <button type="button" className="secondary" onClick={() => void showHistory(rec)}>来源与历史</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        ) : (
+          <div className="table-wrap"><table><thead><tr><th>业务编号</th><th>标题</th><th>版本</th><th>可见参与者</th><th>操作</th></tr></thead><tbody>{filteredRaw.slice((safePage - 1) * pageSize, safePage * pageSize).map(item=><tr key={item.id}><td>{item.business_key}</td><td>{item.title}{Object.entries(item.details||{}).map(([key,value])=><p key={key}>{key}：{value}</p>)}</td><td>{item.version}</td><td>{item.participants.map(p=><p key={p.order}>{p.order} · {p.name||"身份未授权"} {p.student_number||""} · {p.role} · {p.association==="pending"?"待关联":"已关联"}</p>)}</td><td><button onClick={()=>void showHistory(item)}>来源与历史</button></td></tr>)}</tbody></table></div>
+        )}
+
+        {activeList.length > pageSize && (
           <div className="action-row" style={{ marginTop: 12, alignItems: "center", justifyContent: "space-between" }}>
-            <span className="muted">共 {filtered.length} 条记录 · 第 {safePage} / {totalPages} 页（每页 {pageSize} 条）</span>
+            <span className="muted">共 {activeList.length} 条 · 第 {safePage} / {totalPages} 页（每页 {pageSize} 条）</span>
             <div className="action-row">
               <button type="button" className="secondary" disabled={safePage <= 1} onClick={() => setPageIndex(safePage - 1)}>上一页</button>
               <button type="button" className="secondary" disabled={safePage >= totalPages} onClick={() => setPageIndex(safePage + 1)}>下一页</button>

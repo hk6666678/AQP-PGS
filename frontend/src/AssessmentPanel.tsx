@@ -48,6 +48,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
   const [keywordBusy, setKeywordBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [pageIndex, setPageIndex] = useState(1);
+  const [viewMode, setViewMode] = useState<"summary" | "raw">("summary");
   const pageSize = 10;
   const comparisons = new Map<string, { paper: number; template: string; item: string; blind: number[]; defense: number[] }>();
   for (const row of items) {
@@ -137,18 +138,23 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
       </details>
       <div className="card assessment-records">
         <div className="cockpit-card-head">
-          <h3>考核记录</h3>
+          <div>
+            <h3>盲审与答辩汇总看板</h3>
+            <p className="evaluation-subtitle">默认按论文版本合并盲审与答辩分值，直观对比分数段分布；需要查原始批次时可切换明细视图。</p>
+          </div>
           <div className="action-row">
+            <button type="button" className={viewMode === "summary" ? "" : "secondary"} onClick={() => { setViewMode("summary"); setPageIndex(1); }}>按论文汇总</button>
+            <button type="button" className={viewMode === "raw" ? "" : "secondary"} onClick={() => { setViewMode("raw"); setPageIndex(1); }}>逐条流水</button>
             <input
               type="search"
               placeholder="搜索论文版本 / 匿名编号 / 评语…"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPageIndex(1); }}
               aria-label="筛选考核记录"
-              style={{ minWidth: 220, margin: 0 }}
+              style={{ minWidth: 200, margin: 0 }}
             />
-            <button onClick={() => void load().catch((e) => setError(String(e)))}>
-              刷新记录
+            <button type="button" className="secondary" onClick={() => void load().catch((e) => setError(String(e)))}>
+              刷新
             </button>
           </div>
         </div>
@@ -157,52 +163,135 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         ) : items.length === 0 ? (
           <p>当前范围暂无可见记录。</p>
         ) : (() => {
+          const scoreOf = (row: (typeof items)[number]) => {
+            const vals = Object.values(row.scores).filter((v): v is number => typeof v === "number");
+            return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+          };
+          const blindScores = items.filter((i) => i.category === "blind_reviews").map(scoreOf).filter((v): v is number => v !== null);
+          const defenseScores = items.filter((i) => i.category === "defenses").map(scoreOf).filter((v): v is number => v !== null);
+          const avg = (arr: number[]) => (arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : "—");
+          const allScores = [...blindScores, ...defenseScores];
+          const buckets = [
+            { label: "90–100（优秀）", count: allScores.filter((v) => v >= 90).length, tone: "is-top" },
+            { label: "80–89（良好）", count: allScores.filter((v) => v >= 80 && v < 90).length, tone: "" },
+            { label: "70–79（中等）", count: allScores.filter((v) => v >= 70 && v < 80).length, tone: "" },
+            { label: "<70（需关注）", count: allScores.filter((v) => v < 70).length, tone: "is-warn" },
+          ];
+          const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
+
           const q = search.trim().toLowerCase();
-          const filtered = q
-            ? items.filter((i) =>
-                `${i.paper_version_id} ${i.anonymous_code} ${i.batch} ${i.comment ?? ""}`.toLowerCase().includes(q),
-              )
+          const groupedMap = new Map<number, { paperId: number; blind: number | null; defense: number | null; code: string; comment: string }>();
+          for (const row of items) {
+            const cur = groupedMap.get(row.paper_version_id) ?? {
+              paperId: row.paper_version_id,
+              blind: null,
+              defense: null,
+              code: row.anonymous_code.replace(/-(blind_reviews|defenses)$/, ""),
+              comment: row.comment ?? "需原文读取授权",
+            };
+            const s = scoreOf(row);
+            if (row.category === "blind_reviews") cur.blind = s;
+            else cur.defense = s;
+            groupedMap.set(row.paper_version_id, cur);
+          }
+          const groupedRows = Array.from(groupedMap.values()).filter((g) =>
+            !q || `${g.paperId} ${g.code} ${g.comment}`.toLowerCase().includes(q),
+          );
+          const filteredRaw = q
+            ? items.filter((i) => `${i.paper_version_id} ${i.anonymous_code} ${i.batch} ${i.comment ?? ""}`.toLowerCase().includes(q))
             : items;
-          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          const activeList = viewMode === "summary" ? groupedRows : filteredRaw;
+          const totalPages = Math.max(1, Math.ceil(activeList.length / pageSize));
           const safePage = Math.min(pageIndex, totalPages);
-          const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
           return <>
-            <div className="table-wrap"><table>
-              <thead>
-                <tr>
-                  <th>类别</th>
-                  <th>论文版本</th>
-                  <th>批次</th>
-                  <th>匿名编号</th>
-                  <th>模板版本</th>
-                  <th>分项成绩</th>
-                  <th>意见</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paged.map((i) => (
-                  <tr key={i.id}>
-                    <td>{i.category === "blind_reviews" ? "盲审" : "答辩"}</td>
-                    <td>{i.paper_version_id}</td>
-                    <td>{i.batch}</td>
-                    <td>{i.anonymous_code}</td>
-                    <td>{i.template_version}</td>
-                    <td>
-                      {Object.entries(i.scores)
-                        .map(
-                          ([key, value]) =>
-                            `${key === "quality" ? "质量" : key}：${value}`,
-                        )
-                        .join("；")}
-                    </td>
-                    <td>{i.comment ?? "需原文读取授权"}</td>
-                  </tr>
+            <div className="cockpit-kpi-strip">
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">覆盖学位论文</span>
+                <strong className="cockpit-kpi-val">{groupedMap.size} 篇</strong>
+                <span className="cockpit-kpi-sub">累计评阅与答辩 {items.length} 条</span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">盲审平均分</span>
+                <strong className="cockpit-kpi-val">{avg(blindScores)}</strong>
+                <span className="cockpit-kpi-sub">共 {blindScores.length} 份盲审</span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">答辩平均分</span>
+                <strong className="cockpit-kpi-val">{avg(defenseScores)}</strong>
+                <span className="cockpit-kpi-sub">共 {defenseScores.length} 场答辩</span>
+              </div>
+              <div className="cockpit-kpi-tile">
+                <span className="cockpit-kpi-label">高分占比（≥85）</span>
+                <strong className="cockpit-kpi-val">
+                  {allScores.length ? `${Math.round((allScores.filter((v) => v >= 85).length / allScores.length) * 100)}%` : "—"}
+                </strong>
+                <span className="cockpit-kpi-sub">盲审与答辩合并口径</span>
+              </div>
+            </div>
+
+            <div className="portrait-section-card" style={{ marginBottom: 14 }}>
+              <h4>分数段分布</h4>
+              <div style={{ display: "grid", gap: 8 }}>
+                {buckets.map((b) => (
+                  <div key={b.label} className="score-bar-cell">
+                    <span style={{ minWidth: 112, fontSize: "0.82rem" }}>{b.label}</span>
+                    <div className="score-bar-track">
+                      <div className={`score-bar-fill ${b.tone}`} style={{ width: `${(b.count / maxBucket) * 100}%` }} />
+                    </div>
+                    <span style={{ minWidth: 46, textAlign: "right", fontSize: "0.82rem" }}>{b.count} 条</span>
+                  </div>
                 ))}
-              </tbody>
-            </table></div>
-            {filtered.length > pageSize && (
+              </div>
+            </div>
+
+            {viewMode === "summary" ? (
+              <div className="table-wrap"><table>
+                <thead>
+                  <tr><th>论文版本</th><th>学生/匿名号</th><th>盲审得分</th><th>答辩得分</th><th>综合走势</th><th>评语摘要</th></tr>
+                </thead>
+                <tbody>
+                  {groupedRows.slice((safePage - 1) * pageSize, safePage * pageSize).map((g) => (
+                    <tr key={g.paperId}>
+                      <td><strong>#{g.paperId}</strong></td>
+                      <td>{g.code}</td>
+                      <td>{g.blind !== null ? g.blind.toFixed(1) : "—"}</td>
+                      <td>{g.defense !== null ? g.defense.toFixed(1) : "—"}</td>
+                      <td>
+                        {g.blind !== null && g.defense !== null ? (
+                          <span className="status-tag">{g.defense >= g.blind ? `+${(g.defense - g.blind).toFixed(1)} 提升` : `${(g.defense - g.blind).toFixed(1)}`}</span>
+                        ) : "—"}
+                      </td>
+                      <td>{g.comment}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            ) : (
+              <div className="table-wrap"><table>
+                <thead>
+                  <tr><th>类别</th><th>论文版本</th><th>批次</th><th>匿名编号</th><th>模板版本</th><th>分项成绩</th><th>意见</th></tr>
+                </thead>
+                <tbody>
+                  {filteredRaw.slice((safePage - 1) * pageSize, safePage * pageSize).map((i) => (
+                    <tr key={i.id}>
+                      <td>{i.category === "blind_reviews" ? "盲审" : "答辩"}</td>
+                      <td>{i.paper_version_id}</td>
+                      <td>{i.batch}</td>
+                      <td>{i.anonymous_code}</td>
+                      <td>{i.template_version}</td>
+                      <td>
+                        {Object.entries(i.scores).map(([key, value]) => `${key === "quality" ? "质量" : key}：${value}`).join("；")}
+                      </td>
+                      <td>{i.comment ?? "需原文读取授权"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+            {activeList.length > pageSize && (
               <div className="action-row" style={{ marginTop: 12, alignItems: "center", justifyContent: "space-between" }}>
-                <span className="muted">共 {filtered.length} 条记录 · 第 {safePage} / {totalPages} 页（每页 {pageSize} 条）</span>
+                <span className="muted">共 {activeList.length} 条 · 第 {safePage} / {totalPages} 页（每页 {pageSize} 条）</span>
                 <div className="action-row">
                   <button type="button" className="secondary" disabled={safePage <= 1} onClick={() => setPageIndex(safePage - 1)}>上一页</button>
                   <button type="button" className="secondary" disabled={safePage >= totalPages} onClick={() => setPageIndex(safePage + 1)}>下一页</button>
