@@ -13,8 +13,16 @@ def stage_portrait(
     *, corrected_progress_score: float | None = None, corrected_thesis_score: float | None = None,
 ) -> dict[str, Any] | None:
     record = db.execute(
-        """SELECT r.*, s.progress_score, s.thesis_score
-           FROM stage_simulation_students s JOIN stage_simulation_rules r USING (cycle,stage)
+        """SELECT r.cycle, r.stage, r.cutoff,
+                  COALESCE(u.version, r.version) AS version,
+                  COALESCE(u.mentor_weight, r.mentor_weight) AS mentor_weight,
+                  COALESCE(u.progress_weight, r.progress_weight) AS progress_weight,
+                  COALESCE(u.research_weight, 0) AS research_weight,
+                  COALESCE(u.thesis_weight, r.thesis_weight) AS thesis_weight,
+                  s.progress_score, s.thesis_score, s.research_score
+           FROM stage_simulation_students s
+           JOIN stage_simulation_rules r USING (cycle, stage)
+           LEFT JOIN stage_simulation_unified_weights u USING (cycle, stage)
            WHERE s.student_id=? AND (? IS NULL OR s.cycle=?)
            ORDER BY r.cutoff DESC LIMIT 1""", (student_id, cycle, cycle)
     ).fetchone()
@@ -44,19 +52,45 @@ def stage_portrait(
     if corrected_thesis_score is not None and record["thesis_weight"] and not thesis["thesis_restricted"]:
         thesis_score = corrected_thesis_score
         thesis_basis = "发布更正"
+    rule = db.execute("SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)).fetchone()
+    research = research_scores(db, actor, student_id, record["cutoff"], rule, None)
+    research_weight = record["research_weight"] if "research_weight" in record.keys() else 0
+    research_restricted_all = set(research["research_restricted"]) >= {"论文", "专利"}
+    confirmed_pts = research["research_confirmed_points"]
+    cap = float(research["research_cap"] or 100.0)
+    if research_restricted_all:
+        effective_research_score: float | None = None
+        research_basis = "科研成果查看授权不足"
+    elif confirmed_pts is not None and confirmed_pts > 0 and record["research_score"] is None:
+        effective_research_score = round(min(float(confirmed_pts), cap), 2)
+        research_basis = f"已核定成果计分（{research['research_version']}）"
+    elif record["research_score"] is not None:
+        effective_research_score = float(record["research_score"])
+        research_basis = (
+            f"已核定成果 {confirmed_pts:g} 分 · 结合模拟科研综合评定"
+            if confirmed_pts and confirmed_pts > 0
+            else "模拟科研成果综合评定（小论文/专利）"
+        )
+    else:
+        effective_research_score = 0.0
+        research_basis = "截至评价日暂无已核定科研成果"
     items = []
     total = 0.0
     complete = True
     for name, score, weight, basis in (
         ("导师组实力", group["score"] if group else None, record["mentor_weight"],
          (group["basis"] if group else None) or "待核对当期导师组认定记录"),
-        ("培养进展", progress_score, record["progress_weight"],
-         "发布更正" if corrected_progress_score is not None else "模拟阶段评议"),
+        ("课程成绩与培养进展", progress_score, record["progress_weight"],
+         "发布更正" if corrected_progress_score is not None else "课程成绩与阶段培养进展"),
+        ("科研成果", effective_research_score, research_weight, research_basis),
         ("学位论文", thesis_score, record["thesis_weight"], thesis_basis),
     ):
         if weight == 0:
             status = "本阶段不适用"
         elif name == "学位论文" and thesis["thesis_restricted"]:
+            status = "授权不足"
+            complete = False
+        elif name == "科研成果" and research_restricted_all:
             status = "授权不足"
             complete = False
         elif score is None:
@@ -66,11 +100,12 @@ def stage_portrait(
             status = "已计分"
             total += score * weight / 100
         items.append({"name": name, "score": score, "weight": weight, "status": status, "basis": basis})
-    rule = db.execute("SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)).fetchone()
     stage_total = round(total, 2) if complete else None
+    research["research_weighted_total"] = stage_total
     return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
             "total": stage_total,
+            "research_score": effective_research_score,
             **thesis,
             **candidate_warning_portrait(db, student_id, record["cycle"], record["cutoff"]),
-            **research_scores(db, actor, student_id, record["cutoff"], rule, stage_total)}
+            **research}

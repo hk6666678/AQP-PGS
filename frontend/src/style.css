@@ -1831,3 +1831,35 @@ label { color: var(--ink-2); font-size: 13px; }
   .card { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ── 分项得分可视化进度条 ───────────────────────────────── */
+.score-bar-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 130px;
+}
+.score-bar-cell > span {
+  font-weight: 600;
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+}
+.score-bar-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.score-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #2563eb;
+  transition: width 0.25s ease;
+}
+.score-bar-fill.is-top {
+  background: #059669;
+}
+.score-bar-fill.is-warn {
+  background: #dc2626;
+}
