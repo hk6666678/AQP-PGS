@@ -1,10 +1,9 @@
 import { CandidateWarningBlock, CandidateWarningPortrait } from "./CandidateWarningPortrait";
 import { useEffect, useState } from "react";
 import { StageExpertReview, type StageExpertReviewBlock } from "./StageExpertReview";
-import { StagePublicationPortrait, type StagePublicationBlock } from "./StagePublicationPortrait";
 import { ThesisPortraitBlock, ThesisReviewPortrait } from "./ThesisReviewPortrait";
 
-type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewBlock & StagePublicationBlock & {
+type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewBlock & {
   research_scores: { kind: string; key: string; title: string; role: string; status: string;
     base: number | null; personal: number | null; basis: string; matches: string[] }[];
   research_score?: number | null;
@@ -129,12 +128,6 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
       <ThesisReviewPortrait portrait={portrait} />
       <CandidateWarningPortrait portrait={portrait} />
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />
-      <StagePublicationPortrait
-        portrait={portrait}
-        studentId={studentId}
-        csrf={csrf}
-        onPublished={(next) => setPortrait((prev) => (prev ? { ...prev, ...next } : prev))}
-      />
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;
 }
