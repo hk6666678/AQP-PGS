@@ -305,45 +305,10 @@ function App() {
                 ["overview", "Agent 智能问答"],
               ],
             },
-            {
-              label: "数据管理",
-              collapsible: true,
-              items: [
-                ["students", "基础导入与学生档案"],
-                ["courses", "课程导入与待关联"],
-                ["milestones", "选题与中期导入"],
-                ["assessments", "盲审与答辩"],
-                ["outputs", "科研成果导入"],
-                ["thesis_upload", "学位论文上传"],
-                ["mentor_groups", "导师与课题组数据"],
-                ["maintenance", "数据纠错与维护"],
-              ],
-            },
-            {
-              label: "系统管理",
-              collapsible: true,
-              items: [
-                ...(admin
-                  ? [
-                      ["accounts", "个人账号管理"],
-                      ["audit", "审计查询"],
-                    ]
-                  : []),
-                ["rules", "业务规则管理"],
-              ],
-            },
-          ] as { label: string; collapsible?: boolean; items: string[][] }[]).map((group) => {
-            const expanded = !group.collapsible || expandedGroups.includes(group.label) || group.items.some(([key]) => key === page);
-            return (
-            <div className={`nav-group${group.collapsible ? " nav-group--secondary" : ""}`} key={group.label}>
-              {group.collapsible ? (
-                <button type="button" className="nav-group-toggle" aria-expanded={expanded}
-                  onClick={() => setExpandedGroups(current => current.includes(group.label)
-                    ? current.filter(label => label !== group.label) : [...current, group.label])}>
-                  {group.label}<span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-                </button>
-              ) : <div className="nav-group-label">{group.label}</div>}
-              {expanded && group.items.map(([key, label]) => (
+          ] as { label: string; items: string[][] }[]).map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map(([key, label]) => (
                 <button
                   key={key}
                   className={page === key ? "active" : ""}
@@ -354,8 +319,61 @@ function App() {
                 </button>
               ))}
             </div>
-            );
-          })}
+          ))}
+          <details className="nav-group nav-group--secondary" open={expandedGroups.includes("后台管理")}>
+            <summary
+              className="nav-group-toggle"
+              onClick={(e) => {
+                e.preventDefault();
+                setExpandedGroups((current) =>
+                  current.includes("后台管理") ? current.filter((l) => l !== "后台管理") : [...current, "后台管理"],
+                );
+              }}
+            >
+              后台台账与系统管理
+            </summary>
+            {([
+              {
+                label: "数据管理",
+                items: [
+                  ["students", "基础导入与学生档案"],
+                  ["courses", "课程导入与待关联"],
+                  ["milestones", "选题与中期导入"],
+                  ["assessments", "盲审与答辩"],
+                  ["outputs", "科研成果导入"],
+                  ["thesis_upload", "学位论文上传"],
+                  ["mentor_groups", "导师与课题组数据"],
+                  ["maintenance", "数据纠错与维护"],
+                ],
+              },
+              {
+                label: "系统管理",
+                items: [
+                  ...(admin
+                    ? [
+                        ["accounts", "个人账号管理"],
+                        ["audit", "审计查询"],
+                      ]
+                    : []),
+                  ["rules", "业务规则管理"],
+                ],
+              },
+            ] as { label: string; items: string[][] }[]).map((group) => (
+              <div className="nav-group" key={group.label}>
+                <div className="nav-group-label">{group.label}</div>
+                {group.items.map(([key, label]) => (
+                  <button
+                    key={key}
+                    className={page === key ? "active" : ""}
+                    aria-current={page === key ? "page" : undefined}
+                    onClick={() => { setPage(key); setNavLabel(label); setNavOpen(false); }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </details>
         </nav>
         <div className="aside-foot">
           模拟演示版 · 数据均为合成样例

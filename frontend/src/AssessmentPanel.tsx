@@ -46,6 +46,9 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
     quotes_truncated?: boolean;
   }>();
   const [keywordBusy, setKeywordBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [pageIndex, setPageIndex] = useState(1);
+  const pageSize = 10;
   const comparisons = new Map<string, { paper: number; template: string; item: string; blind: number[]; defense: number[] }>();
   for (const row of items) {
     for (const [item, score] of Object.entries(row.scores)) {
@@ -133,49 +136,81 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         </form>
       </details>
       <div className="card assessment-records">
-        <h3>考核记录</h3>
-        <button onClick={() => void load().catch((e) => setError(String(e)))}>
-          刷新记录
-        </button>
+        <div className="cockpit-card-head">
+          <h3>考核记录</h3>
+          <div className="action-row">
+            <input
+              type="search"
+              placeholder="搜索论文版本 / 匿名编号 / 评语…"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPageIndex(1); }}
+              aria-label="筛选考核记录"
+              style={{ minWidth: 220, margin: 0 }}
+            />
+            <button onClick={() => void load().catch((e) => setError(String(e)))}>
+              刷新记录
+            </button>
+          </div>
+        </div>
         {!loaded ? (
           <p>正在读取…</p>
         ) : items.length === 0 ? (
           <p>当前范围暂无可见记录。</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>类别</th>
-                <th>论文版本</th>
-                <th>批次</th>
-                <th>匿名编号</th>
-                <th>模板版本</th>
-                <th>分项成绩</th>
-                <th>意见</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((i) => (
-                <tr key={i.id}>
-                  <td>{i.category === "blind_reviews" ? "盲审" : "答辩"}</td>
-                  <td>{i.paper_version_id}</td>
-                  <td>{i.batch}</td>
-                  <td>{i.anonymous_code}</td>
-                  <td>{i.template_version}</td>
-                  <td>
-                    {Object.entries(i.scores)
-                      .map(
-                        ([key, value]) =>
-                          `${key === "quality" ? "质量" : key}：${value}`,
-                      )
-                      .join("；")}
-                  </td>
-                  <td>{i.comment ?? "需原文读取授权"}</td>
+        ) : (() => {
+          const q = search.trim().toLowerCase();
+          const filtered = q
+            ? items.filter((i) =>
+                `${i.paper_version_id} ${i.anonymous_code} ${i.batch} ${i.comment ?? ""}`.toLowerCase().includes(q),
+              )
+            : items;
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          const safePage = Math.min(pageIndex, totalPages);
+          const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+          return <>
+            <div className="table-wrap"><table>
+              <thead>
+                <tr>
+                  <th>类别</th>
+                  <th>论文版本</th>
+                  <th>批次</th>
+                  <th>匿名编号</th>
+                  <th>模板版本</th>
+                  <th>分项成绩</th>
+                  <th>意见</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+              </thead>
+              <tbody>
+                {paged.map((i) => (
+                  <tr key={i.id}>
+                    <td>{i.category === "blind_reviews" ? "盲审" : "答辩"}</td>
+                    <td>{i.paper_version_id}</td>
+                    <td>{i.batch}</td>
+                    <td>{i.anonymous_code}</td>
+                    <td>{i.template_version}</td>
+                    <td>
+                      {Object.entries(i.scores)
+                        .map(
+                          ([key, value]) =>
+                            `${key === "quality" ? "质量" : key}：${value}`,
+                        )
+                        .join("；")}
+                    </td>
+                    <td>{i.comment ?? "需原文读取授权"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+            {filtered.length > pageSize && (
+              <div className="action-row" style={{ marginTop: 12, alignItems: "center", justifyContent: "space-between" }}>
+                <span className="muted">共 {filtered.length} 条记录 · 第 {safePage} / {totalPages} 页（每页 {pageSize} 条）</span>
+                <div className="action-row">
+                  <button type="button" className="secondary" disabled={safePage <= 1} onClick={() => setPageIndex(safePage - 1)}>上一页</button>
+                  <button type="button" className="secondary" disabled={safePage >= totalPages} onClick={() => setPageIndex(safePage + 1)}>下一页</button>
+                </div>
+              </div>
+            )}
+          </>;
+        })()}
       </div>
       <details className="card">
         <summary>盲审与答辩分项评分分布</summary>
