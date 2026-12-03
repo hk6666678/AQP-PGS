@@ -8,11 +8,11 @@ const tongjiMajorNames = new Set(tongjiMajors);
 type Student = { id: number; research_id: string; name?: string | null };
 
 const QUICK_SAMPLES = [
-  { name: "陈宇谦", researchId: "R-6f41ca5c01ba45d1bf7fd7c8711820e9", label: "陈宇谦 · 拔尖（94.25）", kind: "top" },
-  { name: "陈知夏", researchId: "R-fa57f658ef034f6b9d6e85fbda60245c", label: "陈知夏 · 普通+预警（82.5）", kind: "normal" },
-  { name: "林一帆", researchId: "R-c07b833aebfe4a61b0cc1367cb74fb90", label: "林一帆 · 论文评阅（84.65）", kind: "normal" },
-  { name: "林泽言", researchId: "R-d11f313ad3f94124954821863bfb11ec", label: "林泽言 · 预警（55）", kind: "warning" },
-  { name: "陈若岚", researchId: "R-870a027c7c06427e91815074a2c954db", label: "陈若岚 · 待补材料", kind: "pending" },
+  { name: "陈宇谦", researchId: "", label: "陈宇谦 · 拔尖博士（论文期）", kind: "top" },
+  { name: "林知夏", researchId: "", label: "林知夏 · 普通+预警（中期）", kind: "normal" },
+  { name: "陆一帆", researchId: "", label: "陆一帆 · 论文评阅（交通）", kind: "normal" },
+  { name: "周泽言", researchId: "", label: "周泽言 · 预警学生（<60）", kind: "warning" },
+  { name: "唐若岚", researchId: "", label: "唐若岚 · 待补材料", kind: "pending" },
 ];
 
 export function EvaluationPanel({ csrf }: { csrf: string }) {
