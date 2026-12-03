@@ -2248,13 +2248,10 @@ button.secondary:hover:not(:disabled) {
 .institute-profile .institute-metric-note {
   color: var(--ink-2);
 }
-.institute-profile .institute-metrics {
-  background: var(--paper);
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-}
+.institute-profile .institute-metrics,
 .institute-profile .institute-metrics > div {
-  border-color: var(--hairline);
+  background: var(--paper) !important;
+  border-color: var(--hairline) !important;
 }
 .institute-profile .institute-metrics dd {
   color: var(--ink);
