@@ -59,7 +59,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
       <div className="score-hero-banner">
         <div>
           <div className="score-hero-main">
-            <span className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
+            <span key={portrait.total} className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
             <span className={getTierBadge(portrait.total).className}>{getTierBadge(portrait.total).label}</span>
           </div>
           <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>

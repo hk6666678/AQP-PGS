@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 const explanationCache = new Map<string, string>();
 
@@ -8,11 +8,6 @@ type DiagnosisSpec = {
   key: DiagnosisSectionKey;
   index: string;
   title: string;
-  accent: string;
-  border: string;
-  surface: string;
-  badgeBg: string;
-  badgeText: string;
 };
 
 const DIAGNOSIS_SPECS: readonly DiagnosisSpec[] = [
@@ -20,41 +15,21 @@ const DIAGNOSIS_SPECS: readonly DiagnosisSpec[] = [
     key: "tier",
     index: "01",
     title: "综合定档",
-    accent: "#20579e",
-    border: "#d4e3f5",
-    surface: "#f5f9ff",
-    badgeBg: "#e5effc",
-    badgeText: "#174278",
   },
   {
     key: "strengths",
     index: "02",
     title: "核心优势",
-    accent: "#0e6b52",
-    border: "#c8e6dc",
-    surface: "#f3faf7",
-    badgeBg: "#dff4ec",
-    badgeText: "#0a523e",
   },
   {
     key: "risks",
     index: "03",
     title: "短板与预警",
-    accent: "#b85c14",
-    border: "#f0d7bd",
-    surface: "#fffaf3",
-    badgeBg: "#fbead8",
-    badgeText: "#8a420b",
   },
   {
     key: "actions",
     index: "04",
     title: "导师跟进建议",
-    accent: "#49459a",
-    border: "#d9d7f2",
-    surface: "#f7f7fd",
-    badgeBg: "#eae8fb",
-    badgeText: "#36327a",
   },
 ] as const;
 
@@ -134,59 +109,6 @@ function parseDiagnosis(raw: string): ParsedDiagnosis | null {
 
   return { preamble, sections };
 }
-
-const diagnosisHeaderStyle: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "10px",
-  margin: "14px 0 10px",
-  paddingTop: "12px",
-  borderTop: "1px solid rgba(20, 45, 71, 0.08)",
-};
-
-const diagnosisTitleGroupStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "2px",
-};
-
-const diagnosisTitleStyle: CSSProperties = {
-  fontSize: "14.5px",
-  fontWeight: 700,
-  color: "#172c50",
-};
-
-const diagnosisSubtitleStyle: CSSProperties = {
-  fontSize: "12.5px",
-  color: "#6e6e73",
-};
-
-const diagnosisGridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-  gap: "12px",
-  margin: "8px 0 16px",
-};
-
-const diagnosisLoadingStyle: CSSProperties = {
-  margin: "8px 0 16px",
-  padding: "16px 18px",
-  borderRadius: "10px",
-  background: "#f7f9fc",
-  border: "1px dashed #c8d6e5",
-  color: "#52657a",
-  fontSize: "13.5px",
-  lineHeight: 1.7,
-};
-
-const diagnosisPreambleStyle: CSSProperties = {
-  margin: "4px 0 10px",
-  fontSize: "13.5px",
-  lineHeight: 1.7,
-  color: "#3d5470",
-};
 
 type Comparison = {
   rule_total: number | null;
@@ -332,73 +254,33 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       决策树 {recommendation(comparison.candidate_models.decision_tree)}，
       神经网络 {recommendation(comparison.candidate_models.neural_network)}。
     </p>}
-    <div style={diagnosisHeaderStyle}>
-      <div style={diagnosisTitleGroupStyle}>
-        <span style={diagnosisTitleStyle}>AI 培养诊断与决策辅助报告</span>
-        <span style={diagnosisSubtitleStyle}>围绕定档、优势、短板预警与跟进建议提炼，供师生谈话与复核参考</span>
+    <div className="diagnosis-header">
+      <div className="diagnosis-title-group">
+        <span className="diagnosis-title">AI 培养诊断与决策辅助报告</span>
+        <span className="diagnosis-subtitle">围绕定档、优势、短板预警与跟进建议提炼，供师生谈话与复核参考</span>
       </div>
       <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
         {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
       </button>
     </div>
     {explanationBusy && !explanation && (
-      <div style={diagnosisLoadingStyle} role="status" aria-live="polite">
+      <div className="diagnosis-loading" role="status" aria-live="polite">
         正在结合四维得分、科研成果与预警节点生成培养诊断报告…
       </div>
     )}
     {explanation && (parsedDiagnosis ? (
       <div>
-        {parsedDiagnosis.preamble && <p style={diagnosisPreambleStyle}>{parsedDiagnosis.preamble}</p>}
-        <div style={diagnosisGridStyle} role="list" aria-label="培养诊断维度卡片">
+        {parsedDiagnosis.preamble && <p className="diagnosis-preamble">{parsedDiagnosis.preamble}</p>}
+        <div className="diagnosis-grid" role="list" aria-label="培养诊断维度卡片">
           {parsedDiagnosis.sections.map(({ spec, body }) => (
             <article
               key={spec.key}
               role="listitem"
               aria-label={spec.title}
-              style={{
-                background: spec.surface,
-                border: `1px solid ${spec.border}`,
-                borderLeft: `4px solid ${spec.accent}`,
-                borderRadius: "10px",
-                padding: "13px 15px 14px",
-                display: "flex",
-                flexDirection: "column",
-                gap: "7px",
-              }}
+              className={`diagnosis-card diagnosis-card--${spec.key}`}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    padding: "2px 7px",
-                    borderRadius: "999px",
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    letterSpacing: "0.04em",
-                    background: spec.badgeBg,
-                    color: spec.badgeText,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {spec.index}
-                </span>
-                <strong style={{ fontSize: "14px", fontWeight: 700, color: spec.badgeText }}>
-                  {spec.title}
-                </strong>
-              </div>
-              <p
-                style={{
-                  margin: 0,
-                  fontSize: "13.8px",
-                  lineHeight: 1.75,
-                  color: "#1d2939",
-                  whiteSpace: "pre-line",
-                }}
-              >
-                {body}
-              </p>
+              <strong><span>{spec.index}</span>{spec.title}</strong>
+              <p>{body}</p>
             </article>
           ))}
         </div>

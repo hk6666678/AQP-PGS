@@ -237,7 +237,7 @@ function App() {
             <br />
             质量研究平台
           </h1>
-          <p>查阅学生档案、培养记录与科研成果。</p></div>
+          <p>从研究院总体画像，下钻至学生培养记录与评价依据。</p></div>
           <div className="login-scene-footer">
             <a className="login-photo-credit" href="https://gsu.tongji.edu.cn/info/1060/1241.htm" target="_blank" rel="noreferrer">同济大学图书馆 · 校园影像</a>
           </div>
@@ -389,6 +389,7 @@ function App() {
             </h1>
           </div>
           <div className="user-menu">
+            <span className="access-scope">{session.user.school_view ? "全校查看和分析" : "按授权范围访问"}</span>
             <span className="user-avatar" aria-hidden="true">{session.user.username.slice(0, 1).toUpperCase()}</span>
             <span title={session.user.school_view ? "全校查看和分析" : "按授权范围访问"}>{session.user.username}</span>
             <button

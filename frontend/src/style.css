@@ -1281,19 +1281,27 @@ summary:hover { color: var(--accent-deep); }
 
 /* Shared research identity */
 :root {
-  --ground: #f3f5f8;
-  --paper: #fff;
-  --ink: #24364b;
-  --ink-2: #68798b;
-  --hairline: #dce3ea;
-  --accent: #315a81;
-  --accent-deep: #173957;
-  --focus-ring: #6d96ba;
-  --research-navy: #142d47;
-  --research-blue: #315a81;
-  --research-ink: #24364b;
-  --research-ground: #f3f5f8;
-  --research-rule: #dce3ea;
+  color-scheme: dark;
+  --ground: #081423;
+  --paper: #102236;
+  --ink: #e6f1fa;
+  --ink-2: #aec2d5;
+  --hairline: #31495f;
+  --accent: #81dbf0;
+  --accent-deep: #b4f1ff;
+  --focus-ring: #70def7;
+  --research-navy: var(--ink);
+  --research-blue: #235d87;
+  --research-ink: var(--ink);
+  --research-ground: var(--ground);
+  --research-rule: var(--hairline);
+  --research-paper: var(--paper);
+  --well: #0b1c2e;
+  --chart-blue: #58b9ef;
+  --surface: linear-gradient(145deg, #162c41, #102236 52%);
+  --primary: linear-gradient(110deg, #245ea2, #126782);
+  --instrument-grid: linear-gradient(#75cfff08 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, #75cfff08 1px, transparent 1px) 0 0 / 32px 32px;
 }
 
 /* The entrance uses one continuous campus scene. */
@@ -1986,3 +1994,170 @@ label { color: var(--ink-2); font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
   .institute-profile .tier-chip:hover:not(:disabled) { transform: none; }
 }
+
+/* Campus entrance and instrument shell */
+.login-shell {
+  background: var(--instrument-grid), linear-gradient(90deg, #041323c9, #0a253f55 58%, #061729d9),
+    url('/tongji-library.jpg') center 55% / cover;
+}
+.login-access {
+  background: linear-gradient(145deg, #19354cf2, #091b2bf5);
+  backdrop-filter: blur(14px);
+  border-color: #7799ae77;
+  box-shadow: inset 0 1px #93e8ff44, 0 20px 60px #020d205c;
+}
+.login-story h1::before, .workspace-header h1::before {
+  content: ""; display: block; width: 42px; height: 3px; margin-bottom: 12px;
+  background: linear-gradient(90deg, var(--accent), #4395dc50);
+}
+.login-shell .login-form h2, .workspace-header h1, .workspace :is(h2,h3,h4),
+.workspace .agent-home-intro h2 { color: var(--ink); }
+.login-shell .login-form :is(label,.muted), .workspace label, .workspace-header .user-menu > span,
+.workspace .agent-home-intro p, .workspace .agent-composer-actions { color: var(--ink-2); }
+.login-shell .login-form button, .workspace .agent-composer-actions button, button:where(:not([class])) {
+  background: var(--primary); color: #fff;
+}
+.workspace .content {
+  background: var(--instrument-grid), radial-gradient(ellipse at 90% 0%, #15344f 0, transparent 52%), var(--ground);
+}
+.workspace .workspace-sidebar { background: linear-gradient(165deg, #122c45, #091a2c 58%, #081624); border-color: #37536b; }
+.workspace .brand { color: #f2f9ff; border-color: var(--hairline); }
+.workspace nav button { background: transparent; }
+.workspace nav button.active {
+  color: #e1fbff; background: linear-gradient(90deg,#214e66,#12304b);
+  border-color: #3e7185; box-shadow: inset 3px 0 #72e0f4, inset 8px 0 16px -12px #64f0ff;
+}
+.workspace nav button:not(.active):hover { background: #18364c; }
+.workspace .nav-group-label, .workspace nav .nav-group-toggle { color: #99b8cc; }
+.workspace .nav-group + .nav-group { border-top: 1px solid #86c6e224; padding-top: 6px; }
+.workspace-header { border-color: var(--hairline); }
+.workspace-header h1 { font-size: clamp(18px,2.2vw,28px); }
+.workspace-header .user-menu .user-avatar { background: #20445d; color: #bef1ff; }
+.access-scope { display: inline-flex; align-items: center; gap: 7px; }
+.access-scope::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #72d2d7; }
+
+/* Reading surfaces, native controls, and keyboard feedback */
+.workspace :is(.card, section.card, .portrait-section-card), .workspace .agent-composer {
+  min-width: 0; border-color: var(--hairline); background: var(--surface);
+  box-shadow: inset 0 1px #a6ddff16, 0 8px 26px #020b161c;
+}
+.workspace .portrait-section-card, .workspace .report-fold { border-left: 3px solid #5295b2; }
+.workspace :is(.card > h2:first-child,.report-fold > summary,.result-heading) {
+  padding-bottom: .65rem; border-bottom: 1px solid var(--hairline);
+}
+.workspace .table-wrap, .workspace .institute-table { background: var(--well); border-color: var(--hairline); }
+.workspace table th { color: #c0d8e9; background: #1c344a; border-color: var(--hairline); }
+.workspace table td { color: var(--ink); border-color: #263c51; line-height: 1.7; }
+.workspace table tbody tr:hover { background: #1a3248; }
+.workspace :is(.muted,.table-hint,.evaluation-subtitle,.assessment-note,.assessment-templates,
+.student-research-id,.evidence-empty,.paper-metrics dt,.evidence-fields dt,td small) { color: var(--ink-2); }
+.workspace input:not([type="checkbox"]):not([type="radio"]), .workspace select, .workspace textarea,
+.login-shell .login-form input { background: var(--well); color: var(--ink); border-color: #47627c; }
+::placeholder { color: #a2b6c8; opacity: 1; }
+.workspace :is(input,select,textarea):focus-visible, .login-shell .login-form input:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px;
+}
+.workspace button.secondary, .workspace .quick-sample-pill, .workspace .agent-suggestions button {
+  background: #172e43; color: #cbe8f8; border-color: #46637b;
+}
+.workspace button.secondary:hover:not(:disabled), .workspace .agent-suggestions button:hover,
+.workspace .quick-sample-pill:hover { background: #224259; border-color: #6ba4bb; }
+.workspace :is(.outputs-tabs,.brief-switch,.evaluation-toolbar-row,.quick-sample-bar,.reading-note,
+.mentor-missing,.citation-correction,.report-subsection,.expert-explanation-box,.signal-evidence section,
+.evaluation-growth,.evaluation-radar,.agent-answer,.score-lead) {
+  color: var(--ink); border-color: var(--hairline); background: var(--well);
+}
+.workspace :is(.outputs-tabs,.brief-switch) button { color: var(--ink-2); }
+.workspace .outputs-tabs button.active, .workspace .brief-switch button[aria-pressed="true"],
+.workspace .quick-sample-pill.is-active { color: #c3f4ff; background: #21435b; border-color: #5eabbe; }
+.workspace details { min-width: 0; border-color: var(--hairline); }
+.workspace details:not(.card) { background-color: #0d2032; border-radius: 7px; padding: 8px 12px; }
+.workspace details > summary { color: #bae8f6; cursor: pointer; line-height: 1.65; }
+.workspace details > summary::marker { color: #73c6df; }
+.workspace details[open] > summary { color: #e4faff; }
+.workspace :is(.status-tag,.badge,.paper-status,.tags span) {
+  color: #bee8ff; background: #193c53; border: 1px solid #426a83; border-radius: 999px;
+}
+.workspace :is(.badge.disabled,.paper-status[data-status="failed"],.tier-badge--warning), .error, .assessment-error {
+  color: #ffc0bd; background: #412632; border-color: #a8646c;
+}
+.workspace :is(.tier-badge--pending,.output-danger) { color: #ffdc9d; background: #3a3027; border-color: #ad8144; }
+.workspace :is(.tier-badge--top,.citation-badge,.paper-status[data-status="succeeded"],.assessment-success) {
+  color: #a3efd6; background: #173a37; border-color: #417c70;
+}
+.workspace :is(.tier-badge--normal,.notice,.agent-connection,.agent-question) {
+  color: #c5eaff; background: #18394e; border-color: #437b98;
+}
+.workspace a { color: var(--accent); }
+.workspace .assessment-download, .workspace .citation-template { border-color: #42647a; }
+.workspace .agent-composer:focus-within { border-color: #6ea6be; box-shadow: 0 0 0 3px #76dfff12; }
+.workspace .agent-composer textarea { border: 0; background: transparent; color: var(--ink); }
+.workspace .agent-composer-actions { border-color: var(--hairline); }
+.workspace .agent-home-intro img { box-shadow: 0 0 0 8px #75d8ff0c, 0 0 0 9px #75d8ff29; }
+.workspace .agent-answer { line-height: 1.85; }
+.workspace :is(.signal-evidence section p,.signal-metrics span,.signal-term small,.summary-pair dt) { color: var(--ink-2); }
+.workspace :is(.signal-metrics strong,.summary-pair dd,.brief-rate strong,.score-hero-value,.hero-metric-val) { color: #bef0ff; }
+.workspace :is(.comparison-result td:nth-child(2),.comparison-result th:nth-child(2),
+.student-brief section[aria-label="逐生预警清单"]) { background: #183348; color: var(--ink); }
+.workspace .report-subsection, .sample-count { padding: 12px 16px; border: 1px solid var(--hairline); border-radius: 8px; }
+.sample-count { background: var(--well); font-variant-numeric: tabular-nums; }
+.sample-count strong { color: var(--accent); font-size: 1.4em; }
+.report-bars text { fill: var(--ink); }
+
+/* Institute, individual score and four diagnostic dimensions */
+.workspace .card.institute-profile { padding: 0; }
+.institute-banner, .score-hero-banner {
+  background: var(--instrument-grid), radial-gradient(ellipse at 95% 0%, #215677, transparent 60%),
+    linear-gradient(110deg, #112b45, #142f47);
+  border-color: #49708a;
+}
+.workspace .score-hero-value { display: block; color: #effbff; }
+.score-hero-main { justify-items: start; }
+.hero-metric-item, .institute-metrics > div { background: #132d43; border-color: #436079; }
+.hero-metric-val { display: block; }
+.workspace .institute-profile :is(.institute-note,.institute-section-title > span,.tier-kpi-head span,
+.tier-kpi-count small,.tier-kpi-members,.institute-legend,.institute-table ul,.stage-rosters summary span) { color: var(--ink-2); }
+.tier-tone--top { --tier-fill: #58c8a6; --tier-ink: #96e5c9; --tier-wash: #183b3d; }
+.tier-tone--normal { --tier-fill: #59b0ee; --tier-ink: #a4d9ff; --tier-wash: #1a374f; }
+.tier-tone--warning { --tier-fill: #ee8c88; --tier-ink: #ffb8ad; --tier-wash: #392d39; }
+.tier-tone--pending { --tier-fill: #d9b371; --tier-ink: #f1d199; --tier-wash: #373630; }
+.tier-kpi { background: linear-gradient(var(--tier-wash),var(--paper)); border-color: var(--hairline); border-top-color: var(--tier-fill); }
+.workspace .tier-chip { color: var(--ink); background: #112536; border-color: #4a6578; }
+.tier-score { color: var(--tier-ink,var(--ink)); background: var(--tier-wash,var(--paper)); }
+.workspace .institute-table td:nth-of-type(6), .tier-alert { color: #ffb8ad; }
+.stage-rosters details { border-color: var(--hairline); }
+.score-bar-track,.tier-track,.institute-band { background: #2c4357; }
+.score-bar-fill { background: linear-gradient(90deg,#3172b6,#6edcf0); }
+.score-bar-fill.is-top { background: linear-gradient(90deg,#287f75,#75ddbd); }
+.score-bar-fill.is-warn { background: linear-gradient(90deg,#a85462,#f3a394); }
+.diagnosis-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 16px; margin: 16px 0; border-top: 1px solid var(--hairline); }
+.diagnosis-title-group { display: grid; gap: 4px; }
+.diagnosis-title { font-weight: 700; font-size: 16px; }
+.diagnosis-subtitle,.diagnosis-preamble { color: var(--ink-2); }
+.diagnosis-loading { padding: 16px; border: 1px dashed #49809b; border-radius: 8px; }
+.diagnosis-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,275px),1fr)); gap: 12px; margin-bottom: 16px; }
+.diagnosis-card { --tone: var(--chart-blue); padding: 16px; border: 1px solid var(--hairline); border-top: 2px solid var(--tone); border-radius: 8px; background: var(--well); }
+.diagnosis-card--strengths { --tone: #80ddbc; }
+.diagnosis-card--risks { --tone: #f1c788; }
+.diagnosis-card--actions { --tone: #c0b9f6; }
+.diagnosis-card strong { color: var(--tone); }
+.diagnosis-card strong span { margin-right: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.diagnosis-card p { margin: 8px 0 0; white-space: pre-line; line-height: 1.85; }
+.workspace { font-variant-numeric: tabular-nums; }
+@keyframes panel-reveal { from { opacity: .55; transform: translateY(4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .content > .card, .login-access, .diagnosis-grid, .score-hero-value { animation: panel-reveal .24s ease-out; }
+  .tier-track i, .score-bar-fill { transition: width .35s cubic-bezier(.2,.8,.2,1); }
+  @starting-style { .score-bar-fill { width: 0 !important; } }
+  @media (hover: hover) {
+    .workspace .tier-kpi, .workspace .agent-suggestions button { transition: transform .22s cubic-bezier(.2,.85,.3,1.12), border-color .2s; }
+    .workspace .tier-kpi:hover, .workspace .agent-suggestions button:hover { transform: translateY(-2px); }
+    .workspace .tier-kpi:hover { border-color: var(--tier-fill); }
+  }
+}
+@media (max-width: 550px) {
+  .workspace-header .access-scope { display: none; }
+  .workspace .portrait-section-card { padding: 14px; }
+  .workspace .evaluation-charts { grid-template-columns: minmax(0,1fr); }
+}
+

@@ -76,7 +76,7 @@ export function CultivationFactors() {
               </table>
             </>}
           </details>
-          <p>完整样本 {result.sample_size} 人 · 排除 {result.excluded} 人</p>
+          <p className="sample-count">完整样本 <strong>{result.sample_size}</strong> 人 · 排除 <strong>{result.excluded}</strong> 人</p>
           {result.notice && <p>{result.notice}</p>}
           {result.factors && <div className="table-wrap"><table>
             <thead><tr><th>因素</th><th>回归系数</th><th>95% 置信区间</th><th>p 值</th></tr></thead>

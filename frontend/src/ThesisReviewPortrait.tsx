@@ -148,7 +148,7 @@ export function ThesisReviewPortrait({ portrait, csrf, onReviewed }: {
       ) : portrait.thesis_status === "已计分" ? (
         <>
           <p>
-            评阅状态：<strong>已计分</strong> · 评阅得分 <strong>{portrait.thesis_score}</strong>
+            评阅状态：<strong className="status-tag">已计分</strong> · 评阅得分 <strong>{portrait.thesis_score}</strong>
             （权重 {portrait.thesis_weight}%） · 标准版本 {portrait.thesis_version}
           </p>
           {portrait.thesis_source ? <p>评分来源：{portrait.thesis_source}</p> : null}
@@ -164,7 +164,7 @@ export function ThesisReviewPortrait({ portrait, csrf, onReviewed }: {
       ) : (
         <>
           <p>
-            评阅状态：<strong>必需材料待补</strong>（权重 {portrait.thesis_weight}% · 暂缓阶段总分）
+            评阅状态：<strong className="status-tag tier-badge--pending">必需材料待补</strong>（权重 {portrait.thesis_weight}% · 暂缓阶段总分）
           </p>
           {portrait.thesis_source ? <p>评分来源：{portrait.thesis_source}</p> : null}
           {portrait.thesis_paper ? (

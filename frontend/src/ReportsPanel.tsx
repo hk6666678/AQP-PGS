@@ -144,7 +144,7 @@ function Bars({ data, unit }: { data: { label: string; value: number }[]; unit: 
               y={96 - h}
               width="44"
               height={h}
-              fill="#2563eb"
+              fill="var(--chart-blue)"
               opacity="0.85"
             >
               <title>{`${d.label}：${d.value}${unit}`}</title>

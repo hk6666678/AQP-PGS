@@ -16,7 +16,7 @@ export function ThesisQuality({ csrf }: { csrf: string }) {
           if (recommendation.current) recommendation.current.open = true;
         }}
       />
-      <details className="card task-details" ref={recommendation}>
+      <details className="card task-details report-fold" ref={recommendation}>
         <summary>优秀论文候选推荐</summary>
         <CandidatePanel csrf={csrf} freshComparison={fresh} />
       </details>

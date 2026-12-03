@@ -96,7 +96,7 @@ export function AnalysisPanel({ csrf }: { csrf: string }) {
       </details>
       {snapshot && (
         <>
-          <h3 tabIndex={-1} ref={resultHeading}>
+          <h3 className="result-heading" tabIndex={-1} ref={resultHeading}>
             分析版本 {snapshot.id} ·{" "}
             {snapshot.stale ? "已过时，请生成新版本" : "当前有效"}
           </h3>
