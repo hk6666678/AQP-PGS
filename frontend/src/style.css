@@ -2161,3 +2161,128 @@ label { color: var(--ink-2); font-size: 13px; }
   .workspace .evaluation-charts { grid-template-columns: minmax(0,1fr); }
 }
 
+
+/* ── 科幻驾驶舱：动态环形仪表盘、发光能力雷达与物理缓动入场 ── */
+@keyframes cockpitRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cockpitPulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55);
+  }
+  50% {
+    opacity: 0.7;
+    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0);
+  }
+}
+
+.cockpit-stage-enter {
+  animation: cockpitRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.score-hero-identity {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.cockpit-gauge {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 40%, rgba(56, 189, 248, 0.16), rgba(15, 23, 42, 0.55));
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.cockpit-gauge-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+}
+
+.cockpit-gauge-num {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.cockpit-gauge-sub {
+  font-size: 0.7rem;
+  color: rgba(226, 232, 240, 0.78);
+  margin-top: 2px;
+}
+
+.cockpit-dimensions-grid {
+  display: grid;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .cockpit-dimensions-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cockpit-radar-card {
+  background: linear-gradient(160deg, rgba(240, 249, 255, 0.92), rgba(248, 250, 252, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 12px;
+  padding: 12px 14px 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+.cockpit-radar-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: 0.02em;
+  margin-bottom: 4px;
+}
+
+.cockpit-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #0ea5e9;
+  animation: cockpitPulse 2.2s ease-in-out infinite;
+}
+
+.cockpit-radar-svg {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  margin: 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-stage-enter,
+  .cockpit-pulse-dot {
+    animation: none;
+  }
+}

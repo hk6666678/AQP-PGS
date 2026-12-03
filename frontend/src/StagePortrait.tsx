@@ -21,10 +21,172 @@ type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewB
 };
 
 function getTierBadge(total: number | null) {
-  if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending" };
-  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top" };
-  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal" };
-  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning" };
+  if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending", accent: "#f59e0b" };
+  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top", accent: "#10b981" };
+  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal", accent: "#38bdf8" };
+  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning", accent: "#f43f5e" };
+}
+
+function useAnimatedNumber(target: number | null, durationMs = 520) {
+  const [display, setDisplay] = useState<number>(target ?? 0);
+  useEffect(() => {
+    if (target === null) {
+      setDisplay(0);
+      return;
+    }
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setDisplay(target);
+      return;
+    }
+    let frame = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / durationMs);
+      const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+      setDisplay(target * eased);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [target, durationMs]);
+  return display;
+}
+
+function ScoreGauge({ total }: { total: number | null }) {
+  const animated = useAnimatedNumber(total);
+  const { accent } = getTierBadge(total);
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = total === null ? 0 : Math.max(0, Math.min(1, animated / 100));
+  const dashOffset = circumference * (1 - ratio);
+  const formatted = total === null
+    ? "待补"
+    : Number.isInteger(total)
+      ? Math.round(animated).toString()
+      : animated.toFixed(total * 10 % 1 === 0 ? 1 : 2);
+
+  return (
+    <div className="cockpit-gauge" aria-hidden="true">
+      <svg viewBox="0 0 112 112" width="104" height="104">
+        <circle cx="56" cy="56" r={radius} fill="none" stroke="rgba(148, 163, 184, 0.22)" strokeWidth="8" />
+        <circle
+          cx="56"
+          cy="56"
+          r={radius}
+          fill="none"
+          stroke={accent}
+          strokeWidth="8"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 56 56)"
+          style={{ filter: `drop-shadow(0 0 8px ${accent})` }}
+        />
+      </svg>
+      <div className="cockpit-gauge-center">
+        <span className="cockpit-gauge-num">{formatted}</span>
+        <span className="cockpit-gauge-sub">{total === null ? "暂缓" : "/ 100"}</span>
+      </div>
+    </div>
+  );
+}
+
+function DimensionRadar({ items }: { items: Portrait["items"] }) {
+  const active = items.filter((item) => item.weight > 0);
+  if (active.length < 3) return null;
+  const size = 240;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 78;
+  const angleOf = (index: number) => -Math.PI / 2 + (2 * Math.PI * index) / active.length;
+  const pointAt = (index: number, ratio: number) => {
+    const a = angleOf(index);
+    return [cx + radius * ratio * Math.cos(a), cy + radius * ratio * Math.sin(a)] as const;
+  };
+  const dataPoints = active.map((item, idx) => {
+    const ratio = item.score === null ? 0 : Math.max(0.06, Math.min(1, item.score / 100));
+    return pointAt(idx, ratio);
+  });
+
+  return (
+    <div className="cockpit-radar-card">
+      <div className="cockpit-radar-header">
+        <span className="cockpit-pulse-dot" aria-hidden="true" />
+        <span>多维能力雷达</span>
+      </div>
+      <svg
+        viewBox="-38 -12 316 264"
+        className="cockpit-radar-svg"
+        role="img"
+        aria-label="多维能力雷达图"
+      >
+        <defs>
+          <radialGradient id="radarGlowFill" cx="50%" cy="50%" r="55%">
+            <stop offset="0%" stopColor="rgba(56, 189, 248, 0.45)" />
+            <stop offset="100%" stopColor="rgba(37, 99, 235, 0.14)" />
+          </radialGradient>
+        </defs>
+        {[0.25, 0.5, 0.75, 1].map((ring) => (
+          <polygon
+            key={ring}
+            points={active.map((_, i) => pointAt(i, ring).join(",")).join(" ")}
+            fill="none"
+            stroke="rgba(56, 189, 248, 0.25)"
+            strokeWidth={ring === 1 ? "1.2" : "0.9"}
+          />
+        ))}
+        {active.map((item, idx) => {
+          const [x, y] = pointAt(idx, 1);
+          const [lx, ly] = pointAt(idx, 1.28);
+          const shortName = item.name === "课程成绩与培养进展" ? "课程与进展" : item.name;
+          return (
+            <g key={item.name}>
+              <line x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(56, 189, 248, 0.28)" strokeWidth="1" />
+              <text
+                x={lx}
+                y={ly - 4}
+                fontSize="11"
+                fontWeight="600"
+                fill="#0f172a"
+                textAnchor={lx > cx + 8 ? "start" : lx < cx - 8 ? "end" : "middle"}
+              >
+                {shortName}
+              </text>
+              <text
+                x={lx}
+                y={ly + 11}
+                fontSize="10.5"
+                fontWeight="700"
+                fill="#0284c7"
+                textAnchor={lx > cx + 8 ? "start" : lx < cx - 8 ? "end" : "middle"}
+              >
+                {item.score !== null ? `${item.score}分 · ${item.weight}%` : `待补 · ${item.weight}%`}
+              </text>
+            </g>
+          );
+        })}
+        <polygon
+          points={dataPoints.map(([x, y]) => `${x},${y}`).join(" ")}
+          fill="url(#radarGlowFill)"
+          stroke="#0284c7"
+          strokeWidth="2.2"
+          style={{ filter: "drop-shadow(0 0 6px rgba(56, 189, 248, 0.5))" }}
+        />
+        {dataPoints.map(([x, y], idx) => (
+          <circle
+            key={active[idx].name}
+            cx={x}
+            cy={y}
+            r="4.2"
+            fill="#38bdf8"
+            stroke="#0f172a"
+            strokeWidth="1.5"
+          />
+        ))}
+      </svg>
+    </div>
+  );
 }
 
 export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
@@ -53,17 +215,20 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
     ?? portrait?.items.find((item) => item.name === "科研成果")?.score
     ?? null;
 
-  return <section aria-label="阶段评分与个人画像">
+  return <section aria-label="阶段评分与个人画像" className="cockpit-stage-enter">
     <h3>阶段评分与个人画像</h3>
     {error ? <p role="alert">{error}</p> : portrait ? <>
       <div className="score-hero-banner">
-        <div>
-          <div className="score-hero-main">
-            <span key={portrait.total} className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
-            <span className={getTierBadge(portrait.total).className}>{getTierBadge(portrait.total).label}</span>
+        <div className="score-hero-identity">
+          <ScoreGauge total={portrait.total} />
+          <div>
+            <div className="score-hero-main">
+              <span key={portrait.total} className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
+              <span className={getTierBadge(portrait.total).className}>{getTierBadge(portrait.total).label}</span>
+            </div>
+            <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
+            <p className="score-hero-meta">模拟评价 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
           </div>
-          <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
-          <p className="score-hero-meta">模拟评价 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
         </div>
         <div className="score-hero-metrics">
           <div className="hero-metric-item">
@@ -87,28 +252,31 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
 
       <div className="portrait-section-card">
         <h4>多维权重与分项得分</h4>
-        <div className="evaluation-table"><div className="table-wrap"><table>
-          <thead><tr>{["评价维度", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
-          <tbody>{portrait.items.map(item => <tr key={item.name}>
-            <td><strong>{item.name}</strong></td>
-            <td>
-              {item.score !== null ? (
-                <div className="score-bar-cell">
-                  <span>{item.score}</span>
-                  <div className="score-bar-track" aria-hidden="true">
-                    <div
-                      className={`score-bar-fill${item.score >= 90 ? " is-top" : item.score < 60 ? " is-warn" : ""}`}
-                      style={{ width: `${Math.max(0, Math.min(100, item.score))}%` }}
-                    />
+        <div className="cockpit-dimensions-grid">
+          <DimensionRadar items={portrait.items} />
+          <div className="evaluation-table"><div className="table-wrap"><table>
+            <thead><tr>{["评价维度", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{portrait.items.map(item => <tr key={item.name}>
+              <td><strong>{item.name}</strong></td>
+              <td>
+                {item.score !== null ? (
+                  <div className="score-bar-cell">
+                    <span>{item.score}</span>
+                    <div className="score-bar-track" aria-hidden="true">
+                      <div
+                        className={`score-bar-fill${item.score >= 90 ? " is-top" : item.score < 60 ? " is-warn" : ""}`}
+                        style={{ width: `${Math.max(0, Math.min(100, item.score))}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              ) : "—"}
-            </td>
-            <td>{item.weight}%</td>
-            <td><span className="status-tag">{item.status}</span></td>
-            <td>{item.weight ? item.basis : "—"}</td>
-          </tr>)}</tbody>
-        </table></div></div>
+                ) : "—"}
+              </td>
+              <td>{item.weight}%</td>
+              <td><span className="status-tag">{item.status}</span></td>
+              <td>{item.weight ? item.basis : "—"}</td>
+            </tr>)}</tbody>
+          </table></div></div>
+        </div>
       </div>
 
       <div className="portrait-section-card">
