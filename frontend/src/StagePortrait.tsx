@@ -21,10 +21,10 @@ type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewB
 };
 
 function getTierBadge(total: number | null) {
-  if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending", accent: "#f59e0b" };
-  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top", accent: "#10b981" };
-  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal", accent: "#38bdf8" };
-  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning", accent: "#f43f5e" };
+  if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending", accent: "#A07E3B" };
+  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top", accent: "#2E7D5B" };
+  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal", accent: "#52749B" };
+  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning", accent: "#B0503C" };
 }
 
 function useAnimatedNumber(target: number | null, durationMs = 520) {
@@ -69,19 +69,18 @@ function ScoreGauge({ total }: { total: number | null }) {
   return (
     <div className="cockpit-gauge" aria-hidden="true">
       <svg viewBox="0 0 112 112" width="104" height="104">
-        <circle cx="56" cy="56" r={radius} fill="none" stroke="rgba(148, 163, 184, 0.22)" strokeWidth="8" />
+        <circle cx="56" cy="56" r={radius} fill="none" stroke="#EAE6DC" strokeWidth="7.5" />
         <circle
           cx="56"
           cy="56"
           r={radius}
           fill="none"
           stroke={accent}
-          strokeWidth="8"
+          strokeWidth="7.5"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
           transform="rotate(-90 56 56)"
-          style={{ filter: `drop-shadow(0 0 8px ${accent})` }}
         />
       </svg>
       <div className="cockpit-gauge-center">
@@ -123,8 +122,8 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
       >
         <defs>
           <radialGradient id="radarGlowFill" cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor="rgba(56, 189, 248, 0.45)" />
-            <stop offset="100%" stopColor="rgba(37, 99, 235, 0.14)" />
+            <stop offset="0%" stopColor="rgba(14, 92, 70, 0.24)" />
+            <stop offset="100%" stopColor="rgba(14, 92, 70, 0.08)" />
           </radialGradient>
         </defs>
         {[0.25, 0.5, 0.75, 1].map((ring) => (
@@ -132,8 +131,8 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
             key={ring}
             points={active.map((_, i) => pointAt(i, ring).join(",")).join(" ")}
             fill="none"
-            stroke="rgba(56, 189, 248, 0.25)"
-            strokeWidth={ring === 1 ? "1.2" : "0.9"}
+            stroke="#D6D1C4"
+            strokeWidth={ring === 1 ? "1.1" : "0.8"}
           />
         ))}
         {active.map((item, idx) => {
@@ -142,13 +141,13 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
           const shortName = item.name === "课程成绩与培养进展" ? "课程与进展" : item.name;
           return (
             <g key={item.name}>
-              <line x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(56, 189, 248, 0.28)" strokeWidth="1" />
+              <line x1={cx} y1={cy} x2={x} y2={y} stroke="#DCD7CA" strokeWidth="1" />
               <text
                 x={lx}
                 y={ly - 4}
                 fontSize="11"
                 fontWeight="600"
-                fill="#0f172a"
+                fill="#141413"
                 textAnchor={lx > cx + 8 ? "start" : lx < cx - 8 ? "end" : "middle"}
               >
                 {shortName}
@@ -157,8 +156,8 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
                 x={lx}
                 y={ly + 11}
                 fontSize="10.5"
-                fontWeight="700"
-                fill="#0284c7"
+                fontWeight="600"
+                fill="#0E5C46"
                 textAnchor={lx > cx + 8 ? "start" : lx < cx - 8 ? "end" : "middle"}
               >
                 {item.score !== null ? `${item.score}分 · ${item.weight}%` : `待补 · ${item.weight}%`}
@@ -169,18 +168,17 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
         <polygon
           points={dataPoints.map(([x, y]) => `${x},${y}`).join(" ")}
           fill="url(#radarGlowFill)"
-          stroke="#0284c7"
-          strokeWidth="2.2"
-          style={{ filter: "drop-shadow(0 0 6px rgba(56, 189, 248, 0.5))" }}
+          stroke="#0E5C46"
+          strokeWidth="2"
         />
         {dataPoints.map(([x, y], idx) => (
           <circle
             key={active[idx].name}
             cx={x}
             cy={y}
-            r="4.2"
-            fill="#38bdf8"
-            stroke="#0f172a"
+            r="3.8"
+            fill="#C15F3C"
+            stroke="#FFFFFF"
             strokeWidth="1.5"
           />
         ))}

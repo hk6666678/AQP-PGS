@@ -517,7 +517,22 @@ def thesis_portrait(
             "thesis_summary": "当前阶段规则尚未配置学位论文模拟评阅标准，暂缓计分。",
             "thesis_paper": paper_meta,
         }
+    fallback_score = (
+        float(record["thesis_score"])
+        if "thesis_score" in record.keys() and record["thesis_score"] is not None
+        else None
+    )
+
     if latest_paper is None:
+        if fallback_score is not None:
+            return {
+                **base,
+                "thesis_status": "已计分",
+                "thesis_score": fallback_score,
+                "thesis_source": "模拟论文评阅记录",
+                "thesis_summary": f"模拟论文评阅得分 {fallback_score:g}（模拟口径；上传论文 PDF 后可发起千问五维盲审）。",
+                "thesis_paper": None,
+            }
         return {
             **base,
             "thesis_status": "必需材料待补",
@@ -525,6 +540,15 @@ def thesis_portrait(
             "thesis_paper": None,
         }
     if latest_paper["status"] != "succeeded" or not latest_paper["result"]:
+        if fallback_score is not None:
+            return {
+                **base,
+                "thesis_status": "已计分",
+                "thesis_score": fallback_score,
+                "thesis_source": "模拟论文评阅记录",
+                "thesis_summary": f"模拟论文评阅得分 {fallback_score:g}（论文解析完成后可发起千问五维盲审）。",
+                "thesis_paper": paper_meta,
+            }
         return {
             **base,
             "thesis_status": "必需材料待补",
@@ -557,6 +581,15 @@ def thesis_portrait(
             (latest_paper["id"], rubric_version),
         ).fetchone()
     if review_row is None:
+        if fallback_score is not None:
+            return {
+                **base,
+                "thesis_status": "已计分",
+                "thesis_score": fallback_score,
+                "thesis_source": "模拟论文评阅记录",
+                "thesis_summary": f"当前采用模拟论文评阅得分 {fallback_score:g}；可点击下方按钮对该论文发起千问五维盲审。",
+                "thesis_paper": paper_meta,
+            }
         return {
             **base,
             "thesis_status": "必需材料待补",
@@ -599,6 +632,18 @@ def thesis_portrait(
             "thesis_review_id": int(review_row["id"]),
         }
 
+    if fallback_score is not None:
+        return {
+            **base,
+            "thesis_status": "已计分",
+            "thesis_score": fallback_score,
+            "thesis_source": "模拟论文评阅记录",
+            "thesis_model": model_name,
+            "thesis_summary": f"上次模型评阅未完成，暂沿用模拟论文评阅得分 {fallback_score:g}（可点击下方重新发起千问盲审）。",
+            "thesis_items": [],
+            "thesis_paper": paper_meta,
+            "thesis_review_id": int(review_row["id"]),
+        }
     return {
         **base,
         "thesis_status": "必需材料待补",
