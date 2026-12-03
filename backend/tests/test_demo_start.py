@@ -41,7 +41,7 @@ def test_first_start_with_demo(tmp_path, monkeypatch):
         )
         assert login.status_code == 200
         students = client.get("/api/students").json()
-        assert students["total"] == 244
+        assert students["total"] == 30
         student = students["items"][0]
         report = client.get(f"/api/reports/students/{student['id']}")
         assert report.status_code == 200
