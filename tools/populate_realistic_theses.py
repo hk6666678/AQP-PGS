@@ -291,17 +291,15 @@ def roster(db):
                 else max(78, min(87, base))
             )
         )
-    reviews = [s for s in students if s["stage"] == "论文评阅期"]
-    reviews.sort(key=lambda s: s["thesis_score"] is None)
-    mids = sorted(
-        (s for s in students if s["stage"] == "培养中期"),
-        key=lambda s: (s["strength"] < 90, s["entry_year"], -s["strength"]),
-    )
-    selected = reviews[:15]
-    n_mid = min(15 - len(selected), max(4, 12 - len(selected)))
-    selected.extend(mids[:n_mid])
+    # Include completed review-stage theses and the cross-group degree programme
+    # shown on the first screen. Missing review evidence stays pending.
+    first = min(students, key=lambda s: s["id"])
+    core = (first["college"], first["major"])
+    selected = [s for s in students if
+                (s["stage"] == "论文评阅期" and s["thesis_score"] is not None)
+                or (s["stage"] == "培养中期" and (s["college"], s["major"]) == core)]
     if len(selected) < 12:
-        raise ValueError(f"仅有 {len(selected)} 名可用学生，不足十二篇论文")
+        raise ValueError("完整论文及核心专业样本不足十二篇")
     return selected
 
 
@@ -720,14 +718,14 @@ def populate_paper(db, s, label, actor, rubric, folder, font, now):
     )
     blind = f"《{title}》：{comments[0]}{comments[3]}{comments[4]}"
     for category, comment, scores in [
-        ("blind_reviews", blind, {i["name"]: i["score"] for i in items}),
+        ("blind_reviews", blind, {"quality": overall}),
         (
             "defenses",
             defense,
             {i["name"]: score - offset for i, offset in zip(items, offsets)},
         ),
     ]:
-        template = "realistic-thesis-assessment-v2"
+        template = "simulation-v1" if category == "blind_reviews" else "realistic-thesis-assessment-v2"
         db.execute(
             """INSERT OR IGNORE INTO external_assessment_templates(version,simulation,items,state,
             confirmed_by,basis,created_by,activated_by,activated_at) VALUES(?,1,?,'active','模拟学位评议组',
@@ -793,10 +791,11 @@ def populate(path, folder):
         ranked = sorted(
             students, key=lambda s: (s["score"], s["strength"]), reverse=True
         )
-        excellent_count = min(
-            len(ranked) - 5, max(5, sum(s["score"] >= 90 for s in ranked))
-        )
-        excellent = {s["id"] for s in ranked[:excellent_count]}
+        first = min(students, key=lambda s: s["id"])
+        core = [s for s in ranked if (s["college"], s["major"]) == (first["college"], first["major"])]
+        # Synthetic expert labels are relative to the programme's paper sample.
+        excellent = {s["id"] for s in core[:len(core)//2]}
+        excellent.update(s["id"] for s in ranked if s not in core and s["score"] >= 90)
         db.execute("""DELETE FROM external_assessments WHERE batch='模拟评分批次' AND
             source='模拟演示数据（学位办）' AND comment LIKE '模拟评语：方法清晰，有创新点%'""")
         for s in students:

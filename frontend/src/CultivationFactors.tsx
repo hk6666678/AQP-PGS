@@ -109,11 +109,11 @@ export function CultivationFactors() {
         const data = await res.json();
         const majors: string[] = data.filters?.majors ?? [];
         setMajorOptions(majors);
-        const first = data.items?.[0];
-        if (first?.college && first?.major && first?.entry_year) {
-          const c = String(first.college);
-          const m = String(first.major);
-          const y = String(first.entry_year);
+        const first = data.items?.[0]?.data;
+        if (first?.所属学院 && first?.专业 && first?.入学年份) {
+          const c = String(first.所属学院);
+          const m = String(first.专业);
+          const y = String(first.入学年份);
           setCollege(c);
           setMajor(m);
           setEntryYear(y);
