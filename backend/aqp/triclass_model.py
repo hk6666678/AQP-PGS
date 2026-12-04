@@ -1,0 +1,342 @@
+"""Three-class (warning / normal / top) self-trained small model workbench + LLM RAG 3-way comparison."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from aqp.candidate_warning import _course_mean_score
+from aqp.knowledge_base import retrieve_rag_context
+from aqp.model_connection import invoke_model
+from aqp.stage_scoring import stage_portrait
+from aqp.store import audit, connection
+
+CLASS_LABELS = ["预警学生", "一般学生", "拔尖学生"]
+FEATURE_KEYS = ["mentor_score", "course_mean", "progress_score", "research_score", "thesis_score"]
+FEATURE_NAMES = {
+    "mentor_score": "导师组实力",
+    "course_mean": "课程均分",
+    "progress_score": "培养进展分",
+    "research_score": "科研成果分",
+    "thesis_score": "学位论文分",
+}
+
+
+class TrainRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    algorithm: str = Field(default="softmax_logistic", pattern="^(softmax_logistic|mlp|decision_tree)$")
+    train_ratio: float = Field(default=0.7, ge=0.5, le=0.85)
+    seed: int = Field(default=42, ge=1, le=9999)
+
+
+class LlmClassifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_prompt: str = Field(default="", max_length=1200)
+
+
+def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any]]:
+    students = db.execute(
+        "SELECT id, student_number, name, college, major, level FROM students ORDER BY id"
+    ).fetchall()
+    rows: list[dict[str, Any]] = []
+    for s in students:
+        sid = int(s["id"])
+        p = stage_portrait(db, actor_id, sid)
+        if not p:
+            continue
+        items_by_name = {item["name"]: item["score"] for item in p.get("items", [])}
+        mentor_sc = float(items_by_name.get("导师组实力") or 75.0)
+        prog_sc = float(items_by_name.get("课程成绩与培养进展") or 75.0)
+        res_sc = float(items_by_name.get("科研成果") or 70.0)
+        thesis_sc = float(items_by_name.get("学位论文") or prog_sc)
+        c_mean = _course_mean_score(db, sid)
+        course_sc = float(c_mean) if c_mean is not None else prog_sc
+        total = p.get("total")
+        if total is None:
+            rule_cls = 0 if p.get("warning_triggered") else 1
+        elif float(total) >= 90.0:
+            rule_cls = 2
+        elif float(total) < 60.0 or p.get("warning_triggered"):
+            rule_cls = 0
+        else:
+            rule_cls = 1
+        rows.append(
+            {
+                "student_id": sid,
+                "student_number": s["student_number"],
+                "name": s["name"],
+                "major": s["major"],
+                "level": s["level"],
+                "stage": p.get("stage", ""),
+                "total": total,
+                "rule_class": rule_cls,
+                "rule_label": CLASS_LABELS[rule_cls],
+                "features": [mentor_sc, course_sc, prog_sc, res_sc, thesis_sc],
+            }
+        )
+    return rows
+
+
+def _softmax(z: np.ndarray) -> np.ndarray:
+    e = np.exp(z - z.max(axis=1, keepdims=True))
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def _train_softmax(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+    rng = np.random.default_rng(seed)
+    n, d = X.shape
+    W = rng.normal(0, 0.2, (d, 3))
+    b = np.zeros(3)
+    Y_oh = np.eye(3)[y]
+    mean = X.mean(axis=0)
+    std = np.where(X.std(axis=0) > 1e-6, X.std(axis=0), 1.0)
+    Xn = (X - mean) / std
+    for _ in range(400):
+        probs = _softmax(Xn @ W + b)
+        grad = (probs - Y_oh) / max(n, 1)
+        W -= 0.15 * (Xn.T @ grad + 0.01 * W)
+        b -= 0.15 * grad.sum(axis=0)
+    imp = np.abs(W).mean(axis=1)
+    imp = imp / (imp.sum() or 1.0)
+
+    def predict(X_in: np.ndarray) -> np.ndarray:
+        return _softmax(((X_in - mean) / std) @ W + b)
+
+    return predict, imp
+
+
+def _train_mlp3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+    rng = np.random.default_rng(seed)
+    n, d = X.shape
+    W1 = rng.normal(0, 0.35, (d, 10))
+    b1 = np.zeros(10)
+    W2 = rng.normal(0, 0.35, (10, 3))
+    b2 = np.zeros(3)
+    Y_oh = np.eye(3)[y]
+    mean = X.mean(axis=0)
+    std = np.where(X.std(axis=0) > 1e-6, X.std(axis=0), 1.0)
+    Xn = (X - mean) / std
+    for _ in range(450):
+        h = np.tanh(Xn @ W1 + b1)
+        probs = _softmax(h @ W2 + b2)
+        g2 = (probs - Y_oh) / max(n, 1)
+        g1 = (g2 @ W2.T) * (1.0 - h**2)
+        W2 -= 0.12 * (h.T @ g2 + 0.005 * W2)
+        b2 -= 0.12 * g2.sum(axis=0)
+        W1 -= 0.12 * (Xn.T @ g1 + 0.005 * W1)
+        b1 -= 0.12 * g1.sum(axis=0)
+    imp = np.abs(W1).mean(axis=1)
+    imp = imp / (imp.sum() or 1.0)
+
+    def predict(X_in: np.ndarray) -> np.ndarray:
+        h = np.tanh(((X_in - mean) / std) @ W1 + b1)
+        return _softmax(h @ W2 + b2)
+
+    return predict, imp
+
+
+def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+    # Lightweight 2-level Gini tree for 3 classes
+    def gini(labels: np.ndarray) -> float:
+        if len(labels) == 0:
+            return 0.0
+        counts = np.bincount(labels, minlength=3) / len(labels)
+        return float(1.0 - np.sum(counts**2))
+
+    imp_raw = np.zeros(X.shape[1], dtype=np.float64)
+
+    def fit(X_sub: np.ndarray, y_sub: np.ndarray, depth: int) -> dict[str, Any]:
+        counts = np.bincount(y_sub, minlength=3)
+        probs = counts / max(len(y_sub), 1)
+        if depth >= 2 or len(y_sub) < 5 or gini(y_sub) < 1e-6:
+            return {"leaf": True, "probs": probs}
+        best_gain, best_f, best_t = 0.0, None, None
+        pg = gini(y_sub)
+        for f in range(X_sub.shape[1]):
+            vals = np.unique(X_sub[:, f])
+            for t in (vals[:-1] + vals[1:]) / 2.0:
+                m = X_sub[:, f] < t
+                if m.sum() < 2 or (~m).sum() < 2:
+                    continue
+                gain = pg - (m.sum() / len(y_sub)) * gini(y_sub[m]) - ((~m).sum() / len(y_sub)) * gini(y_sub[~m])
+                if gain > best_gain:
+                    best_gain, best_f, best_t = gain, f, float(t)
+        if best_f is None or best_t is None:
+            return {"leaf": True, "probs": probs}
+        imp_raw[best_f] += best_gain
+        m = X_sub[:, best_f] < best_t
+        return {
+            "leaf": False,
+            "f": best_f,
+            "t": best_t,
+            "left": fit(X_sub[m], y_sub[m], depth + 1),
+            "right": fit(X_sub[~m], y_sub[~m], depth + 1),
+        }
+
+    root = fit(X, y, 0)
+    imp = imp_raw / (imp_raw.sum() or 1.0)
+
+    def predict(X_in: np.ndarray) -> np.ndarray:
+        out = np.zeros((len(X_in), 3), dtype=np.float64)
+        for i, row in enumerate(X_in):
+            node = root
+            while not node["leaf"]:
+                node = node["left"] if row[node["f"]] < node["t"] else node["right"]
+            out[i] = node["probs"]
+        return out
+
+    return predict, imp
+
+
+def _metrics_3x3(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
+    cm = np.zeros((3, 3), dtype=int)
+    for t, p in zip(y_true, y_pred):
+        cm[int(t), int(p)] += 1
+    per_class = []
+    for c in range(3):
+        tp = int(cm[c, c])
+        fp = int(cm[:, c].sum() - tp)
+        fn = int(cm[c, :].sum() - tp)
+        prec = tp / (tp + fp) if (tp + fp) else 0.0
+        rec = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
+        per_class.append(
+            {
+                "label": CLASS_LABELS[c],
+                "support": int(cm[c, :].sum()),
+                "precision": round(prec, 3),
+                "recall": round(rec, 3),
+                "f1": round(f1, 3),
+            }
+        )
+    acc = float((y_true == y_pred).mean()) if len(y_true) else 0.0
+    return {"accuracy": round(acc, 3), "confusion_matrix": cm.tolist(), "per_class": per_class}
+
+
+def register_triclass_model(
+    app: FastAPI,
+    path: Path,
+    current: Callable[[sqlite3.Connection, Request], tuple[sqlite3.Row, str]],
+) -> None:
+    @app.post("/api/triclass/train")
+    def train_triclass(body: TrainRequest, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            cohort = _extract_cohort(db, actor["id"])
+        if len(cohort) < 6:
+            raise HTTPException(400, "当前有效样本数不足 6 人，无法划分训练/测试集")
+
+        X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
+        y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
+        rng = np.random.default_rng(body.seed)
+        idx = rng.permutation(len(cohort))
+        split = max(4, min(len(cohort) - 2, int(round(len(cohort) * body.train_ratio))))
+        tr_idx, te_idx = idx[:split], idx[split:]
+
+        trainer = {
+            "softmax_logistic": _train_softmax,
+            "mlp": _train_mlp3,
+            "decision_tree": _train_tree3,
+        }[body.algorithm]
+        predict, imp = trainer(X[tr_idx], y[tr_idx], body.seed)
+
+        te_probs = predict(X[te_idx])
+        te_pred = te_probs.argmax(axis=1)
+        all_probs = predict(X)
+        all_pred = all_probs.argmax(axis=1)
+
+        metrics = _metrics_3x3(y[te_idx], te_pred)
+        importance = sorted(
+            [
+                {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
+                for i in range(len(FEATURE_KEYS))
+            ],
+            key=lambda item: float(item["importance"]),
+            reverse=True,
+        )
+        predictions = []
+        for i, row in enumerate(cohort):
+            p_cls = int(all_pred[i])
+            predictions.append(
+                {
+                    "student_id": row["student_id"],
+                    "student_number": row["student_number"],
+                    "name": row["name"],
+                    "major": row["major"],
+                    "stage": row["stage"],
+                    "total": row["total"],
+                    "rule_label": row["rule_label"],
+                    "model_label": CLASS_LABELS[p_cls],
+                    "disagreement": row["rule_label"] != CLASS_LABELS[p_cls],
+                    "probs": {
+                        "预警学生": round(float(all_probs[i, 0]), 3),
+                        "一般学生": round(float(all_probs[i, 1]), 3),
+                        "拔尖学生": round(float(all_probs[i, 2]), 3),
+                    },
+                }
+            )
+        return {
+            "algorithm": body.algorithm,
+            "sample_size": len(cohort),
+            "train_size": len(tr_idx),
+            "test_size": len(te_idx),
+            "metrics": metrics,
+            "feature_importance": importance,
+            "predictions": predictions,
+            "notice": f"当前演示库有效样本共 {len(cohort)} 人，指标用于教学与方法演示，正式上线需接入多届真实专家标注。",
+        }
+
+    @app.post("/api/triclass/llm-classify/{student_id}")
+    def llm_rag_classify(student_id: int, body: LlmClassifyRequest, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            cohort = _extract_cohort(db, actor["id"])
+            target = next((c for c in cohort if c["student_id"] == student_id), None)
+            if target is None:
+                raise HTTPException(404, "未找到该学生的阶段评价记录")
+            rag_hits = retrieve_rag_context(
+                db, f"{target['stage']} {target['rule_label']} 预警 拔尖 一般 评价标准", top_k=3
+            )
+        rag_payload = [
+            {"ref": f"K{i+1}", "title": h["doc_title"], "content": h["content"]}
+            for i, h in enumerate(rag_hits)
+        ]
+        prompt = (
+            "你是高校研究生院拔尖与预警识别专家。请结合下方学生五维特征与知识库 RAG 规范，将该生归入「预警学生」「一般学生」「拔尖学生」三类之一。\n"
+            + (f"附加提示语：{body.custom_prompt}\n" if body.custom_prompt.strip() else "")
+            + "请只返回 JSON 对象：{\"label\": \"预警学生|一般学生|拔尖学生\", \"confidence\": \"高|中|低\", \"reason\": \"2-3句中文依据，可引用 K1/K2\"}\n"
+            + "学生特征："
+            + json.dumps(
+                {
+                    "stage": target["stage"],
+                    "major": target["major"],
+                    "features": dict(zip(FEATURE_NAMES.values(), target["features"])),
+                },
+                ensure_ascii=False,
+            )
+            + "\n知识库 RAG 片段："
+            + json.dumps(rag_payload, ensure_ascii=False)
+        )
+        raw = invoke_model(path, "review", prompt)
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = {"label": target["rule_label"], "confidence": "中", "reason": raw[:240]}
+        label = parsed.get("label") if parsed.get("label") in CLASS_LABELS else target["rule_label"]
+        return {
+            "student_id": student_id,
+            "name": target["name"],
+            "rule_label": target["rule_label"],
+            "llm_label": label,
+            "confidence": parsed.get("confidence", "中"),
+            "reason": parsed.get("reason", ""),
+            "rag_refs": rag_payload,
+        }

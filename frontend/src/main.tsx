@@ -25,6 +25,7 @@ const DataQualityPanel = lazy(() => import("./DataQualityPanel").then((module) =
 const ImportWizardPanel = lazy(() => import("./ImportWizardPanel").then((module) => ({ default: module.ImportWizardPanel })));
 const KnowledgeBasePanel = lazy(() => import("./KnowledgeBasePanel").then((module) => ({ default: module.KnowledgeBasePanel })));
 const JournalKnowledgePanel = lazy(() => import("./JournalKnowledgePanel").then((module) => ({ default: module.JournalKnowledgePanel })));
+const TriclassModelPanel = lazy(() => import("./TriclassModelPanel").then((module) => ({ default: module.TriclassModelPanel })));
 const StudentPanel = lazy(() => import("./StudentPanel").then((module) => ({ default: module.StudentPanel })));
 
 type Role =
@@ -309,6 +310,7 @@ function App() {
               items: [
                 ["analysis", "培养过程分析"],
                 ["factors", "培养影响因素"],
+                ["triclass", "三分类模型与三方比对"],
                 ["overview", "Agent 智能问答"],
               ],
             },
@@ -458,6 +460,7 @@ function App() {
               }}
             />
           )}
+          {page === "triclass" && <TriclassModelPanel csrf={session.csrf_token} />}
           {page === "knowledge_base" && <KnowledgeBasePanel csrf={session.csrf_token} />}
           {page === "journal_knowledge" && <JournalKnowledgePanel csrf={session.csrf_token} />}
           {page === "maintenance" && <DataQualityPanel />}
