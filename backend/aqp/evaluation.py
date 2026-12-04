@@ -500,8 +500,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             result, _ = authorized_stage(db, actor["id"], student_id)
             if result is None:
                 raise HTTPException(404, "暂无阶段试算")
+            # students.level is the imported 培养层次 (硕士/博士); there is no degree_level column.
             stu = db.execute(
-                "SELECT student_number, name, college, major, degree_level, entry_year FROM students WHERE id=?",
+                "SELECT student_number, name, college, major, level, entry_year FROM students WHERE id=?",
                 (student_id,),
             ).fetchone()
             mg = _student_mentor_group(db, student_id, result["cycle"])
@@ -528,7 +529,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             doc.add_paragraph(
                 f"姓名：{stu['name'] or '—'}    学号：{stu['student_number'] or '—'}    "
                 f"学院/专业：{stu['college'] or '—'} / {stu['major'] or '—'}    "
-                f"层次/年级：{stu['degree_level'] or '—'} {stu['entry_year'] or ''}级"
+                f"层次/年级：{stu['level'] or '—'} {stu['entry_year'] or ''}级"
             )
         if mg:
             mentor_str = "、".join(

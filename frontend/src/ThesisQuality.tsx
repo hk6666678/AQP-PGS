@@ -4,11 +4,15 @@ import { ComparisonPanel } from "./ComparisonPanel";
 
 type PaperOption = {
   id: number;
-  title: string;
+  // Title and student identity are only returned to accounts holding the papers identity grant.
+  title?: string;
   version: number;
-  major: string;
+  major?: string;
   level?: string;
   status: string;
+  student_id?: number;
+  student_name?: string | null;
+  student_number?: string | null;
 };
 
 type ReviewItem = {
@@ -38,23 +42,57 @@ type ThesisReviewRecord = {
   items: ReviewItem[];
 };
 
+// Only the standard blind review counts toward the portrait thesis score; the backend
+// (thesis_review.py) enforces the same rule when reading paper_thesis_reviews.
 const ROLE_OPTIONS = [
   {
     key: "standard",
-    label: "标准盲审专家（默认）",
-    desc: "按五维量表客观打分并给出模拟答辩结论，供学生画像引用",
+    group: "scored" as RoleGroup,
+    label: "标准盲审专家",
+    desc: "按五维量表客观打分并给出模拟答辩结论；评阅成功的分数计入该生画像的「学位论文」分",
+    action: "开始双盲评阅（计入论文分）",
+    busy: "正在双盲评阅论文…",
   },
   {
     key: "strict",
-    label: "严格外审专家（挑刺模式）",
-    desc: "重点质询创新增量、方法漏洞与实验充分性，深挖必须修改的硬伤",
+    group: "reference" as RoleGroup,
+    label: "严格外审专家",
+    desc: "挑刺模式：重点质询创新增量、方法漏洞与实验充分性，深挖必须修改的硬伤；仅供参考，不计入论文分",
+    action: "生成严格外审意见（仅供参考）",
+    busy: "正在生成严格外审意见…",
   },
   {
     key: "mentor",
+    group: "reference" as RoleGroup,
     label: "导师预审指导",
-    desc: "梳理修改优先级、具体改法与复核验收标准，适合师生谈话",
+    desc: "梳理修改优先级、具体改法与复核验收标准，适合师生谈话；仅供参考，不计入论文分",
+    action: "生成导师预审建议（仅供参考）",
+    busy: "正在生成导师预审建议…",
   },
-] as const;
+];
+type RoleGroup = "scored" | "reference";
+const ROLE_GROUPS: { key: RoleGroup; label: string; scored: boolean }[] = [
+  { key: "scored", label: "双盲评阅（计入论文分）", scored: true },
+  { key: "reference", label: "参考意见（不计分）", scored: false },
+];
+
+// A record counts as scored unless it was explicitly produced by a reference-only role.
+function isReferenceReview(review: ThesisReviewRecord): boolean {
+  return review.review_role === "strict" || review.review_role === "mentor";
+}
+
+function paperOptionLabel(p: PaperOption): string {
+  const parts: string[] = [];
+  if (p.student_name || p.student_number) {
+    const name = p.student_name?.trim() || "未登记姓名";
+    parts.push(p.student_number ? `${name}（${p.student_number}）` : name);
+  }
+  parts.push(p.title?.trim() || `论文 #${p.id}（标题未授权）`);
+  parts.push(`版本 ${p.version}`);
+  if (p.major) parts.push(p.level ? `${p.major}（${p.level}）` : p.major);
+  else if (p.level) parts.push(p.level);
+  return parts.join(" · ");
+}
 
 function verdictTone(verdict?: string): "ok" | "warn" | "muted" {
   if (verdict === "同意答辩") return "ok";
@@ -62,7 +100,13 @@ function verdictTone(verdict?: string): "ok" | "warn" | "muted" {
   return "muted";
 }
 
-function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
+function ThesisBlindReviewWorkbench({
+  csrf,
+  onOpenPortrait,
+}: {
+  csrf: string;
+  onOpenPortrait?: (studentId: number) => void;
+}) {
   const [papers, setPapers] = useState<PaperOption[]>([]);
   const [paperId, setPaperId] = useState<number>(0);
   const [role, setRole] = useState<string>("standard");
@@ -112,6 +156,8 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
   const currentPaper = papers.find((p) => p.id === paperId) ?? null;
   const activeReview =
     history.find((h) => h.id === selectedReviewId) ?? history[0] ?? null;
+  const activeRole = ROLE_OPTIONS.find((r) => r.key === role) ?? ROLE_OPTIONS[0];
+  const portraitStudentId = currentPaper?.student_id ?? 0;
 
   async function runBlindReview() {
     if (!paperId || busy) return;
@@ -145,18 +191,38 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
         <div>
           <h3>大模型学位论文双盲评审工作台</h3>
           <p className="sr-muted-note">
-            选定学位论文与评审专家角色，一键生成五维百分制盲审意见书（带 PDF 原文页码定位）
+            选定学位论文与评审角色，生成五维百分制评阅意见书（带 PDF 原文页码定位）。标准盲审专家的结果计入论文分；严格外审与导师预审仅供参考。
           </p>
         </div>
         {currentPaper && (
           <a
             className="diagnosis-export-btn"
-            href={`/api/papers/${currentPaper.id}/file`}
+            href={`/api/papers/${currentPaper.id}/download?inline=true`}
             target="_blank"
             rel="noreferrer"
           >
             查看论文 PDF 原文
           </a>
+        )}
+      </div>
+
+      <div className="tq-scope-note">
+        <div className="tq-scope-text">
+          <p>
+            此处对论文正文做双盲评阅；如需结合学生课程、中期与科研成果综合评价，请前往学生个人画像。
+            {papers.length > 0 && !portraitStudentId && "（当前账号缺少论文涉及学生的身份授权，学生姓名与学号已隐藏，无法跳转个人画像）"}
+          </p>
+          {/* Native selects clip long labels; repeat the owner and title in full here. */}
+          {currentPaper && <p className="tq-scope-paper">当前论文：{paperOptionLabel(currentPaper)}</p>}
+        </div>
+        {portraitStudentId > 0 && onOpenPortrait && (
+          <button
+            type="button"
+            className="secondary tq-portrait-link"
+            onClick={() => onOpenPortrait(portraitStudentId)}
+          >
+            查看该生「学生个人画像」{currentPaper?.student_name ? `：${currentPaper.student_name}` : ""}
+          </button>
         )}
       </div>
 
@@ -169,8 +235,7 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
           >
             {papers.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.title} · 版本 {p.version} · {p.major}
-                {p.level ? `（${p.level}）` : ""}
+                {paperOptionLabel(p)}
               </option>
             ))}
           </select>
@@ -179,26 +244,48 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
         <label className="tq-field">
           <span>大模型评审角色</span>
           <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {ROLE_OPTIONS.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
+            {ROLE_GROUPS.map((group) => (
+              <optgroup key={group.key} label={group.label}>
+                {ROLE_OPTIONS.filter((opt) => opt.group === group.key).map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
 
         <button
           type="button"
-          className="tq-run-btn"
+          className={`tq-run-btn${activeRole.group === "reference" ? " tq-run-btn--reference" : ""}`}
           disabled={!paperId || busy}
           onClick={() => void runBlindReview()}
         >
-          {busy ? "正在以专家视角盲审论文…" : "开始模型盲审"}
+          {busy ? activeRole.busy : activeRole.action}
         </button>
       </div>
 
+      <div className="tq-role-groups" role="group" aria-label="评阅口径分组">
+        {ROLE_GROUPS.map((group) => (
+          <div
+            key={group.key}
+            className={`tq-role-group${activeRole.group === group.key ? " is-active" : ""}`}
+          >
+            <span className={`sr-badge ${group.scored ? "sr-badge--ok" : "sr-badge--muted"}`}>
+              {group.label}
+            </span>
+            <span>
+              {ROLE_OPTIONS.filter((opt) => opt.group === group.key)
+                .map((opt) => opt.label)
+                .join(" / ")}
+            </span>
+          </div>
+        ))}
+      </div>
+
       <p className="sr-muted-note">
-        当前视角说明：{ROLE_OPTIONS.find((r) => r.key === role)?.desc}
+        当前视角（{activeRole.label}）：{activeRole.desc}
       </p>
 
       {error && <p role="alert">{error}</p>}
@@ -215,6 +302,7 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
             >
               {rec.review_role_label ?? "标准盲审"} ·{" "}
               {rec.overall_score != null ? `${rec.overall_score}分` : "待核"}
+              {isReferenceReview(rec) ? " · 不计分" : ""}
             </button>
           ))}
         </div>
@@ -237,6 +325,21 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
                 {activeReview.degree_level && (
                   <span className="sr-pill">{activeReview.degree_level}口径</span>
                 )}
+                <span
+                  className={`sr-badge ${
+                    !isReferenceReview(activeReview) &&
+                    activeReview.status === "succeeded" &&
+                    activeReview.overall_score != null
+                      ? "sr-badge--ok"
+                      : "sr-badge--muted"
+                  }`}
+                >
+                  {isReferenceReview(activeReview)
+                    ? "参考意见 · 不计入论文分"
+                    : activeReview.status === "succeeded" && activeReview.overall_score != null
+                      ? "双盲评阅 · 计入论文分"
+                      : "双盲评阅 · 暂未计分"}
+                </span>
               </div>
               <p className="tq-summary">{activeReview.summary}</p>
             </div>
@@ -257,7 +360,7 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
                 {item.evidence?.page && (
                   <p className="tq-dim-quote">
                     <a
-                      href={`/api/papers/${paperId}/file#page=${item.evidence.page}`}
+                      href={`/api/papers/${paperId}/download?inline=true#page=${item.evidence.page}`}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -309,21 +412,29 @@ function ThesisBlindReviewWorkbench({ csrf }: { csrf: string }) {
         </div>
       ) : (
         <p className="sr-empty-line">
-          当前论文暂无模型盲审记录，请选择评审角色后点击「开始模型盲审」。
+          {paperId
+            ? `当前论文暂无模型评阅记录，请选择评审角色后点击「${activeRole.action}」。`
+            : "当前授权范围内没有可评阅的学位论文，或账号缺少学位论文查看权限。"}
         </p>
       )}
     </section>
   );
 }
 
-export function ThesisQuality({ csrf }: { csrf: string }) {
+export function ThesisQuality({
+  csrf,
+  onOpenPortrait,
+}: {
+  csrf: string;
+  onOpenPortrait?: (studentId: number) => void;
+}) {
   const [fresh, setFresh] = useState<{ id: number; key: number }>({
     id: 0,
     key: 0,
   });
   return (
     <div className="cockpit-stage-enter">
-      <ThesisBlindReviewWorkbench csrf={csrf} />
+      <ThesisBlindReviewWorkbench csrf={csrf} onOpenPortrait={onOpenPortrait} />
       <details className="card tq-advanced">
         <summary>进阶工具：同类论文结构比较与优秀论文候选人工标注</summary>
         <div style={{ marginTop: 14 }}>

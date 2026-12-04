@@ -242,10 +242,11 @@ def review_paper(
     role_key = role if role in REVIEW_ROLES else "standard"
     role_label, role_persona = REVIEW_ROLES[role_key]
     with connection(path) as db:
+        # students.level is the imported 培养层次 (硕士/博士); there is no degree_level column.
         stu_row = db.execute(
-            "SELECT degree_level FROM students WHERE id=?", (row["student_id"],)
+            "SELECT level FROM students WHERE id=?", (row["student_id"],)
         ).fetchone()
-        degree_level = str(stu_row["degree_level"]) if stu_row and stu_row["degree_level"] else "硕士"
+        degree_level = str(stu_row["level"]) if stu_row and stu_row["level"] else "硕士"
         resolved_stage_version = stage_version
         if resolved_stage_version is None:
             stage_row = db.execute(
@@ -521,6 +522,48 @@ def _paper_metadata(paper: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _is_official_review_row(row: sqlite3.Row) -> bool:
+    """Only standard blind-review runs (or legacy records without review_role) count toward portrait scoring."""
+    try:
+        data = json.loads(row["result"]) if row["result"] else {}
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    role = data.get("review_role")
+    return role is None or role == "" or role == "standard"
+
+
+def _latest_official_review(
+    db: sqlite3.Connection,
+    version_id: int,
+    rubric_version: str | None,
+    *,
+    succeeded_only: bool = False,
+) -> sqlite3.Row | None:
+    if rubric_version is None:
+        return None
+    if succeeded_only:
+        rows = db.execute(
+            """SELECT * FROM paper_thesis_reviews
+               WHERE version_id=? AND rubric_version=? AND status='succeeded'
+               ORDER BY id DESC""",
+            (version_id, rubric_version),
+        ).fetchall()
+    else:
+        rows = db.execute(
+            """SELECT * FROM paper_thesis_reviews
+               WHERE version_id=? AND rubric_version=?
+               ORDER BY id DESC""",
+            (version_id, rubric_version),
+        ).fetchall()
+    for row in rows:
+        if _is_official_review_row(row):
+            assert isinstance(row, sqlite3.Row)
+            return row
+    return None
+
+
 def thesis_portrait(
     db: sqlite3.Connection,
     actor: int,
@@ -611,30 +654,22 @@ def thesis_portrait(
             "thesis_paper": paper_meta,
         }
 
-    review_row = db.execute(
-        """SELECT * FROM paper_thesis_reviews
-           WHERE version_id=? AND rubric_version=? AND status='succeeded'
-           ORDER BY id DESC LIMIT 1""",
-        (latest_paper["id"], rubric_version),
-    ).fetchone()
+    review_row = _latest_official_review(
+        db, latest_paper["id"], rubric_version, succeeded_only=True
+    )
     if review_row is None and rubric_version == "thesis-demo-v2":
         # Preserve an earlier verified score until this paper has a verified v2 review.
         legacy_version, legacy_rubric = rubric_for(db, "stage-demo-v1")
-        legacy = db.execute(
-            """SELECT * FROM paper_thesis_reviews WHERE version_id=? AND rubric_version=?
-               AND status='succeeded' ORDER BY id DESC LIMIT 1""",
-            (latest_paper["id"], legacy_version),
-        ).fetchone()
+        legacy = _latest_official_review(
+            db, latest_paper["id"], legacy_version, succeeded_only=True
+        )
         if legacy is not None:
             review_row, rubric = legacy, legacy_rubric
             base["thesis_version"] = legacy_version
     if review_row is None:
-        review_row = db.execute(
-            """SELECT * FROM paper_thesis_reviews
-               WHERE version_id=? AND rubric_version=?
-               ORDER BY id DESC LIMIT 1""",
-            (latest_paper["id"], rubric_version),
-        ).fetchone()
+        review_row = _latest_official_review(
+            db, latest_paper["id"], rubric_version, succeeded_only=False
+        )
     if review_row is None:
         if fallback_score is not None:
             return {

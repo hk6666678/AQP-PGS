@@ -50,6 +50,7 @@ def register_papers(
         )
 
     def metadata(row: sqlite3.Row, identity: bool) -> dict[str, object]:
+        # Every caller passes a row joined with students, which supplies major and identity.
         result = json.loads(row["result"]) if row["result"] else None
         safe = {
             key: row[key]
@@ -61,6 +62,7 @@ def register_papers(
                 "year",
                 "status",
                 "failure_code",
+                "major",
             )
         }
         safe["semantic_features"] = "智能特征独立保存；请查看智能特征与历史依据"
@@ -83,6 +85,8 @@ def register_papers(
                     key: row[key]
                     for key in (
                         "student_id",
+                        "student_name",
+                        "student_number",
                         "title",
                         "original_filename",
                         "created_at",
@@ -98,7 +102,7 @@ def register_papers(
             actor, _ = current(db, request)
             items = []
             for row in db.execute(
-                "SELECT p.*,s.college,s.major FROM paper_versions p JOIN students s ON s.id=p.student_id WHERE s.active=1 ORDER BY p.id DESC"
+                "SELECT p.*,s.college,s.major,s.name AS student_name,s.student_number AS student_number FROM paper_versions p JOIN students s ON s.id=p.student_id WHERE s.active=1 ORDER BY p.id DESC"
             ).fetchall():
                 if not allowed(
                     db, actor["id"], "papers", "view", row["college"], row["major"]
@@ -198,7 +202,8 @@ def register_papers(
                 raise
             return metadata(
                 db.execute(
-                    "SELECT * FROM paper_versions WHERE id=?", (cur.lastrowid,)
+                    "SELECT p.*,s.college,s.major,s.name AS student_name,s.student_number AS student_number FROM paper_versions p JOIN students s ON s.id=p.student_id WHERE p.id=?",
+                    (cur.lastrowid,),
                 ).fetchone(),
                 True,
             )

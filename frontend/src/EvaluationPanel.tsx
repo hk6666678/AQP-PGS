@@ -12,7 +12,12 @@ type ProfileStage = {
   tier_students?: { id: number; name: string; total: number | null; tier: string; warning?: boolean }[];
 };
 
-export function EvaluationPanel({ csrf }: { csrf: string }) {
+export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
+  csrf: string;
+  /** Student sent over from another page (e.g. the thesis workbench); shown once, then cleared by the caller. */
+  focusStudentId?: number | null;
+  onPortraitFocused?: () => void;
+}) {
   const [students, setStudents] = useState<Student[]>([]);
   const [studentTotal, setStudentTotal] = useState<number>();
   const [studentMajor, setStudentMajor] = useState("");
@@ -100,6 +105,18 @@ export function EvaluationPanel({ csrf }: { csrf: string }) {
       document.getElementById("student-portrait-card")?.scrollIntoView({ behavior: "smooth", block: "start" }),
     );
   }
+
+  useEffect(() => {
+    if (!focusStudentId) return;
+    selectStudent(focusStudentId);
+    onPortraitFocused?.();
+    // The profile block above the portrait is still loading right after a page switch and
+    // shifts the card down once it renders, so bring the portrait back into view afterwards.
+    // No cleanup on purpose: consuming the target changes the dependencies right away.
+    window.setTimeout(() => {
+      document.getElementById("student-portrait-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 450);
+  }, [focusStudentId, onPortraitFocused]);
 
   const matchedSamples = quickSamples;
 

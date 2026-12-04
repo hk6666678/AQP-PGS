@@ -106,6 +106,8 @@ function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [navLabel, setNavLabel] = useState(HOME_LABEL);
   const [page, setPage] = useState(HOME_PAGE);
+  // Student whose portrait should open on the evaluation page; consumed once by EvaluationPanel.
+  const [portraitTarget, setPortraitTarget] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("aqp-nav-expanded") ?? "[]"); } catch { return []; }
   });
@@ -120,6 +122,7 @@ function App() {
       setUsername("");
       setPage(HOME_PAGE);
       setNavLabel(HOME_LABEL);
+      setPortraitTarget(null);
       setEditingAccount(null);
     };
     window.addEventListener("session-expired", expired);
@@ -421,12 +424,13 @@ function App() {
                     undefined,
                     session.csrf_token,
                   );
-                  setSession(null);
-                  setUsers([]);
-                  setPage(HOME_PAGE);
-                  setNavLabel(HOME_LABEL);
-                  setUsername("");
-                  setPassword("");
+                    setSession(null);
+                    setUsers([]);
+                    setPage(HOME_PAGE);
+                    setNavLabel(HOME_LABEL);
+                    setPortraitTarget(null);
+                    setUsername("");
+                    setPassword("");
                 })
               }
             >
@@ -450,7 +454,15 @@ function App() {
           ) : page === "mentor_groups" ? (<MentorGroupPanel csrf={session.csrf_token} />) : page === "outputs" ? (<OutputsTabs csrf={session.csrf_token} />) : page === "thesis_upload" ? (
             <PaperPanel csrf={session.csrf_token} />
           ) : page === "thesis_quality" ? (
-            <ThesisQuality csrf={session.csrf_token} />
+            <ThesisQuality
+              csrf={session.csrf_token}
+              onOpenPortrait={(studentId) => {
+                setPortraitTarget(studentId);
+                setPage("evaluation");
+                setNavLabel(HOME_LABEL);
+                setNavOpen(false);
+              }}
+            />
           ) : page === "rules" ? (
             <BusinessRulesPanel csrf={session.csrf_token} />
           ) : page === "factors" ? (
@@ -458,7 +470,11 @@ function App() {
           ) : page === "overview" ? (
             <AgentPanel csrf={session.csrf_token} />
           ) : page === "evaluation" ? (
-            <EvaluationPanel csrf={session.csrf_token} />
+            <EvaluationPanel
+              csrf={session.csrf_token}
+              focusStudentId={portraitTarget}
+              onPortraitFocused={() => setPortraitTarget(null)}
+            />
           ) : page === "reports" ? (
             <ReportsPanel csrf={session.csrf_token} />
           ) : page === "analysis" ? (

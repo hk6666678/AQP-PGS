@@ -195,6 +195,29 @@ def test_text_comparison_returns_page_evidence_and_rechecks_both_versions(client
     assert client.get(url).status_code == 403
 
 
+def test_paper_list_exposes_student_identity_only_with_identity_grant(client, tmp_path):
+    from aqp.paper_worker import run_once
+    from aqp.store import connection
+
+    headers = paper_setup(client)
+    upload_paper(client, headers, text_pdf())
+    assert run_once(tmp_path / "accounts.sqlite3")
+    with connection(tmp_path / "accounts.sqlite3") as db:
+        student = db.execute(
+            "SELECT id,name,student_number,major FROM students WHERE id=1"
+        ).fetchone()
+    item = client.get("/api/papers").json()["items"][0]
+    assert item["student_id"] == student["id"]
+    assert item["student_name"] == student["name"]
+    assert item["student_number"] == student["student_number"]
+    assert item["major"] == student["major"]
+    update_grants(client, headers, ["view"])
+    item = client.get("/api/papers").json()["items"][0]
+    assert not {"student_id", "student_name", "student_number"} & item.keys()
+    assert student["name"] not in str(item) and student["student_number"] not in str(item)
+    assert item["major"] == student["major"]
+
+
 def test_demo_classifier_uses_holdout_and_requires_analysis_access(client, tmp_path, monkeypatch):
     from aqp import paper_classification_demo
     from aqp.paper_worker import run_once

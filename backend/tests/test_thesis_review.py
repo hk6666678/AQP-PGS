@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
 from aqp import model_connection
 from aqp.accounts import create_user
 from aqp.app import create_app
@@ -411,3 +412,237 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
             db.execute("UPDATE users SET school_full=0,school_view=0 WHERE id=?", (admin_id,))
         assert client.get(review_url).status_code == 403
         assert client.post(review_url, headers=headers).status_code == 403
+
+
+def _approve_papers_model(client, headers, database, monkeypatch):
+    """Bind the demo database to an approved model allowed to review papers (same as the boundary test)."""
+    monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database))
+    monkeypatch.setenv("AQP_MODEL_KEY_BAILIAN", "Synthetic-secret")
+    cfg_version = client.get("/api/model/config").json()["version"]
+    assert (
+        client.put(
+            "/api/model/config",
+            headers=headers,
+            json={
+                "expected_version": cfg_version,
+                "enabled": True,
+                "approved": True,
+                "approval_reference": "Synthetic role isolation test",
+                "external_authorized": True,
+                "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "model": "qwen-plus",
+                "allowed_purposes": ["papers"],
+            },
+        ).status_code
+        == 200
+    )
+
+
+def _uniform_runner(score: float):
+    """Approved-model stub: every rubric criterion gets the same verified score, so the total equals it."""
+
+    def runner(config, text):
+        rubric = json.loads(text.split("RUBRIC JSON: ", 1)[1].split(" SOURCE JSON: ", 1)[0])
+        pages = json.loads(text.split(" SOURCE JSON: ", 1)[1])
+        quote = next(
+            line.strip() for page in pages for line in page["text"].splitlines() if line.strip()
+        )
+        page = next(page["page"] for page in pages if quote in page["text"])
+        return json.dumps(
+            {
+                "summary": "合成评阅",
+                "items": {
+                    c["key"]: {
+                        "score": score,
+                        "comment": f"合成评语 {c['key']}",
+                        "page": page,
+                        "quote": quote,
+                    }
+                    for c in rubric
+                },
+            },
+            ensure_ascii=False,
+        )
+
+    return runner
+
+
+def _review_stage_student(client: TestClient, database: Path) -> tuple[int, int]:
+    """A review-stage student whose latest thesis is parsed, as (student_id, version_id)."""
+    with connection(database) as db:
+        candidates = db.execute(
+            """SELECT s.student_id AS student_id, p.id AS version_id
+               FROM stage_simulation_students s
+               JOIN stage_simulation_rules r USING (cycle, stage)
+               JOIN paper_versions p ON p.student_id = s.student_id
+               WHERE r.thesis_weight > 0 AND p.status='succeeded' AND p.result IS NOT NULL
+               ORDER BY s.student_id, p.version DESC"""
+        ).fetchall()
+    for row in candidates:
+        portrait = client.get(f"/api/students/{row['student_id']}/stage-evaluation").json()
+        if (
+            portrait["thesis_weight"] > 0
+            and (portrait.get("thesis_paper") or {}).get("version_id") == row["version_id"]
+        ):
+            return row["student_id"], row["version_id"]
+    pytest.skip("demo bundle has no parsed thesis for a review-stage student")
+
+
+def test_strict_and_mentor_reviews_never_override_portrait_thesis_score(tmp_path, monkeypatch):
+    database = _extract_demo(tmp_path, with_attachments=True)
+    with TestClient(create_app(database)) as client:
+        _, headers = _login_admin(client, database, username="thesis-role-admin")
+        _approve_papers_model(client, headers, database, monkeypatch)
+        student_id, version_id = _review_stage_student(client, database)
+        review_url = f"/api/papers/{version_id}/thesis-review"
+        portrait_url = f"/api/students/{student_id}/stage-evaluation"
+
+        monkeypatch.setattr(model_connection, "default_runner", _uniform_runner(90))
+        standard = client.post(review_url, headers=headers).json()
+        assert standard["status"] == "succeeded" and standard["review_role"] == "standard"
+        scored = client.get(portrait_url).json()
+        assert scored["thesis_status"] == "已计分" and scored["thesis_score"] == 90
+        assert scored["thesis_review_id"] == standard["id"]
+        assert scored["total"] == round(
+            sum(i["score"] * i["weight"] / 100 for i in scored["items"]), 2
+        )
+
+        # Newer reference-only runs stay in the workbench history but never reach the portrait.
+        for role in ("strict", "mentor"):
+            monkeypatch.setattr(model_connection, "default_runner", _uniform_runner(40))
+            reference = client.post(
+                review_url, params={"role": role}, headers=headers
+            ).json()
+            assert reference["status"] == "succeeded" and reference["review_role"] == role
+            assert reference["overall_score"] == 40
+            portrait = client.get(portrait_url).json()
+            assert portrait["thesis_score"] == 90
+            assert portrait["thesis_review_id"] == standard["id"]
+            assert portrait["total"] == scored["total"]
+        roles = [run["review_role"] for run in client.get(review_url).json()["items"][:3]]
+        assert roles == ["mentor", "strict", "standard"]
+
+        # A newer thesis version: without a blind review only the seeded simulated score may show.
+        with connection(database) as db:
+            current, fallback = db.execute(
+                "SELECT (SELECT COALESCE(MAX(version),0) FROM paper_versions WHERE student_id=?),"
+                " thesis_score FROM stage_simulation_students WHERE student_id=?",
+                (student_id, student_id),
+            ).fetchone()
+        upload = client.post(
+            "/api/papers",
+            headers=headers,
+            data={
+                "student_id": student_id,
+                "expected_version": current,
+                "covered_student_ids": json.dumps([student_id]),
+                "title": "合成修订稿",
+            },
+            files={"file": ("revision.pdf", text_pdf())},
+        )
+        assert upload.status_code == 200, upload.text
+        assert run_once(database)
+        version_url = f"/api/papers/{upload.json()['id']}/thesis-review"
+
+        def assert_reference_ignored(portrait: dict, reference: dict) -> None:
+            assert portrait["thesis_paper"]["version_id"] == upload.json()["id"]
+            assert portrait["thesis_score"] != reference["overall_score"]
+            if fallback is None:
+                assert portrait["thesis_status"] == "必需材料待补"
+                assert portrait["thesis_score"] is None and portrait["total"] is None
+            else:
+                assert portrait["thesis_status"] == "已计分"
+                assert portrait["thesis_score"] == fallback
+                assert portrait["thesis_source"] == "模拟论文评阅记录"
+
+        strict_only = client.post(
+            version_url, params={"role": "strict"}, headers=headers
+        ).json()
+        assert strict_only["status"] == "succeeded"
+        portrait = client.get(portrait_url).json()
+        assert_reference_ignored(portrait, strict_only)
+        assert portrait["thesis_review_id"] is None
+
+        # A failed standard run is the latest blind review shown instead of the strict success.
+        def failing_runner(config, text):
+            raise TimeoutError("synthetic provider failure")
+
+        monkeypatch.setattr(model_connection, "default_runner", failing_runner)
+        failed = client.post(version_url, headers=headers).json()
+        assert failed["status"] == "failed"
+        portrait = client.get(portrait_url).json()
+        assert_reference_ignored(portrait, strict_only)
+        assert portrait["thesis_review_id"] == failed["id"]
+
+        # Rows written before review_role existed still count as blind reviews.
+        monkeypatch.setattr(model_connection, "default_runner", _uniform_runner(75))
+        standard_v2 = client.post(version_url, headers=headers).json()
+        assert standard_v2["status"] == "succeeded"
+        assert client.get(portrait_url).json()["thesis_score"] == 75
+        with connection(database) as db:
+            row = db.execute(
+                "SELECT * FROM paper_thesis_reviews WHERE id=?", (standard_v2["id"],)
+            ).fetchone()
+            legacy = json.loads(row["result"])
+            legacy.pop("review_role")
+            legacy.pop("review_role_label")
+            for item in legacy["items"]:
+                item["score"] = 80.0
+            legacy_id = db.execute(
+                """INSERT INTO paper_thesis_reviews(
+                       version_id, rubric_version, actor_id, created_at, status, source,
+                       model, model_config_version, parser_config, overall_score, summary, result
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    row["version_id"],
+                    row["rubric_version"],
+                    row["actor_id"],
+                    row["created_at"],
+                    "succeeded",
+                    row["source"],
+                    row["model"],
+                    row["model_config_version"],
+                    row["parser_config"],
+                    80.0,
+                    "无 review_role 的旧记录",
+                    json.dumps(legacy, ensure_ascii=False),
+                ),
+            ).lastrowid
+        legacy_portrait = client.get(portrait_url).json()
+        assert legacy_portrait["thesis_status"] == "已计分"
+        assert legacy_portrait["thesis_score"] == 80
+        assert legacy_portrait["thesis_review_id"] == legacy_id
+
+
+def test_stage_dossier_exports_word_document(tmp_path):
+    from io import BytesIO
+
+    from docx import Document
+
+    database = _extract_demo(tmp_path)
+    with TestClient(create_app(database)) as client:
+        _login_admin(client, database, username="thesis-dossier-admin")
+        with connection(database) as db:
+            ids = [
+                row[0]
+                for row in db.execute(
+                    "SELECT student_id FROM stage_simulation_students ORDER BY student_id"
+                )
+            ]
+        student_id = next(
+            (
+                i
+                for i in ids
+                if client.get(f"/api/students/{i}/stage-evaluation").status_code == 200
+            ),
+            None,
+        )
+        assert student_id is not None
+        response = client.get(f"/api/students/{student_id}/stage-evaluation/dossier")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        text = "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+        assert "研究生阶段专家评审意见书" in text
+        assert "层次/年级：" in text
