@@ -115,6 +115,348 @@ type StageBrief = {
 
 const TIER_ORDER: FeaturedStudent["tier"][] = ["top", "normal", "warning", "pending"];
 
+const OUTPUT_CATEGORY_META: {
+  key: "research_papers" | "patents" | "awards" | "conferences";
+  label: string;
+  color: string;
+}[] = [
+  { key: "research_papers", label: "科研论文", color: "#0E5C46" },
+  { key: "patents", label: "专利", color: "#4A8B76" },
+  { key: "awards", label: "获奖项目", color: "#C15F3C" },
+  { key: "conferences", label: "会议", color: "#6F8596" },
+];
+
+type MilestoneRecord = {
+  batch?: string | null;
+  result?: string | null;
+  status?: string | null;
+  recorded_on?: string | null;
+  passed?: boolean | null;
+};
+
+function formatMilestoneBadge(section: Section): { label: string; tone: "ok" | "warn" | "muted"; detail: string; batches: MilestoneRecord[] } {
+  if (section.status === "missing") {
+    return { label: "尚无记录", tone: "muted", detail: section.reason || "暂无登记批次", batches: [] };
+  }
+  if (section.status === "unauthorized") {
+    return { label: "未授权", tone: "muted", detail: section.reason || "当前授权不足", batches: [] };
+  }
+  const raw = section as Record<string, unknown>;
+  const batches = Array.isArray(raw.batches)
+    ? (raw.batches as MilestoneRecord[])
+    : Array.isArray(raw.evidence)
+      ? (raw.evidence as MilestoneRecord[])
+      : [];
+  if (batches.length > 1) {
+    return { label: `已登记 ${batches.length} 批`, tone: "ok", detail: "展开可逐批核对结果", batches };
+  }
+  const first = batches[0];
+  const resultText = first?.result ?? (first?.passed === true ? "通过" : first?.passed === false ? "不通过" : (raw.result as string | undefined));
+  const batchText = first?.batch ?? (raw.batch as string | undefined) ?? first?.recorded_on ?? "";
+  if (resultText && /不通过|未通过|fail/i.test(String(resultText))) {
+    return { label: String(resultText), tone: "warn", detail: batchText ? `批次 ${batchText}` : "请核对复审安排", batches };
+  }
+  if (resultText) {
+    return { label: String(resultText), tone: "ok", detail: batchText ? `批次 ${batchText}` : "已登记业务结果", batches };
+  }
+  return { label: "结果未知", tone: "muted", detail: batchText ? `批次 ${batchText}` : "已登记但结果未明确", batches };
+}
+
+function StudentReportDashboard({
+  report,
+}: {
+  report: StudentReport;
+}) {
+  const [selectedYear, setSelectedYear] = useState<string | null>(null);
+  const courses = report.sections.courses;
+  const totalCourses = courses.status === "ok" ? (courses.total ?? 0) : 0;
+  const passedCourses = courses.status === "ok" ? (courses.passed ?? 0) : 0;
+  const failedCourses = courses.status === "ok" ? (courses.failed ?? 0) : 0;
+  const unknownCourses = courses.status === "ok" ? (courses.unknown ?? 0) : 0;
+  const courseDenom = Math.max(totalCourses, passedCourses + failedCourses + unknownCourses, 1);
+
+  type FlattenedOutput = {
+    key: string;
+    categoryKey: "research_papers" | "patents" | "awards" | "conferences";
+    categoryLabel: string;
+    color: string;
+    title: string;
+    year: string;
+  };
+
+  const allOutputs: FlattenedOutput[] = [];
+  const missingCategories: string[] = [];
+  const unauthorizedCategories: string[] = [];
+
+  for (const meta of OUTPUT_CATEGORY_META) {
+    const sec = report.sections[meta.key];
+    if (!sec || sec.status === "unauthorized") {
+      unauthorizedCategories.push(meta.label);
+      continue;
+    }
+    if (sec.status === "missing") {
+      missingCategories.push(meta.label);
+      continue;
+    }
+    const items = sec.items ?? [];
+    if (!items.length) {
+      missingCategories.push(meta.label);
+      continue;
+    }
+    for (const item of items) {
+      allOutputs.push({
+        key: `${meta.key}-${item.record_id}-${item.business_key}`,
+        categoryKey: meta.key,
+        categoryLabel: meta.label,
+        color: meta.color,
+        title: item.title?.trim() || "题名未登记",
+        year: item.year?.trim() || "年份未登记",
+      });
+    }
+  }
+
+  const yearBuckets = new Map<string, Record<string, number>>();
+  for (const item of allOutputs) {
+    const row = yearBuckets.get(item.year) ?? {
+      research_papers: 0,
+      patents: 0,
+      awards: 0,
+      conferences: 0,
+    };
+    row[item.categoryKey] += 1;
+    yearBuckets.set(item.year, row);
+  }
+
+  const sortedYears = Array.from(yearBuckets.keys()).sort((a, b) => {
+    if (a === "年份未登记") return 1;
+    if (b === "年份未登记") return -1;
+    return a.localeCompare(b);
+  });
+
+  const yearTotals = sortedYears.map((y) => {
+    const row = yearBuckets.get(y)!;
+    return row.research_papers + row.patents + row.awards + row.conferences;
+  });
+  const maxYearTotal = Math.max(...yearTotals, 1);
+
+  const visibleOutputs = [...allOutputs]
+    .filter((item) => !selectedYear || item.year === selectedYear)
+    .sort((a, b) => {
+      if (a.year === b.year) return a.categoryLabel.localeCompare(b.categoryLabel);
+      if (a.year === "年份未登记") return 1;
+      if (b.year === "年份未登记") return -1;
+      return b.year.localeCompare(a.year);
+    });
+
+  const courseRows =
+    courses.status === "ok" && Array.isArray(courses.evidence)
+      ? (courses.evidence as Record<string, unknown>[])
+      : [];
+
+  return (
+    <div className="sr-dashboard">
+      <div className="sr-identity-bar">
+        <strong>
+          {report.student.identity_masked
+            ? `研究编号 ${report.student.research_id}（身份未授权，姓名学号不显示）`
+            : `${report.student.name ?? ""} ${report.student.student_number ?? ""}`.trim()}
+        </strong>
+        <span className="sr-identity-meta">
+          {report.student.college} · {report.student.major} · {report.student.level} {report.student.entry_year}级
+        </span>
+      </div>
+
+      <div className="sr-two-col">
+        <section className="sr-card" aria-label="课程修读">
+          <div className="sr-card-head">
+            <h4>课程修读</h4>
+            {courses.status === "ok" && (
+              <span className="sr-pill">{totalCourses} 条修读记录</span>
+            )}
+          </div>
+          <StatusNote section={courses} />
+          {courses.status === "ok" && (
+            <>
+              <div className="sr-progress-track" role="img" aria-label={`通过 ${passedCourses}，不通过 ${failedCourses}，未知 ${unknownCourses}`}>
+                {passedCourses > 0 && (
+                  <span className="sr-seg sr-seg--pass" style={{ width: `${(passedCourses / courseDenom) * 100}%` }} />
+                )}
+                {failedCourses > 0 && (
+                  <span className="sr-seg sr-seg--fail" style={{ width: `${(failedCourses / courseDenom) * 100}%` }} />
+                )}
+                {unknownCourses > 0 && (
+                  <span className="sr-seg sr-seg--unknown" style={{ width: `${(unknownCourses / courseDenom) * 100}%` }} />
+                )}
+              </div>
+              <div className="sr-course-legend">
+                <span><i className="sr-dot sr-dot--pass" />通过 <strong>{passedCourses}</strong></span>
+                <span><i className="sr-dot sr-dot--fail" />不通过 <strong>{failedCourses}</strong></span>
+                <span><i className="sr-dot sr-dot--unknown" />未知 <strong>{unknownCourses}</strong></span>
+              </div>
+              {courses.pass_ratio == null && (
+                <p className="sr-muted-note">存在未知结果，通过率暂不计算。</p>
+              )}
+              {courseRows.length > 0 && (
+                <details className="sr-details">
+                  <summary>课程依据（{courseRows.length} 条）</summary>
+                  <div className="table-wrap">
+                    <table className="sr-mini-table">
+                      <thead>
+                        <tr><th>学期</th><th>课程</th><th>修读次数</th><th>状态</th></tr>
+                      </thead>
+                      <tbody>
+                        {courseRows.map((row, idx) => (
+                          <tr key={idx}>
+                            <td>{String(row.term ?? row.semester ?? "—")}</td>
+                            <td>{String(row.course_name ?? row.course_code ?? row.title ?? "—")}</td>
+                            <td className="sr-num">{String(row.attempt ?? row.attempts ?? 1)}</td>
+                            <td>
+                              {row.passed === true ? "通过" : row.passed === false ? "不通过" : String(row.status ?? row.result ?? "未知")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="sr-card" aria-label="培养节点">
+          <div className="sr-card-head">
+            <h4>培养节点</h4>
+            <span className="sr-pill">选题 · 中期考核</span>
+          </div>
+          <div className="sr-milestone-list">
+            {(["topic", "midterm"] as const).map((key) => {
+              const sec = report.sections.milestones[key];
+              const info = formatMilestoneBadge(sec);
+              const title = key === "topic" ? "选题" : "中期考核";
+              return (
+                <div key={key} className="sr-milestone-row">
+                  <div className="sr-milestone-main">
+                    <strong>{title}</strong>
+                    <span className={`sr-badge sr-badge--${info.tone}`}>{info.label}</span>
+                  </div>
+                  <p className="sr-milestone-sub">{info.detail}</p>
+                  {info.batches.length > 1 && (
+                    <details className="sr-details">
+                      <summary>展开逐批核对（{info.batches.length} 批）</summary>
+                      <ul className="sr-batch-list">
+                        {info.batches.map((b, i) => (
+                          <li key={i}>
+                            <span>{b.batch ?? b.recorded_on ?? `第 ${i + 1} 批`}</span>
+                            <span>{b.result ?? (b.passed === true ? "通过" : b.passed === false ? "不通过" : "结果未知")}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <section className="sr-card sr-outputs-card" aria-label="成果参与与明细">
+        <div className="sr-card-head">
+          <div>
+            <h4>成果参与（按年度）</h4>
+            <p className="sr-muted-note">同一尺度跨年对比；点击年份行可联动筛选下方成果明细</p>
+          </div>
+          <div className="sr-legend-row">
+            {OUTPUT_CATEGORY_META.map((m) => (
+              <span key={m.key} className="sr-legend-item">
+                <i className="sr-dot" style={{ background: m.color }} />
+                {m.label}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {sortedYears.length === 0 ? (
+          <p className="sr-empty-line">当前档案暂无可见成果参与记录。</p>
+        ) : (
+          <div className="sr-stacked-chart" role="list" aria-label="成果年度横向堆叠图">
+            {sortedYears.map((year, idx) => {
+              const row = yearBuckets.get(year)!;
+              const total = yearTotals[idx];
+              const isSelected = selectedYear === year;
+              return (
+                <button
+                  key={year}
+                  type="button"
+                  role="listitem"
+                  className={`sr-year-row${isSelected ? " is-selected" : ""}`}
+                  onClick={() => setSelectedYear(isSelected ? null : year)}
+                  aria-pressed={isSelected}
+                >
+                  <span className="sr-year-label">{year}</span>
+                  <span className="sr-bar-track">
+                    {OUTPUT_CATEGORY_META.map((m) => {
+                      const val = row[m.key];
+                      if (!val) return null;
+                      return (
+                        <span
+                          key={m.key}
+                          className="sr-bar-seg"
+                          style={{
+                            width: `${(val / maxYearTotal) * 100}%`,
+                            background: m.color,
+                          }}
+                          title={`${year} · ${m.label}：${val} 项`}
+                        />
+                      );
+                    })}
+                  </span>
+                  <span className="sr-year-total">{total} 项</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {(missingCategories.length > 0 || unauthorizedCategories.length > 0) && (
+          <p className="sr-muted-note sr-coverage-note">
+            {missingCategories.length > 0 && `尚无记录：${missingCategories.join("、")}`}
+            {missingCategories.length > 0 && unauthorizedCategories.length > 0 && " · "}
+            {unauthorizedCategories.length > 0 && `未授权未纳入：${unauthorizedCategories.join("、")}`}
+          </p>
+        )}
+
+        {allOutputs.length > 0 && (
+          <div className="sr-output-list-wrap">
+            <div className="sr-list-head">
+              <h5>
+                成果明细（{selectedYear ? `${selectedYear} 年 · ` : ""}显示 {visibleOutputs.length} / 共 {allOutputs.length} 项）
+              </h5>
+              {selectedYear && (
+                <button type="button" className="sr-clear-filter" onClick={() => setSelectedYear(null)}>
+                  查看全部年份
+                </button>
+              )}
+            </div>
+            <ul className="sr-output-list">
+              {visibleOutputs.map((item) => (
+                <li key={item.key} className="sr-output-item">
+                  <span className="sr-cat-tag" style={{ borderColor: item.color, color: item.color }}>
+                    {item.categoryLabel}
+                  </span>
+                  <span className="sr-output-title">{item.title}</span>
+                  <span className="sr-output-year">{item.year}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 const categoryNames: Record<string, string> = {
   research_papers: "科研论文",
   patents: "专利",
@@ -525,85 +867,14 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
               <div className="cockpit-kpi-tile">
                 <span className="cockpit-kpi-label">培养节点状态</span>
                 <strong className="cockpit-kpi-val">
-                  {stageBrief?.warning_triggered ? "已触发预警 ⚠" : "推进正常"}
+                  {stageBrief == null ? "暂无预警结论" : stageBrief.warning_triggered ? "已触发预警 ⚠" : "推进正常"}
                 </strong>
                 <span className="cockpit-kpi-sub">
-                  选题 {studentReport.sections.milestones.topic.status === "ok" ? "✓" : "待补"} · 中期 {studentReport.sections.milestones.midterm.status === "ok" ? "✓" : "待补"}
+                  选题 {studentReport.sections.milestones.topic.status === "ok" ? "已登记" : "待补"} · 中期 {studentReport.sections.milestones.midterm.status === "ok" ? "已登记" : "待补"}
                 </span>
               </div>
             </div>
-            <p>
-              {studentReport.student.identity_masked
-                ? `研究编号 ${studentReport.student.research_id}（身份未授权，姓名学号不显示）`
-                : `${studentReport.student.student_number} ${studentReport.student.name}`}{" "}
-              · {studentReport.student.college} / {studentReport.student.major} ·{" "}
-              {studentReport.student.level} {studentReport.student.entry_year}级
-            </p>
-            <h4>课程</h4>
-            <StatusNote section={studentReport.sections.courses} />
-            {studentReport.sections.courses.status === "ok" && (
-              <>
-                <p>
-                  共{studentReport.sections.courses.total}门，通过
-                  {studentReport.sections.courses.passed}，不通过
-                  {studentReport.sections.courses.failed}，未知
-                  {studentReport.sections.courses.unknown}
-                  {studentReport.sections.courses.pass_ratio == null
-                    ? "；存在未知，不计算通过比例"
-                    : `；通过比例 ${(studentReport.sections.courses.pass_ratio ?? 0).toFixed(2)}`}
-                </p>
-                <details>
-                  <summary>课程依据</summary>
-                  <EvidenceDetails data={studentReport.sections.courses.evidence} />
-                </details>
-              </>
-            )}
-            <details className="reading-note"><summary>选题与中期考核
-              {(["topic", "midterm"] as const).map(key => {
-                const { status } = studentReport.sections.milestones[key];
-                if (status === "ok") return null;
-                return <span key={key}> · {key === "topic" ? "选题" : "中期"}{status === "missing" ? "缺记录" : "未授权"}</span>;
-              })}
-            </summary>
-            {(["topic", "midterm"] as const).map((key) => (
-              <div key={key} className="report-subsection">
-                <strong>{key === "topic" ? "选题" : "中期"}</strong>
-                <StatusNote section={studentReport.sections.milestones[key]} />
-                {studentReport.sections.milestones[key].status === "ok" && (
-                  <details>
-                    <summary>批次依据</summary>
-                    <EvidenceDetails data={studentReport.sections.milestones[key]} />
-                  </details>
-                )}
-              </div>
-            ))}
-            </details><h4>成果参与（按年度）</h4>
-            <div className="report-charts">
-              {outputSections.map(({ key, section }) => (
-                <div key={key} className="report-subsection">
-                  <strong>{categoryNames[key]}</strong>
-                  <StatusNote section={section ?? { status: "unauthorized", reason: "当前授权不足，该段未纳入" }} />
-                  {section && section.status === "ok" && section.items && (
-                    <>
-                      <Bars
-                        data={Object.entries(
-                          section.items.reduce<Record<string, number>>((acc, item) => {
-                            const bucket = item.year ?? "年份缺失";
-                            acc[bucket] = (acc[bucket] ?? 0) + 1;
-                            return acc;
-                          }, {}),
-                        ).map(([label, value]) => ({ label, value }))}
-                        unit="项"
-                      />
-                      <details>
-                        <summary>成果依据（{section.count}项）</summary>
-                        <EvidenceDetails data={section.items} />
-                      </details>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
+            <StudentReportDashboard key={studentReport.student.id} report={studentReport} />
             <h4>人才评价快照</h4>
             <StatusNote section={studentReport.sections.evaluation} />
             {studentReport.sections.evaluation.status === "ok" && (
