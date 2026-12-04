@@ -117,7 +117,7 @@ def build_review_facts(
     comp = snapshot["comparison"]
     total = comp["rule_total"]
     top_threshold = float(comp["rule_threshold"])
-    pass_threshold = float(comp.get("rule_pass_threshold") or 60)
+    pass_threshold = float(comp.get("rule_pass_threshold", 60))
 
     # Deterministic leverage & drag calculation so the LLM never guesses math
     dimension_analysis: list[dict[str, Any]] = []

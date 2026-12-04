@@ -644,8 +644,8 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
           }[];
           const toTier = (label?: string, total?: number | null): FeaturedStudent["tier"] => {
             if (total === null || total === undefined) return "pending";
-            if (label === "拔尖学生" || total >= 90) return "top";
-            if (label === "预警学生" || total < 60) return "warning";
+            if (label === "拔尖学生") return "top";
+            if (label === "预警学生") return "warning";
             return "normal";
           };
           const flat = stages.flatMap((st) =>

@@ -123,7 +123,7 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
   return (
     <section className="evaluation-panel">
       <p className="evaluation-demo-banner">
-        模拟演示 · 统一百分制多维权重（培养中期：导师组 15% + 课程与进展 35% + 科研成果 50%；论文评阅期：导师组 15% + 课程与进展 20% + 科研成果 35% + 学位论文 30%）。
+        模拟演示 · 按当前生效的阶段权重和分档阈值计算。
       </p>
       {error && <p role="alert">{error}</p>}
 
@@ -131,7 +131,7 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
 
       <article className="card" id="student-portrait-card">
         <h3>学生个人画像</h3>
-        <p className="evaluation-subtitle">综合分 ≥90 拔尖学生 · 60–89 普通学生 · &lt;60 预警学生 · 缺必需材料暂缓出分（点击学生自动生成 AI 专家解读）</p>
+        <p className="evaluation-subtitle">缺必需材料暂缓出分。点击学生自动生成 AI 专家解读。</p>
         {matchedSamples.length > 0 && (
           <div className="quick-sample-bar" aria-label="重点模拟样例一键查看">
             <span className="quick-sample-label">典型样例：</span>

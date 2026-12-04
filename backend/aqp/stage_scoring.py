@@ -3,6 +3,7 @@ import sqlite3
 from typing import Any
 
 from aqp.candidate_warning import candidate_warning_portrait
+from aqp.eval_params import DEFAULT_TOP, DEFAULT_WARNING
 from aqp.mentor_groups import relation_allowed
 from aqp.research_scoring import research_scores
 from aqp.thesis_review import thesis_portrait
@@ -19,10 +20,14 @@ def stage_portrait(
                   COALESCE(u.progress_weight, r.progress_weight) AS progress_weight,
                   COALESCE(u.research_weight, 0) AS research_weight,
                   COALESCE(u.thesis_weight, r.thesis_weight) AS thesis_weight,
-                  s.progress_score, s.thesis_score, s.research_score
+                  s.progress_score, s.thesis_score, s.research_score,
+                  p.version AS params_version, p.top_threshold, p.warning_threshold
            FROM stage_simulation_students s
            JOIN stage_simulation_rules r USING (cycle, stage)
            LEFT JOIN stage_simulation_unified_weights u USING (cycle, stage)
+           LEFT JOIN evaluation_param_versions p ON p.version=(
+               SELECT MAX(version) FROM evaluation_param_versions
+           )
            WHERE s.student_id=? AND (? IS NULL OR s.cycle=?)
            ORDER BY r.cutoff DESC LIMIT 1""", (student_id, cycle, cycle)
     ).fetchone()
@@ -105,6 +110,9 @@ def stage_portrait(
     return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
             "total": stage_total,
+            "params_version": record["params_version"] or 0,
+            "top_threshold": record["top_threshold"] if record["top_threshold"] is not None else DEFAULT_TOP,
+            "warning_threshold": record["warning_threshold"] if record["warning_threshold"] is not None else DEFAULT_WARNING,
             "research_score": effective_research_score,
             **thesis,
             **candidate_warning_portrait(db, student_id, record["cycle"], record["cutoff"]),

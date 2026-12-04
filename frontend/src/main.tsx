@@ -5,6 +5,7 @@ import { AgentPanel } from "./AgentPanel";
 import { CollegeSelect } from "./CollegeSelect";
 
 const EvaluationPanel = lazy(() => import("./EvaluationPanel").then((module) => ({ default: module.EvaluationPanel })));
+const EvalParamsPanel = lazy(() => import("./EvalParamsPanel").then((module) => ({ default: module.EvalParamsPanel })));
 const ReportsPanel = lazy(() => import("./ReportsPanel").then((module) => ({ default: module.ReportsPanel })));
 const AssessmentPanel = lazy(() => import("./AssessmentPanel").then((module) => ({ default: module.AssessmentPanel })));
 const MentorGroupPanel = lazy(() => import("./MentorGroupPanel").then((module) => ({ default: module.MentorGroupPanel })));
@@ -358,6 +359,7 @@ function App() {
                     ? [
                         ["accounts", "个人账号管理"],
                         ["audit", "审计查询"],
+                        ["eval_params", "评价参数设置"],
                       ]
                     : []),
                   ["rules", "业务规则管理"],
@@ -401,6 +403,7 @@ function App() {
                   mentor_groups: "导师与课题组数据",
                   thesis_quality: "学位论文质量",
                   rules: "业务规则管理",
+                  eval_params: "评价参数设置",
                   evaluation: "拔尖人才模拟评价",
                   reports: "三级报告",
                   analysis: "培养过程分析",
@@ -458,6 +461,8 @@ function App() {
           {page === "maintenance" && <RecordPanel csrf={session.csrf_token} />}
           {page === "audit" && admin ? (
             <AuditPanel fetcher={request} />
+          ) : page === "eval_params" && admin ? (
+            <EvalParamsPanel csrf={session.csrf_token} fetcher={request} />
           ) : page === "assessments" ? (
             <AssessmentPanel csrf={session.csrf_token} />
           ) : page === "milestones" ? (

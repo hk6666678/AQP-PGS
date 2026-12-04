@@ -171,6 +171,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     paper_access, comparison_snapshot, comparison_history = register_comparisons(
         app, path, current
     )
+    from aqp.eval_params import register_eval_params
+
+    register_eval_params(app, path, current)
+
     from aqp.evaluation import register_evaluation
 
     snapshot_loader, evaluation_dashboard, evaluation_rolling = register_evaluation(app, path, current)

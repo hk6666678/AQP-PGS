@@ -7,16 +7,20 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SIMULATION_CANDIDATE_THRESHOLD = 90
-SIMULATION_PASS_THRESHOLD = 60
+from aqp.eval_params import DEFAULT_TOP, DEFAULT_WARNING
+
+SIMULATION_CANDIDATE_THRESHOLD = DEFAULT_TOP
+SIMULATION_PASS_THRESHOLD = DEFAULT_WARNING
 
 
-def score_tier(total: float | None) -> str | None:
+def score_tier(
+    total: float | None, top: float = DEFAULT_TOP, warning: float = DEFAULT_WARNING,
+) -> str | None:
     if total is None:
         return None
-    if total >= SIMULATION_CANDIDATE_THRESHOLD:
+    if total >= top:
         return "拔尖学生"
-    if total >= SIMULATION_PASS_THRESHOLD:
+    if total >= warning:
         return "普通学生"
     return "预警学生"
 
@@ -32,7 +36,9 @@ class StageReview(BaseModel):
 def comparison_snapshot(portrait: dict[str, Any]) -> dict[str, Any]:
     total = portrait["total"]
     candidate = portrait["candidate_recommended"]
-    rule_candidate = total >= SIMULATION_CANDIDATE_THRESHOLD if total is not None else None
+    top = portrait.get("top_threshold", DEFAULT_TOP)
+    warning = portrait.get("warning_threshold", DEFAULT_WARNING)
+    rule_candidate = total >= top if total is not None else None
     status = "原因待核"
     if portrait.get("candidate_model_disagreement"):
         status = "模型分歧 · 交专家复核"
@@ -46,9 +52,9 @@ def comparison_snapshot(portrait: dict[str, Any]) -> dict[str, Any]:
         "rule_version": portrait["rule_version"],
         "comparison": {
             "rule_total": total,
-            "rule_threshold": SIMULATION_CANDIDATE_THRESHOLD,
-            "rule_pass_threshold": SIMULATION_PASS_THRESHOLD,
-            "rule_tier": score_tier(total),
+            "rule_threshold": top,
+            "rule_pass_threshold": warning,
+            "rule_tier": score_tier(total, top, warning),
             "rule_recommended": rule_candidate,
             "candidate_recommended": candidate,
             "candidate_evidence": portrait["candidate_evidence"],

@@ -288,7 +288,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         <td><span className="status-tag">{comparison.status}</span></td>
       </tr></tbody>
     </table></div>
-    <p>分档标准 · 综合分 ≥{comparison.rule_threshold} 分为拔尖学生，{comparison.rule_pass_threshold ?? 60}–{comparison.rule_threshold - 1} 分为普通学生，&lt;{comparison.rule_pass_threshold ?? 60} 分为预警学生。</p>
+    <p>分档标准 · 综合分 ≥{comparison.rule_threshold} 分为拔尖学生，{comparison.rule_pass_threshold ?? 60} ≤ 综合分 &lt;{comparison.rule_threshold} 为普通学生，&lt;{comparison.rule_pass_threshold ?? 60} 分为预警学生。</p>
     {comparison.candidate_evidence && <p>
       分类依据 · 截止日前的培养进展 {comparison.candidate_evidence.progress_score} 分
       （{comparison.candidate_evidence.recorded_on}）。

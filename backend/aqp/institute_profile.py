@@ -5,8 +5,9 @@ from collections import Counter
 from typing import Any
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.eval_params import thresholds
 from aqp.stage_expert_review import score_tier
-from aqp.stage_publication import current_publication
+from aqp.stage_publication import current_publication, live_stage_portrait
 from aqp.stage_scoring import stage_portrait
 
 CATEGORIES = ("basic", "mentor_groups", "talent_evaluation")
@@ -40,13 +41,18 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
         except PermissionError:
             continue
         if portrait is not None and not portrait["thesis_restricted"]:
-            if cycle is not None:
+            if cycle is not None and not portrait["research_restricted"]:
                 pub = current_publication(db, student["id"], cycle)
                 if pub is not None:
-                    portrait = pub["snapshot"]
+                    portrait = live_stage_portrait(db, actor, student["id"], portrait, pub)
             seen_students.add(student["id"])
             groups.setdefault(portrait["stage"], []).append((student, portrait))
 
+    top, warning = thresholds(db)
+    normal_label = (
+        "普通学生（60–89分）" if (top, warning) == (90, 60)
+        else f"普通学生（{warning:g}≤分数<{top:g}）"
+    )
     stages = []
     for stage, rows in groups.items():
         evaluated = [(student, portrait) for student, portrait in rows if portrait["total"] is not None]
@@ -55,7 +61,7 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
         denominator = len(selected)
         pending = due - len(evaluated)
         scores = Counter(portrait["total"] for _, portrait in selected if portrait["total"] is not None)
-        tiers = Counter(score_tier(portrait["total"]) for _, portrait in selected)
+        tiers = Counter(score_tier(portrait["total"], top, warning) for _, portrait in selected)
         overlap = [
             {"id": student["id"], "name": student["name"]}
             for student, portrait in selected if portrait["candidate_recommended"] and portrait["warning_triggered"]
@@ -83,7 +89,7 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
                     "id": student["id"],
                     "name": student["name"],
                     "total": portrait["total"],
-                    "tier": score_tier(portrait["total"]) or "待补材料",
+                    "tier": score_tier(portrait["total"], top, warning) or "待补材料",
                     "candidate": bool(portrait["candidate_recommended"]),
                     "warning": bool(portrait["warning_triggered"]),
                 }
@@ -99,10 +105,11 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
             "tier_distribution": [
                 {"tier": label, "key": key, "numerator": tiers[tier], "denominator": denominator}
                 for tier, label, key in (
-                    ("拔尖学生", "拔尖学生（≥90分）", "top"),
-                    ("普通学生", "普通学生（60–89分）", "normal"),
-                    ("预警学生", "预警学生（<60分）", "warning_score"),
+                    ("拔尖学生", f"拔尖学生（≥{top:g}分）", "top"),
+                    ("普通学生", normal_label, "normal"),
+                    ("预警学生", f"预警学生（<{warning:g}分）", "warning_score"),
                 )
             ],
         })
-    return {"mode": "simulation", "cycle": cycle, "scope": scope, "stages": stages}
+    return {"mode": "simulation", "cycle": cycle, "scope": scope, "top_threshold": top,
+            "warning_threshold": warning, "stages": stages}

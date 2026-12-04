@@ -18,12 +18,12 @@ type Stage = {
 };
 type TierStudent = { id: number; name: string; total: number | null; tier: string; candidate: boolean; warning: boolean };
 const TIERS = [
-  { tier: "拔尖学生", label: "拔尖学生", hint: "≥90 分", className: "tier-tone--top" },
-  { tier: "普通学生", label: "普通学生", hint: "60–89 分", className: "tier-tone--normal" },
-  { tier: "预警学生", label: "预警学生", hint: "<60 分", className: "tier-tone--warning" },
-  { tier: "待补材料", label: "待补材料", hint: "暂缓出分", className: "tier-tone--pending" },
+  { tier: "拔尖学生", label: "拔尖学生", className: "tier-tone--top" },
+  { tier: "普通学生", label: "普通学生", className: "tier-tone--normal" },
+  { tier: "预警学生", label: "预警学生", className: "tier-tone--warning" },
+  { tier: "待补材料", label: "待补材料", className: "tier-tone--pending" },
 ] as const;
-type Profile = { cycle: string | null; scope: Scope; stages: Stage[] };
+type Profile = { cycle: string | null; scope: Scope; stages: Stage[]; top_threshold: number; warning_threshold: number };
 
 function percent(count: number, total: number) {
   return total ? `${(100 * count / total).toFixed(1)}%` : "—";
@@ -68,7 +68,12 @@ export function InstituteProfile({ onSelectStudent }: { onSelectStudent?: (id: n
 
   const stages = profile?.stages ?? [];
   const students = stages.flatMap(stage => stage.tier_students ?? []);
-  const tiers = TIERS.map(item => ({ ...item, members: students.filter(student => student.tier === item.tier) }));
+  const top = profile?.top_threshold ?? 90;
+  const warning = profile?.warning_threshold ?? 60;
+  const hints = [`≥${top} 分`, `${warning} ≤ 分数 < ${top}`, `<${warning} 分`, "暂缓出分"];
+  const tiers = TIERS.map((item, index) => ({
+    ...item, hint: hints[index], members: students.filter(student => student.tier === item.tier),
+  }));
   const due = stages.reduce((sum, stage) => sum + stage.due, 0);
   const evaluated = stages.reduce((sum, stage) => sum + stage.evaluated.numerator, 0);
   const warnings = stages.reduce((sum, stage) => sum + stage.warning.numerator, 0);

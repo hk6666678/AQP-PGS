@@ -25,7 +25,12 @@ from aqp.stage_expert_review import (
     review_history,
     score_tier,
 )
-from aqp.stage_publication import publication_block, publish_stage_evaluation
+from aqp.stage_publication import (
+    current_publication,
+    live_stage_portrait,
+    publication_block,
+    publish_stage_evaluation,
+)
 from aqp.stage_scoring import stage_portrait
 from aqp.store import audit, connection
 
@@ -322,6 +327,12 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 deny(db, actor, str(student_id), "阶段评价查看授权不足")
         try:
             result = stage_portrait(db, actor, student_id)
+            if result and result["params_version"] and not (
+                result["thesis_restricted"] or result["research_restricted"]
+            ):
+                publication = current_publication(db, student_id, result["cycle"])
+                if publication and publication["snapshot"].get("params_version", 0) != result["params_version"]:
+                    result = live_stage_portrait(db, actor, student_id, result, publication)
         except PermissionError:
             deny(db, actor, str(student_id), "导师或课题组不在授权范围")
         return result, allowed(db, actor, "talent_evaluation", "maintain", *scope)
@@ -334,6 +345,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
 
         with connection(path) as db:
             actor, _ = current(db, request)
+            db.execute("BEGIN IMMEDIATE")
             try:
                 result = institute_portrait(db, actor["id"], scope)
             except PermissionError:
@@ -348,6 +360,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
     ) -> dict[str, Any] | None:
         with connection(path) as db:
             actor, _ = current(db, request)
+            db.execute("BEGIN IMMEDIATE")
             result, can_write = authorized_stage(db, actor["id"], student_id)
             if result is not None:
                 snapshot = comparison_snapshot(result)
@@ -357,7 +370,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     restricted=restricted or bool(result["research_restricted"]),
                 )
                 current_pub = pub["publication_current"]
-                if current_pub is not None:
+                if current_pub is not None and (
+                    current_pub["snapshot"].get("params_version", 0) == result["params_version"]
+                ):
                     snap = current_pub["snapshot"]
                     result["total"] = snap.get("total", result["total"])
                     result["research_weighted_total"] = snap.get(
@@ -365,7 +380,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     )
                     result["items"] = snap.get("items", result["items"])
                 result.update(
-                    score_tier=score_tier(result["total"]),
+                    score_tier=score_tier(result["total"], result["top_threshold"], result["warning_threshold"]),
                     mentor_group=_student_mentor_group(db, student_id, result["cycle"]),
                     review_comparison=snapshot["comparison"],
                     review_context=review_context(snapshot),
@@ -542,7 +557,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             )
 
         doc.add_heading("二、多维评分与模型对照", level=1)
-        tier = score_tier(result["total"]) or "待补材料（暂缓分档）"
+        tier = score_tier(result["total"], result["top_threshold"], result["warning_threshold"]) or "待补材料（暂缓分档）"
         doc.add_paragraph(
             f"规则综合总分：{result['total'] if result['total'] is not None else '暂缓出分'}    |    "
             f"分档结论：{tier}    |    对照状态：{snapshot['comparison']['status']}"

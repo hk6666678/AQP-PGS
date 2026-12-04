@@ -32,16 +32,19 @@ type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewB
   stage: string;
   cutoff: string;
   rule_version: string;
+  params_version?: number;
+  top_threshold?: number;
+  warning_threshold?: number;
   total: number | null;
   score_tier?: string | null;
   items: { name: string; score: number | null; weight: number; status: string; basis: string }[];
 };
 
-function getTierBadge(total: number | null) {
+function getTierBadge(total: number | null, top: number, warning: number) {
   if (total === null) return { label: "待补材料 · 暂缓分档", className: "tier-badge tier-badge--pending", accent: "#A07E3B" };
-  if (total >= 90) return { label: "拔尖学生（≥90分）", className: "tier-badge tier-badge--top", accent: "#2E7D5B" };
-  if (total >= 60) return { label: "普通学生（60–89分）", className: "tier-badge tier-badge--normal", accent: "#52749B" };
-  return { label: "预警学生（<60分）", className: "tier-badge tier-badge--warning", accent: "#B0503C" };
+  if (total >= top) return { label: `拔尖学生（≥${top}分）`, className: "tier-badge tier-badge--top", accent: "#2E7D5B" };
+  if (total >= warning) return { label: `普通学生（${warning}≤分数<${top}）`, className: "tier-badge tier-badge--normal", accent: "#52749B" };
+  return { label: `预警学生（<${warning}分）`, className: "tier-badge tier-badge--warning", accent: "#B0503C" };
 }
 
 function useAnimatedNumber(target: number | null, durationMs = 520) {
@@ -70,9 +73,8 @@ function useAnimatedNumber(target: number | null, durationMs = 520) {
   return display;
 }
 
-function ScoreGauge({ total }: { total: number | null }) {
+function ScoreGauge({ total, accent }: { total: number | null; accent: string }) {
   const animated = useAnimatedNumber(total);
-  const { accent } = getTierBadge(total);
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const ratio = total === null ? 0 : Math.max(0, Math.min(1, animated / 100));
@@ -229,19 +231,22 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
   const researchItemScore = portrait?.research_score
     ?? portrait?.items.find((item) => item.name === "科研成果")?.score
     ?? null;
+  const top = portrait?.top_threshold ?? 90;
+  const warning = portrait?.warning_threshold ?? 60;
+  const tier = getTierBadge(portrait?.total ?? null, top, warning);
 
   return <section aria-label="阶段评分与个人画像" className="cockpit-stage-enter">
     <h3>阶段评分与个人画像</h3>
     {error ? <p role="alert">{error}</p> : portrait ? <>
       <div className="score-hero-banner">
         <div className="score-hero-identity">
-          <ScoreGauge total={portrait.total} />
+          <ScoreGauge total={portrait.total} accent={tier.accent} />
           <div>
             <div className="score-hero-main">
               <span key={portrait.total} className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
-              <span className={getTierBadge(portrait.total).className}>{getTierBadge(portrait.total).label}</span>
+              <span className={tier.className}>{tier.label}</span>
             </div>
-            <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version}</p>
+            <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version} · 评价参数 V{portrait.params_version ?? 0}</p>
             <p className="score-hero-meta">模拟评价 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
           </div>
         </div>
@@ -317,7 +322,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
                     <span>{item.score}</span>
                     <div className="score-bar-track" aria-hidden="true">
                       <div
-                        className={`score-bar-fill${item.score >= 90 ? " is-top" : item.score < 60 ? " is-warn" : ""}`}
+                        className={`score-bar-fill${item.score >= top ? " is-top" : item.score < warning ? " is-warn" : ""}`}
                         style={{ width: `${Math.max(0, Math.min(100, item.score))}%` }}
                       />
                     </div>

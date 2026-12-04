@@ -64,6 +64,25 @@ def current_publication(
     return _row_to_dict(row) if row is not None else None
 
 
+def live_stage_portrait(
+    db: sqlite3.Connection, actor: int, student_id: int, portrait: dict[str, Any],
+    publication: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if publication is None:
+        return portrait
+    snapshot = publication["snapshot"]
+    if snapshot.get("params_version", 0) == portrait["params_version"]:
+        return snapshot
+    corrections = snapshot.get("corrections", {})
+    if not corrections:
+        return portrait
+    return stage_portrait(
+        db, actor, student_id, portrait["cycle"],
+        corrected_progress_score=corrections.get("progress_score"),
+        corrected_thesis_score=corrections.get("thesis_score"),
+    ) or portrait
+
+
 def publication_block(
     db: sqlite3.Connection, student_id: int, cycle: str, *, restricted: bool
 ) -> dict[str, Any]:

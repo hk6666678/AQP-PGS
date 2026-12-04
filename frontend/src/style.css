@@ -604,6 +604,15 @@ section[aria-label="导师与课题组"] form > h4 { grid-column:1/-1; margin:0 
 section[aria-label="导师与课题组"] form > button { justify-self:start; margin:0 0 18px; }
 section[aria-label="导师与课题组"] select { display:block; width:100%; margin-top:8px; border:1px solid #cbd6d3; border-radius:6px; padding:12px; background:white; color:#173535; font:inherit; }
 section[aria-label="导师与课题组"] .actions { display:flex; flex-wrap:wrap; gap:24px; }
+
+.eval-params fieldset { margin: 0 0 16px; min-width: 0; }
+.eval-params .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+}
+.eval-params .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.eval-params progress { max-width: 100%; vertical-align: middle; }
 @media(max-width:650px) { section[aria-label="导师与课题组"] form { grid-template-columns:1fr; } }
 section[aria-label="导师与课题组"] .mentor-detail-action { padding:4px 0; background:transparent; color:#12665c; text-decoration:underline; font-weight:500; }
 .mentor-fact-summary { margin:8px 0 16px; font-weight:600; }
