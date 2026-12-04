@@ -437,6 +437,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             facts, context_hash = build_review_facts(db, actor["id"], student_id, result, snapshot)
             cfg, _ = config_from(db)
             model_name = cfg.model or "default"
+            evidence_index = _build_evidence_index(facts)
             if not force:
                 cached = db.execute(
                     """SELECT explanation, created_at, model FROM stage_explanations
@@ -449,6 +450,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                         "cached": True,
                         "generated_at": int(cached["created_at"]),
                         "model": str(cached["model"]),
+                        "evidence_index": evidence_index,
                     }
 
         explanation = invoke_model(
@@ -483,7 +485,106 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             "cached": False,
             "generated_at": now,
             "model": model_name,
+            "evidence_index": evidence_index,
         }
+
+    @app.get("/api/students/{student_id}/stage-evaluation/dossier")
+    def export_stage_dossier(student_id: int, request: Request) -> Response:
+        import io
+        from datetime import datetime
+        from docx import Document
+        from urllib.parse import quote
+
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            result, _ = authorized_stage(db, actor["id"], student_id)
+            if result is None:
+                raise HTTPException(404, "暂无阶段试算")
+            stu = db.execute(
+                "SELECT student_number, name, college, major, degree_level, entry_year FROM students WHERE id=?",
+                (student_id,),
+            ).fetchone()
+            mg = _student_mentor_group(db, student_id, result["cycle"])
+            history = review_history(db, student_id, result["cycle"])
+            exp_row = db.execute(
+                """SELECT explanation, model, created_at FROM stage_explanations
+                   WHERE student_id=? AND cycle=? ORDER BY created_at DESC LIMIT 1""",
+                (student_id, result["cycle"]),
+            ).fetchone()
+            snapshot = comparison_snapshot(result)
+            report_no = f"AQP-REV-{student_id}-{result['cycle']}-{review_context(snapshot)[:8].upper()}"
+
+        doc = Document()
+        doc.add_heading("研究生阶段专家评审意见书（模拟归档版）", level=0)
+        doc.add_paragraph(
+            f"报告编号：{report_no}    |    培养周期：{result['cycle']}    |    培养阶段：{result['stage']}"
+        )
+        doc.add_paragraph(
+            f"数据截止日：{result['cutoff']}    |    规则版本：{result['rule_version']}    |    导出时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        )
+
+        doc.add_heading("一、学生与导师组概况", level=1)
+        if stu:
+            doc.add_paragraph(
+                f"姓名：{stu['name'] or '—'}    学号：{stu['student_number'] or '—'}    "
+                f"学院/专业：{stu['college'] or '—'} / {stu['major'] or '—'}    "
+                f"层次/年级：{stu['degree_level'] or '—'} {stu['entry_year'] or ''}级"
+            )
+        if mg:
+            mentor_str = "、".join(
+                f"{m['name']}（{m['title']}）" if m.get("title") else m["name"]
+                for m in mg.get("mentors", [])
+            ) or "—"
+            doc.add_paragraph(
+                f"所属课题组：{mg.get('group_name') or '—'}（{mg.get('group_number') or '—'}）    "
+                f"指导教师：{mentor_str}    导师组实力分：{mg.get('score') if mg.get('score') is not None else '—'}"
+            )
+
+        doc.add_heading("二、多维评分与模型对照", level=1)
+        tier = score_tier(result["total"]) or "待补材料（暂缓分档）"
+        doc.add_paragraph(
+            f"规则综合总分：{result['total'] if result['total'] is not None else '暂缓出分'}    |    "
+            f"分档结论：{tier}    |    对照状态：{snapshot['comparison']['status']}"
+        )
+        tbl = doc.add_table(rows=1, cols=5)
+        for idx, h in enumerate(["评价维度", "得分", "权重", "状态", "依据"]):
+            tbl.rows[0].cells[idx].text = h
+        for item in result.get("items", []):
+            r = tbl.add_row().cells
+            r[0].text = str(item.get("name", ""))
+            r[1].text = str(item["score"]) if item.get("score") is not None else "—"
+            r[2].text = f"{item.get('weight', 0)}%"
+            r[3].text = str(item.get("status", ""))
+            r[4].text = str(item.get("basis", ""))
+
+        doc.add_heading("三、AI 评审专家详评报告", level=1)
+        if exp_row:
+            for para in str(exp_row["explanation"]).splitlines():
+                if para.strip():
+                    doc.add_paragraph(para.strip())
+        else:
+            doc.add_paragraph("尚未生成 AI 评审专家详评，请先在个人画像页生成后重新导出。")
+
+        doc.add_heading("四、专家人工复核记录", level=1)
+        if history:
+            for h in history:
+                doc.add_paragraph(
+                    f"复核结论：{h['decision']}    复核人：{h['reviewer']}    时间：{h['reviewed_at']}\n"
+                    f"复核理由：{h['reason']}"
+                )
+        else:
+            doc.add_paragraph("暂无专家人工复核记录。")
+
+        doc.add_paragraph("\n评审专家签字：____________________        复核日期：____年____月____日")
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        filename = quote(f"专家评审意见书_{stu['name'] if stu and stu['name'] else student_id}_{report_no}.docx")
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        )
 
     @app.get("/api/evaluation-rules")
     def listing(request: Request) -> dict[str, Any]:
@@ -1278,3 +1379,42 @@ def _student_mentor_group(db: sqlite3.Connection, student_id: int, cycle: str) -
         "basis": score_row["basis"] if score_row else None,
         "mentors": mentors,
     }
+
+
+def _build_evidence_index(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    index: dict[str, dict[str, Any]] = {}
+    for m in facts.get("milestone_comments", []) or []:
+        ref = m.get("ref")
+        if ref:
+            index[str(ref)] = {
+                "ref": str(ref),
+                "kind": "培养节点评语",
+                "title": f"{m.get('stage') or '培养节点'}（{m.get('batch') or '—'}）",
+                "score": m.get("score"),
+                "detail": m.get("comment") or "暂无评语明细",
+            }
+    research = facts.get("research") or {}
+    for r in research.get("evidence", []) or []:
+        ref = r.get("ref")
+        if ref:
+            matches = r.get("matches") or []
+            match_str = f"命中期刊目录：{', '.join(matches)}" if matches else "未命中期刊目录"
+            index[str(ref)] = {
+                "ref": str(ref),
+                "kind": "科研成果",
+                "title": f"{r.get('kind') or '成果'} · {r.get('role') or '参与'}（{r.get('status') or '已核定'}）",
+                "score": r.get("personal"),
+                "detail": f"基础分 {r.get('base')} → 个人折算 {r.get('personal')} · {match_str} · {r.get('basis') or ''}".strip(" ·"),
+            }
+    thesis = facts.get("thesis_review") or {}
+    for t in thesis.get("items", []) or []:
+        ref = t.get("ref")
+        if ref:
+            index[str(ref)] = {
+                "ref": str(ref),
+                "kind": "学位论文评阅",
+                "title": str(t.get("dimension") or t.get("name") or "评阅分项"),
+                "score": t.get("score"),
+                "detail": str(t.get("comment") or t.get("basis") or "详见学位论文评阅明细"),
+            }
+    return index

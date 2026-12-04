@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+type EvidenceRefItem = {
+  ref: string;
+  kind: string;
+  title: string;
+  score?: number | null;
+  detail: string;
+};
+
 type ExplanationEntry = {
   text: string;
   cached?: boolean;
   generatedAt?: string;
   model?: string;
+  evidenceIndex?: Record<string, EvidenceRefItem>;
 };
 
 const explanationCache = new Map<string, ExplanationEntry>();
@@ -169,6 +178,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   const activeRequestRef = useRef<AbortController | null>(null);
   const [history, setHistory] = useState(portrait.review_history);
   const [entry, setEntry] = useState<ExplanationEntry | null>(() => explanationCache.get(cacheKey) ?? null);
+  const [activeRef, setActiveRef] = useState<EvidenceRefItem | null>(null);
   const [explanationError, setExplanationError] = useState("");
   const [explanationBusy, setExplanationBusy] = useState(false);
   const [reviewError, setReviewError] = useState("");
@@ -212,11 +222,17 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       const nextEntry: ExplanationEntry = {
         text,
         cached: Boolean(data.cached),
-        generatedAt: typeof data.generated_at === "string" ? data.generated_at : undefined,
+        generatedAt: typeof data.generated_at === "string" || typeof data.generated_at === "number"
+          ? String(data.generated_at)
+          : undefined,
         model: typeof data.model === "string" ? data.model : undefined,
+        evidenceIndex: data.evidence_index && typeof data.evidence_index === "object"
+          ? (data.evidence_index as Record<string, EvidenceRefItem>)
+          : undefined,
       };
       explanationCache.set(cacheKey, nextEntry);
       setEntry(nextEntry);
+      setActiveRef(null);
     } catch (err) {
       if (signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setExplanationError(err instanceof Error ? err.message : "操作失败");
@@ -291,10 +307,33 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
           </span>
         )}
       </div>
-      <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
-        {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
-      </button>
+      <div className="diagnosis-actions">
+        <a
+          className="diagnosis-export-btn"
+          href={`/api/students/${studentId}/stage-evaluation/dossier`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          导出评审意见书（Word）
+        </a>
+        <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
+          {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
+        </button>
+      </div>
     </div>
+    {activeRef && (
+      <div className="ev-ref-drawer" role="region" aria-label="证据核验详情">
+        <div className="ev-ref-drawer-head">
+          <strong>
+            <span className="ev-ref-badge">{activeRef.ref}</span>
+            {activeRef.kind} · {activeRef.title}
+          </strong>
+          <button type="button" className="sr-clear-filter" onClick={() => setActiveRef(null)}>关闭</button>
+        </div>
+        {activeRef.score != null && <p className="ev-ref-score">核定分值：<strong>{activeRef.score}</strong></p>}
+        <p className="ev-ref-detail">{activeRef.detail}</p>
+      </div>
+    )}
     {explanationBusy && !explanation && (
       <div className="diagnosis-loading" role="status" aria-live="polite">
         正在结合四维得分、科研成果与预警节点生成培养诊断报告…
@@ -304,17 +343,37 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       <div>
         {parsedDiagnosis.preamble && <p className="diagnosis-preamble">{parsedDiagnosis.preamble}</p>}
         <div className="diagnosis-grid" role="list" aria-label="培养诊断维度卡片">
-          {parsedDiagnosis.sections.map(({ spec, body }) => (
-            <article
-              key={spec.key}
-              role="listitem"
-              aria-label={spec.title}
-              className={`diagnosis-card diagnosis-card--${spec.key}`}
-            >
-              <strong><span>{spec.index}</span>{spec.title}</strong>
-              <p>{body}</p>
-            </article>
-          ))}
+          {parsedDiagnosis.sections.map(({ spec, body }) => {
+            const evMap = entry?.evidenceIndex ?? {};
+            const parts = body.split(/(\b(?:M|R|T)\d+\b)/g);
+            return (
+              <article
+                key={spec.key}
+                role="listitem"
+                aria-label={spec.title}
+                className={`diagnosis-card diagnosis-card--${spec.key}`}
+              >
+                <strong><span>{spec.index}</span>{spec.title}</strong>
+                <p>
+                  {parts.map((part, idx) => {
+                    const hit = evMap[part];
+                    if (!hit) return <span key={idx}>{part}</span>;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className="ev-ref-chip"
+                        title={`点击核验 ${hit.kind}：${hit.title}`}
+                        onClick={() => setActiveRef(hit)}
+                      >
+                        {part}
+                      </button>
+                    );
+                  })}
+                </p>
+              </article>
+            );
+          })}
         </div>
       </div>
     ) : (
