@@ -34,7 +34,9 @@ def comparison_snapshot(portrait: dict[str, Any]) -> dict[str, Any]:
     candidate = portrait["candidate_recommended"]
     rule_candidate = total >= SIMULATION_CANDIDATE_THRESHOLD if total is not None else None
     status = "原因待核"
-    if rule_candidate is not None and candidate is not None and portrait["candidate_evidence"] is not None:
+    if portrait.get("candidate_model_disagreement"):
+        status = "模型分歧 · 交专家复核"
+    elif rule_candidate is not None and candidate is not None and portrait["candidate_evidence"] is not None:
         status = "结果一致" if rule_candidate == candidate else "存在分歧"
     return {
         "mode": "simulation",

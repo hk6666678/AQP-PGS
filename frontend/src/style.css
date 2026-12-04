@@ -2975,3 +2975,119 @@ button.secondary:hover:not(:disabled) {
   font-size: 0.8rem;
   color: var(--ink-2);
 }
+
+/* Multi-feature Candidate Explainability */
+.cw-model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cw-model-tile {
+  padding: 10px 12px;
+  background: #FCFBF8;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cw-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+.cw-model-sub {
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.cw-block {
+  margin-top: 12px;
+}
+.cw-block-title {
+  display: block;
+  font-size: 0.83rem;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.cw-feature-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cw-feature-chip {
+  font-size: 0.8rem;
+  color: var(--ink-2);
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-tree-path {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cw-tree-path li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(14, 92, 70, 0.06);
+  border: 1px solid rgba(14, 92, 70, 0.18);
+  font-size: 0.82rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cw-step-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #0E5C46;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.cw-imp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cw-imp-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 42px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+}
+.cw-imp-label {
+  color: var(--ink-2);
+}
+.cw-imp-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--well);
+  overflow: hidden;
+}
+.cw-imp-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #C15F3C;
+}
+.cw-imp-val {
+  text-align: right;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
