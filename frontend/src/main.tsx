@@ -21,6 +21,7 @@ const PaperPanel = lazy(() => import("./PaperPanel").then((module) => ({ default
 const CoursePanel = lazy(() => import("./CoursePanel").then((module) => ({ default: module.CoursePanel })));
 const ResolutionPanel = lazy(() => import("./ResolutionPanel").then((module) => ({ default: module.ResolutionPanel })));
 const DataQualityPanel = lazy(() => import("./DataQualityPanel").then((module) => ({ default: module.DataQualityPanel })));
+const ImportWizardPanel = lazy(() => import("./ImportWizardPanel").then((module) => ({ default: module.ImportWizardPanel })));
 const StudentPanel = lazy(() => import("./StudentPanel").then((module) => ({ default: module.StudentPanel })));
 
 type Role =
@@ -339,6 +340,7 @@ function App() {
               {
                 label: "数据管理",
                 items: [
+                  ["import_wizard", "多表向导式导入"],
                   ["students", "基础导入与学生档案"],
                   ["courses", "课程导入与待关联"],
                   ["milestones", "选题与中期导入"],
@@ -440,6 +442,15 @@ function App() {
         </header>
         {alert}
         <Suspense fallback={<p role="status">正在加载页面…</p>}>
+          {page === "import_wizard" && (
+            <ImportWizardPanel
+              csrf={session.csrf_token}
+              onNavigate={(nextPage, nextLabel) => {
+                setPage(nextPage);
+                setNavLabel(nextLabel);
+              }}
+            />
+          )}
           {page === "maintenance" && <DataQualityPanel />}
           {page === "maintenance" && (
             <ResolutionPanel csrf={session.csrf_token} />
