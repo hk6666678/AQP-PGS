@@ -8,15 +8,16 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from zipfile import BadZipFile
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
-from aqp.store import connection
+from aqp.store import audit, connection
 
 
 def title_similarity(topic: str, paper: str) -> int | None:
@@ -57,6 +58,62 @@ def current_participant(
             )
         )
     return permitted, student
+
+
+def output_listing(
+    db: sqlite3.Connection, actor: int, category: str, voided: bool, exporting: bool = False, q: str = "",
+) -> dict[str, Any]:
+    table = "research" if category == "research_papers" else category
+    items = []
+    count = 0
+    keyword = q.strip().lower()
+    for row in db.execute(
+        f"SELECT * FROM {table}_outputs WHERE active=?", (0 if voided else 1,)
+    ):
+        payload = json.loads(row["payload"])
+        participants = []
+        for participant in payload["participants"]:
+            permitted, student = current_participant(
+                db, actor, category, "view", participant
+            )
+            if exporting and permitted:
+                permitted, _ = current_participant(db, actor, category, "export", participant)
+            if not permitted:
+                continue
+            visible = dict(participant)
+            visible["association"] = "linked" if student else "pending"
+            if not allowed(
+                db,
+                actor,
+                category,
+                "identity",
+                participant["college"],
+                participant["major"],
+            ):
+                visible.pop("student_number", None)
+                visible.pop("name", None)
+            participants.append(visible)
+        if participants:
+            names = " ".join(f'{p.get("name", "")} {p.get("student_number", "")}' for p in participants)
+            if keyword and keyword not in f'{row["business_key"]} {payload["title"]} {names}'.lower():
+                continue
+            count += len(participants)
+            items.append(
+                {
+                    "id": row["id"],
+                    "version": row["version"],
+                    "business_key": row["business_key"],
+                    "title": payload["title"],
+                    "details": payload.get("details", {}),
+                    "participants": participants,
+                }
+            )
+    return {
+        "items": items,
+        "personal_participations": 0 if voided else count,
+        "can_view": has_category_grant(db, actor, category, "view"),
+        "distinct_outputs": 0 if voided else len(items),
+    }
 
 
 def register_research_outputs(
@@ -276,53 +333,39 @@ def register_research_outputs(
             return {"items": rows}
 
     @app.get(f"/api/{endpoint}")
-    def listing(request: Request, voided: bool = False) -> dict[str, Any]:
+    def listing(request: Request, voided: bool = False, q: str = "") -> dict[str, Any]:
         with connection(path) as db:
             user, _ = current(db, request)
-            items = []
-            count = 0
-            for row in db.execute(
-                f"SELECT * FROM {tables}_outputs WHERE active=?", (0 if voided else 1,)
-            ):
-                payload = json.loads(row["payload"])
-                participants = []
-                for participant in payload["participants"]:
-                    permitted, student = current_participant(
-                        db, user["id"], category, "view", participant
-                    )
-                    if not permitted:
-                        continue
-                    visible = dict(participant)
-                    visible["association"] = "linked" if student else "pending"
-                    if not allowed(
-                        db,
-                        user["id"],
-                        category,
-                        "identity",
-                        participant["college"],
-                        participant["major"],
-                    ):
-                        visible.pop("student_number", None)
-                        visible.pop("name", None)
-                    participants.append(visible)
-                if participants:
-                    count += len(participants)
-                    items.append(
-                        {
-                            "id": row["id"],
-                            "version": row["version"],
-                            "business_key": row["business_key"],
-                            "title": payload["title"],
-                            "details": payload.get("details", {}),
-                            "participants": participants,
-                        }
-                    )
-            return {
-                "items": items,
-                "personal_participations": 0 if voided else count,
-                "can_view": has_category_grant(db, user["id"], category, "view"),
-                "distinct_outputs": 0 if voided else len(items),
-            }
+            return output_listing(db, user["id"], category, voided, q=q)
+
+    if category == "research_papers":
+        @app.get("/api/research-outputs/export.xlsx")
+        def export_outputs(
+            request: Request,
+            category: Literal["research_outputs", "research_papers", "patents", "awards", "conferences"] = "research_papers",
+            voided: bool = False,
+            q: str = "",
+        ) -> Response:
+            selected = "research_papers" if category == "research_outputs" else category
+            titles = {"research_papers": "科研论文", "patents": "专利", "awards": "获奖项目", "conferences": "会议"}
+            with connection(path) as db:
+                actor, _ = current(db, request)
+                if not all(has_category_grant(db, actor["id"], selected, op) for op in ("view", "export")):
+                    raise HTTPException(403, "科研成果查看或导出授权不足")
+                items = output_listing(db, actor["id"], selected, voided, exporting=True, q=q)["items"]
+                audit(db, actor["id"], "output.export", selected)
+            fields = list(dict.fromkeys(field for item in items for field in item["details"]))
+            return table_excel_report(
+                titles[selected], ["业务编号", "成果名称", "参与人数", "获准查看的参与人", *fields],
+                (
+                    [item["business_key"], item["title"], len(item["participants"]),
+                     "\n".join(" ".join(filter(None, (p.get("student_number"), p.get("name"))))
+                               for p in item["participants"] if p.get("student_number") or p.get("name")),
+                     *(item["details"].get(field) for field in fields)]
+                    for item in items
+                ),
+                f"{selected}-outputs",
+            )
 
     @app.get(f"/api/{endpoint}/statistics")
     def statistics(request: Request) -> dict[str, Any]:
@@ -407,9 +450,7 @@ def register_research_outputs(
             headers={"Content-Disposition": f"attachment; filename={category}-v1.xlsx"},
         )
 
-    from fastapi import Body, File, Form, HTTPException, UploadFile
-
-    from aqp.store import audit
+    from fastapi import Body, File, Form, UploadFile
 
     def maintain(
         db: sqlite3.Connection,

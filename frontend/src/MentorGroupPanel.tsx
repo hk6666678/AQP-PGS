@@ -245,6 +245,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       { version: number; data: Relation; reason: string; created_at: string }[]
     >([]);
   const [factsSubject, setFactsSubject] = useState("");
+  const [factsQuery, setFactsQuery] = useState("");
   const [facts, setFacts] = useState<Facts | null>(null),
     [drill, setDrill] = useState(""),
     [error, setError] = useState(""),
@@ -372,6 +373,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
   return (
     <section aria-label="导师与课题组">
       <h2>导师与课题组</h2>
+      <a className="diagnosis-export-btn" href={`/api/mentor-groups/export.xlsx${facts ? `?${factsQuery}` : ""}`} download>导出 Excel</a>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       <button
@@ -424,6 +426,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
             const [kind, id] = String(f.get("subject")).split(":");
             if (id) q.set(kind, id);
             setFacts(await api<Facts>(`facts?${q}`));
+            setFactsQuery(q.toString());
             setFactsSubject(!id ? "全部授权关系" : (kind === "mentor_id" ? mentors : groups).find(item => String(item.id) === id)?.name || subject);
             setDrill("");
           });

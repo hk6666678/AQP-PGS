@@ -5,14 +5,19 @@ type Participant = {student_number?: string; name?: string; order: number; role:
 type Output = {id:number; version:number; business_key:string; title:string; details:Record<string,string>; participants:Participant[]};
 type History = {version:number;source_department:string;payload:{title:string;void_reason?:string}};
 type Batch = {id:string; column_mapping?: Record<string, string>; items:{business_key:string;status:string;payload:{title:string}}[]};
-export function ResearchOutputs({csrf,category="research_outputs"}:{csrf:string;category?:string}) {
+export function ResearchOutputs({ csrf, category, voided, setVoided, search, setSearch }: {
+  csrf: string;
+  category: string;
+  voided: boolean;
+  setVoided: (value: boolean) => void;
+  search: string;
+  setSearch: (value: string) => void;
+}) {
   const endpoint=category==="research_outputs"?"research-outputs":category;
   const label:Record<string,string>={research_outputs:"已发表科研论文",patents:"专利",awards:"获奖项目",conferences:"会议"};
   const title=label[category];
   const [items,setItems]=useState<Output[]>([]), [batch,setBatch]=useState<Batch|null>(null), [error,setError]=useState(""), [busy,setBusy]=useState(false), [loaded,setLoaded]=useState(false), [accept,setAccept]=useState(false);
   const [selected,setSelected]=useState<Output|null>(null), [history,setHistory]=useState<History[]>([]), [reason,setReason]=useState("");
-  const [voided,setVoided]=useState(false);
-  const [search,setSearch]=useState("");
   const [pageIndex,setPageIndex]=useState(1);
   const [viewMode,setViewMode]=useState<"by_student" | "raw">("by_student");
   const pageSize = 10;

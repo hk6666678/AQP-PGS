@@ -95,6 +95,7 @@ export function InstituteProfile({ onSelectStudent }: { onSelectStudent?: (id: n
           <option value="evaluated">仅看已评</option>
           <option value="due">全部应评</option>
         </select></label>
+        <a className="diagnosis-export-btn" href={`/api/evaluation/institute-profile/export.xlsx?scope=${scope}`} download>导出 Excel</a>
       </div>
       {stages.length > 0 && <dl className="institute-metrics">
         <div><dt>覆盖人数</dt><dd>{due}<small>人</small></dd><dd>本期已评 {evaluated} 人</dd></div>

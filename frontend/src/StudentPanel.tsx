@@ -196,14 +196,17 @@ export function StudentPanel({ csrf, fetcher }: Props) {
       setBatch(result);
     });
   }
+  function studentFilters() {
+    const query = new URLSearchParams();
+    if (studentQuery.trim()) query.set("q", studentQuery.trim());
+    if (major) query.set("major", major);
+    if (year) query.set("entry_year", year);
+    if (level) query.set("level", level);
+    return query;
+  }
   async function load() {
     await act(async () => {
-      const query = new URLSearchParams();
-      if (studentQuery.trim()) query.set("q", studentQuery.trim());
-      if (major) query.set("major", major);
-      if (year) query.set("entry_year", year);
-      if (level) query.set("level", level);
-      const result = (await fetcher("/api/students?" + query)) as {
+      const result = (await fetcher("/api/students?" + studentFilters())) as {
         items: Row[];
         total: number;
       };
@@ -212,6 +215,8 @@ export function StudentPanel({ csrf, fetcher }: Props) {
       setDetail(null);
     });
   }
+  const exportFilters = studentFilters();
+  if (mobilityOnly) exportFilters.set("mobility_only", "true");
   return (
     <>
         {error && (
@@ -314,6 +319,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
       </details>
       <section className="card">
         <h2>统一学生档案</h2>
+        <a className="diagnosis-export-btn" href={`/api/students/export.xlsx?${exportFilters}`} download>导出 Excel</a>
         <form onSubmit={(event) => { event.preventDefault(); void load(); }}>
           <label>查找学生档案
             <input type="search" placeholder="输入姓名、学号或研究编号" value={studentQuery} onChange={(event) => setStudentQuery(event.target.value)} />

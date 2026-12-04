@@ -23,7 +23,18 @@ export function OutputsTabs({ csrf }: { csrf: string }) {
           </button>
         ))}
       </div>
-      <ResearchOutputs key={category} category={category} csrf={csrf} />
+      <Results key={category} category={category} csrf={csrf} />
     </>
   );
+}
+
+function Results({ category, csrf }: { category: string; csrf: string }) {
+  const [voided, setVoided] = useState(false);
+  const [search, setSearch] = useState("");
+  const filters = new URLSearchParams({ category, voided: String(voided), q: search.trim() });
+  return <>
+    <a className="diagnosis-export-btn" href={`/api/research-outputs/export.xlsx?${filters}`} download>导出 Excel</a>
+    <ResearchOutputs category={category} csrf={csrf} voided={voided} setVoided={setVoided}
+      search={search} setSearch={setSearch} />
+  </>;
 }

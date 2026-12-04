@@ -1,14 +1,45 @@
 """Real Excel reports. Strings are always literal cells, including formula prefixes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from unicodedata import east_asian_width
 
 from fastapi import FastAPI
 from fastapi.responses import Response
 from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+
+def table_excel_report(
+    title: str, columns: Sequence[str], rows: Iterable[Sequence[Any]], filename: str
+) -> Response:
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = title
+    ws.append(list(columns))
+    for row in rows:
+        ws.append(list(row))
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    alignment = Alignment(vertical="top", wrap_text=True)
+    for index, column in enumerate(ws.columns, 1):
+        width = 0
+        for cell in column:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            for line in str(cell.value if cell.value is not None else "").splitlines():
+                width = max(width, sum(2 if east_asian_width(char) in "WF" else 1 for char in line))
+            cell.alignment = alignment
+        header = column[0]
+        header.font = Font(bold=True, color="FFFFFF")
+        header.fill = PatternFill("solid", fgColor="376452")
+        ws.column_dimensions[get_column_letter(index)].width = min(60, max(12, width + 4))
+    return workbook_response(wb, filename)
 
 
 def excel_report(data: dict[str, Any], filename: str) -> Response:
@@ -41,6 +72,10 @@ def excel_report(data: dict[str, Any], filename: str) -> Response:
     ws.freeze_panes = "B2"
     ws.column_dimensions["A"].width = 65
     ws.column_dimensions["B"].width = 90
+    return workbook_response(wb, filename)
+
+
+def workbook_response(wb: Workbook, filename: str) -> Response:
     output = BytesIO()
     wb.save(output)
     return Response(

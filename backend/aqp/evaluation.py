@@ -341,18 +341,40 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
     def institute_profile(
         request: Request, scope: Literal["evaluated", "due"] = "evaluated"
     ) -> dict[str, Any]:
+        return load_institute_profile(request, scope)
+
+    def load_institute_profile(request: Request, scope: str, exporting: bool = False) -> dict[str, Any]:
         from aqp.institute_profile import institute_portrait
 
         with connection(path) as db:
             actor, _ = current(db, request)
             db.execute("BEGIN IMMEDIATE")
             try:
-                result = institute_portrait(db, actor["id"], scope)
+                result = institute_portrait(db, actor["id"], scope, exporting=exporting)
             except PermissionError:
-                deny(db, actor["id"], "institute-profile", "阶段评价查看授权不足")
-            audit(db, actor["id"], "evaluation.institute_trial", "institute-profile", scope)
+                deny(db, actor["id"], "institute-profile", "阶段评价查看或导出授权不足" if exporting else "阶段评价查看授权不足")
+            audit(db, actor["id"], "evaluation.institute_export" if exporting else "evaluation.institute_trial",
+                  "institute-profile", scope)
             db.commit()
             return result
+
+    @app.get("/api/evaluation/institute-profile/export.xlsx")
+    def export_institute_profile(
+        request: Request, scope: Literal["evaluated", "due"] = "evaluated",
+    ) -> Response:
+        from aqp.exports import table_excel_report
+
+        profile = load_institute_profile(request, scope, exporting=True)
+        return table_excel_report(
+            "研究院总体画像", ["评价周期", "培养阶段", "姓名", "综合分", "分档", "拔尖候选", "培养进度预警"],
+            (
+                [profile["cycle"], stage["stage"], student["name"], student["total"], student["tier"],
+                 "是" if student["candidate"] else "否", "是" if student["warning"] else "否"]
+                for stage in profile["stages"] for student in stage["tier_students"]
+                if scope == "due" or student["total"] is not None
+            ),
+            "institute-profile",
+        )
 
     @app.get("/api/students/{student_id}/stage-evaluation")
     def student_stage_evaluation(

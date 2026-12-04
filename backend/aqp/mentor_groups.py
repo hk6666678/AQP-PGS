@@ -3,7 +3,7 @@
 import json
 import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import date
 from io import BytesIO
@@ -16,6 +16,7 @@ from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
 from aqp.research_outputs import current_participant
 from aqp.store import audit, connection
@@ -468,20 +469,61 @@ def register_mentor_groups(
     def relations(request: Request, as_of: date | None = None) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
-            rows = [
-                visible_relation(db, actor["id"], row)
-                for row in db.execute(
-                    "SELECT * FROM mentor_group_relations ORDER BY id"
-                )
-                if relation_allowed(db, actor["id"], "view", row)
-                and (
-                    as_of is None
-                    or row["start_date"]
-                    <= as_of.isoformat()
-                    <= (row["end_date"] or "9999-12-31")
-                )
-            ]
-            return {"items": rows}
+            return {"items": [visible_relation(db, actor["id"], row)
+                              for row in select_relations(db, actor["id"], as_of)]}
+
+    def select_relations(
+        db: sqlite3.Connection, actor: int, as_of: date | None,
+        mentor_id: int | None = None, group_id: int | None = None,
+    ) -> list[sqlite3.Row]:
+        day = as_of.isoformat() if as_of else None
+        return [
+            row for row in db.execute("SELECT * FROM mentor_group_relations ORDER BY id")
+            if (mentor_id is None or row["mentor_id"] == mentor_id)
+            and (group_id is None or row["group_id"] == group_id)
+            and (day is None or row["start_date"] <= day <= (row["end_date"] or "9999-12-31"))
+            and relation_allowed(db, actor, "view", row)
+        ]
+
+    @app.get("/api/mentor-groups/export.xlsx")
+    def export_relations(
+        request: Request, as_of: date | None = None,
+        mentor_id: int | None = None, group_id: int | None = None,
+    ) -> Response:
+        with connection(path) as db:
+            user, _ = current(db, request)
+            actor = user["id"]
+            operations = ("view", "export", "analyze") if as_of else ("view", "export")
+            if not all(has_category_grant(db, actor, "mentor_groups", op) for op in operations):
+                raise HTTPException(403, "指导关系查看、统计或导出授权不足")
+            groups = defaultdict(set)
+            rows = []
+            mentors = {r["id"]: r for r in db.execute("SELECT * FROM mentor_directory")}
+            directories = {r["id"]: r for r in db.execute("SELECT * FROM research_groups")}
+
+            def label(entry: sqlite3.Row) -> str | None:
+                if allowed(db, actor, "mentor_groups", "identity", entry["college"], entry["major"]):
+                    return str(entry["name"])
+                return None
+
+            for row in select_relations(db, actor, as_of, mentor_id, group_id):
+                if not relation_allowed(db, actor, "export", row) or (
+                    as_of and not relation_allowed(db, actor, "analyze", row)
+                ):
+                    continue
+                key = row["mentor_id"], row["group_id"]
+                groups[key].add(row["student_id"])
+                rows.append((key, [
+                    row["id"], key[0], label(mentors[key[0]]), key[1], label(directories[key[1]]),
+                    visible_relation(db, actor, row).get("student_id"), row["start_date"], row["end_date"],
+                ]))
+            audit(db, actor, "mentor_groups.export", "relations")
+        return table_excel_report(
+            "导师与课题组",
+            ["关系编号", "导师目录编号", "导师", "课题组目录编号", "课题组", "学生档案编号", "开始日期", "结束日期", "组合去重成员数"],
+            ([*values, len(groups[key])] for key, values in rows),
+            "mentor-groups",
+        )
 
     @app.get("/api/mentor-groups/relations/{relation_id}/history")
     def history(relation_id: int, request: Request) -> dict[str, Any]:

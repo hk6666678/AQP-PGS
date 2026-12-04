@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from zipfile import ZipFile
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -21,6 +21,7 @@ from aqp.authorization import (
     school_operation_allowed,
     student_allowed,
 )
+from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
 from aqp.store import audit, connection
 
@@ -415,50 +416,82 @@ def register_students(
         limit: int = 50,
         include_filters: bool = False,
         q: str = "",
+        college: str = "",
+        mobility_only: bool = False,
     ) -> dict[str, object]:
         if offset < 0 or not 1 <= limit <= 200:
             raise HTTPException(422, "分页范围无效")
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_any(db, actor["id"], "view")
-            items = []
-            majors: set[str] = set()
-            years: set[int] = set()
-            levels: set[str] = set()
-            keyword = q.strip().casefold()
-            for row in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
-                matches = not (
-                    (major and row["major"] != major)
-                    or (level and row["level"] != level)
-                    or (entry_year is not None and row["entry_year"] != entry_year)
-                )
-                if not matches and not include_filters:
-                    continue
-                if scope(db, actor["id"], "view", json.loads(row["payload"])):
-                    if include_filters:
-                        majors.add(row["major"])
-                        years.add(row["entry_year"])
-                        levels.add(row["level"])
-                    if matches:
-                        item = student_view(db, actor["id"], row)
-                        if not keyword or any(
-                            keyword in str(value).casefold()
-                            for value in (item.get("name"), item["research_id"], item.get("student_number"))
-                            if value is not None
-                        ):
-                            items.append(item)
-            audit(db, actor["id"], "student.list", "students")
-            result: dict[str, object] = {
-                "total": len(items),
-                "items": items[offset : offset + limit],
+            return select_students(db, actor["id"], major, college, level, entry_year, q,
+                                   offset, limit, include_filters, mobility_only=mobility_only)
+
+    def select_students(
+        db: sqlite3.Connection, actor: int, major: str, college: str, level: str,
+        entry_year: int | None, q: str, offset: int = 0, limit: int | None = None,
+        include_filters: bool = False, exporting: bool = False, mobility_only: bool = False,
+    ) -> dict[str, Any]:
+        require_any(db, actor, "view")
+        if exporting:
+            require_any(db, actor, "export")
+        items = []
+        majors: set[str] = set()
+        years: set[int] = set()
+        levels: set[str] = set()
+        keyword = q.strip().casefold()
+        for row in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
+            payload = json.loads(row["payload"])
+            matches = not (
+                (major and row["major"] != major)
+                or (college and row["college"] != college)
+                or (level and row["level"] != level)
+                or (entry_year is not None and row["entry_year"] != entry_year)
+            )
+            if not matches and not include_filters:
+                continue
+            if scope(db, actor, "view", payload):
+                if include_filters:
+                    majors.add(row["major"])
+                    years.add(row["entry_year"])
+                    levels.add(row["level"])
+                if matches and (not exporting or scope(db, actor, "export", payload)):
+                    item = student_view(db, actor, row)
+                    if mobility_only and not payload.get("学籍异动类型"):
+                        continue
+                    if not keyword or any(
+                        keyword in str(value).casefold()
+                        for value in (item.get("name"), item["research_id"], item.get("student_number"))
+                        if value is not None
+                    ):
+                        items.append(item)
+        audit(db, actor, "student.export" if exporting else "student.list", "students")
+        result: dict[str, object] = {
+            "total": len(items),
+            "items": items[offset : None if limit is None else offset + limit],
+        }
+        if include_filters:
+            result["filters"] = {
+                "majors": sorted(majors),
+                "entry_years": sorted(years, reverse=True),
+                "levels": sorted(levels),
             }
-            if include_filters:
-                result["filters"] = {
-                    "majors": sorted(majors),
-                    "entry_years": sorted(years, reverse=True),
-                    "levels": sorted(levels),
-                }
-            return result
+        return result
+
+    @app.get("/api/students/export.xlsx")
+    def export_students(
+        request: Request, major: str = "", college: str = "", level: str = "",
+        entry_year: int | None = None, q: str = "", mobility_only: bool = False,
+    ) -> Response:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            items = select_students(db, actor["id"], major, college, level, entry_year, q,
+                                    exporting=True, mobility_only=mobility_only)["items"]
+        fields = [*BASIC_REQUIRED, *BASIC_OPTIONAL]
+        return table_excel_report(
+            "学生档案", ["研究编号", *fields],
+            ([item["research_id"], *(item["data"].get(field) for field in fields)] for item in items),
+            "students",
+        )
 
     @app.get("/api/students/{student_id}")
     def student(student_id: int, request: Request) -> dict[str, object]:

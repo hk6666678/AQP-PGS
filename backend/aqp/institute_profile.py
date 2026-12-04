@@ -14,8 +14,12 @@ CATEGORIES = ("basic", "mentor_groups", "talent_evaluation")
 OPERATIONS = ("view", "identity", "analyze")
 
 
-def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[str, Any]:
+def institute_portrait(
+    db: sqlite3.Connection, actor: int, scope: str, exporting: bool = False,
+) -> dict[str, Any]:
     if not all(has_category_grant(db, actor, category, op) for category in CATEGORIES for op in OPERATIONS):
+        raise PermissionError
+    if exporting and not has_category_grant(db, actor, "talent_evaluation", "export"):
         raise PermissionError
     current = db.execute(
         "SELECT cycle FROM stage_simulation_rules ORDER BY cutoff DESC, cycle DESC LIMIT 1"
@@ -35,6 +39,8 @@ def institute_portrait(db: sqlite3.Connection, actor: int, scope: str) -> dict[s
             allowed(db, actor, category, op, student["college"], student["major"])
             for category in CATEGORIES for op in OPERATIONS
         ):
+            continue
+        if exporting and not allowed(db, actor, "talent_evaluation", "export", student["college"], student["major"]):
             continue
         try:
             portrait = stage_portrait(db, actor, student["id"], cycle)
