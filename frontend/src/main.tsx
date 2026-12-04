@@ -26,6 +26,7 @@ const ImportWizardPanel = lazy(() => import("./ImportWizardPanel").then((module)
 const KnowledgeBasePanel = lazy(() => import("./KnowledgeBasePanel").then((module) => ({ default: module.KnowledgeBasePanel })));
 const JournalKnowledgePanel = lazy(() => import("./JournalKnowledgePanel").then((module) => ({ default: module.JournalKnowledgePanel })));
 const TriclassModelPanel = lazy(() => import("./TriclassModelPanel").then((module) => ({ default: module.TriclassModelPanel })));
+const StudentProcessInsightsCard = lazy(() => import("./StudentProcessInsightsCard").then((module) => ({ default: module.StudentProcessInsightsCard })));
 const StudentPanel = lazy(() => import("./StudentPanel").then((module) => ({ default: module.StudentPanel })));
 
 type Role =
@@ -503,7 +504,10 @@ function App() {
           ) : page === "reports" ? (
             <ReportsPanel csrf={session.csrf_token} />
           ) : page === "analysis" ? (
-            <AnalysisPanel csrf={session.csrf_token} />
+            <>
+              <StudentProcessInsightsCard mode="process" />
+              <AnalysisPanel csrf={session.csrf_token} />
+            </>
           ) : page === "courses" ? (
             <CoursePanel csrf={session.csrf_token} />
           ) : page === "students" ? (

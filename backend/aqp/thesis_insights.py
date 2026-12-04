@@ -1,0 +1,241 @@
+"""Item 8 (Blind-review -> Mentor Group academic ability & student potential)
+and Item 9 (Multi-source comprehensive thesis quality evaluation with papers, patents, OpenAlex & RAG).
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+
+from aqp.knowledge_base import retrieve_rag_context
+from aqp.model_connection import invoke_model
+from aqp.store import connection
+
+
+def _search_related_literature(title: str, top_k: int = 3) -> list[dict[str, Any]]:
+    try:
+        url = (
+            f"https://api.openalex.org/works?per-page={top_k}&sort=cited_by_count:desc&search="
+            + urllib.parse.quote(title.strip()[:120])
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "AQP-PGS/1.0 (mailto:research@tongji.edu.cn)"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        out = []
+        for w in (data.get("results") or [])[:top_k]:
+            out.append(
+                {
+                    "title": str(w.get("title") or ""),
+                    "year": w.get("publication_year"),
+                    "cited_by_count": int(w.get("cited_by_count", 0)),
+                    "source": "OpenAlex",
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def register_thesis_insights(
+    app: FastAPI,
+    path: Path,
+    current: Callable[[sqlite3.Connection, Request], tuple[sqlite3.Row, str]],
+) -> None:
+    @app.get("/api/thesis-insights/mentor-groups")
+    def mentor_group_blind_ability(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            current(db, request)
+            groups = {
+                int(r["id"]): dict(r)
+                for r in db.execute("SELECT id, group_number, name, college, major FROM research_groups")
+            }
+            group_scores = {
+                int(r["group_id"]): float(r["score"])
+                for r in db.execute(
+                    "SELECT group_id, AVG(score) AS score FROM stage_simulation_group_scores GROUP BY group_id"
+                )
+            }
+            # Latest blind review per student
+            rev_rows = db.execute(
+                """SELECT p.student_id, r.overall_score
+                   FROM paper_thesis_reviews r
+                   JOIN paper_versions pv ON pv.id = r.version_id
+                   JOIN papers p ON p.id = pv.paper_id
+                   WHERE r.status = 'succeeded' AND r.overall_score IS NOT NULL
+                   ORDER BY r.id DESC"""
+            ).fetchall()
+            student_blind: dict[int, float] = {}
+            for r in rev_rows:
+                sid = int(r["student_id"])
+                if sid not in student_blind:
+                    student_blind[sid] = float(r["overall_score"])
+
+            rel_rows = db.execute(
+                """SELECT r.group_id, s.id AS student_id, s.name, s.student_number, s.level
+                   FROM mentor_group_relations r
+                   JOIN students s ON s.id = r.student_id"""
+            ).fetchall()
+            group_students: dict[int, list[dict[str, Any]]] = defaultdict(list)
+            seen_pair: set[tuple[int, int]] = set()
+            for row in rel_rows:
+                gid, sid = int(row["group_id"]), int(row["student_id"])
+                if (gid, sid) in seen_pair:
+                    continue
+                seen_pair.add((gid, sid))
+                group_students[gid].append(
+                    {
+                        "student_id": sid,
+                        "name": row["name"],
+                        "student_number": row["student_number"],
+                        "level": row["level"],
+                        "blind_score": student_blind.get(sid),
+                    }
+                )
+
+            ranked = []
+            for gid, g in groups.items():
+                stus = group_students.get(gid, [])
+                scores = [s["blind_score"] for s in stus if s["blind_score"] is not None]
+                mean_blind = round(sum(scores) / len(scores), 1) if scores else None
+                exc_rate = round(sum(1 for x in scores if x >= 85) / len(scores) * 100, 1) if scores else None
+                base_group_score = group_scores.get(gid, 80.0)
+                ability_index = round(
+                    (0.65 * mean_blind + 0.35 * base_group_score) if mean_blind is not None else base_group_score,
+                    1,
+                )
+                potential_tag = (
+                    "高发展潜力导师组" if ability_index >= 86 else "稳健发展导师组" if ability_index >= 78 else "需重点帮扶导师组"
+                )
+                ranked.append(
+                    {
+                        "group_id": gid,
+                        "group_number": g["group_number"],
+                        "group_name": g["name"],
+                        "college": g["college"],
+                        "major": g["major"],
+                        "student_count": len(stus),
+                        "reviewed_count": len(scores),
+                        "mean_blind_score": mean_blind,
+                        "excellent_rate": exc_rate,
+                        "ability_index": ability_index,
+                        "potential_tag": potential_tag,
+                        "students": stus,
+                    }
+                )
+            ranked.sort(key=lambda item: float(item["ability_index"]), reverse=True)
+            for idx, item in enumerate(ranked, 1):
+                item["rank"] = idx
+            return {"items": ranked, "total": len(ranked)}
+
+    @app.post("/api/thesis-insights/comprehensive-review/{version_id}")
+    def comprehensive_thesis_review(version_id: int, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            current(db, request)
+            pv = db.execute(
+                """SELECT pv.id, pv.version, p.student_id, p.title, s.name AS student_name, s.major, s.level
+                   FROM paper_versions pv
+                   JOIN papers p ON p.id = pv.paper_id
+                   LEFT JOIN students s ON s.id = p.student_id
+                   WHERE pv.id = ?""",
+                (version_id,),
+            ).fetchone()
+            if pv is None:
+                raise HTTPException(404, "未找到该学位论文版本")
+            sid = int(pv["student_id"])
+            title = str(pv["title"] or "")
+
+            # Student's published papers & citations
+            pub_rows = db.execute(
+                """SELECT o.id, o.payload,
+                          (SELECT count FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS cites
+                   FROM research_outputs o
+                   JOIN research_output_participants rp ON rp.output_id = o.id
+                   WHERE o.active = 1 AND rp.student_id = ?""",
+                (sid,),
+            ).fetchall()
+            student_papers = []
+            for r in pub_rows:
+                pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+                student_papers.append(
+                    {
+                        "title": pl.get("title") or pl.get("题名") or "",
+                        "journal": pl.get("journal") or pl.get("期刊") or "",
+                        "year": pl.get("year") or pl.get("年度") or "",
+                        "citations": r["cites"],
+                    }
+                )
+
+            # Student's patents
+            pat_rows = db.execute(
+                """SELECT o.payload FROM patents_outputs o
+                   JOIN patents_output_participants rp ON rp.output_id = o.id
+                   WHERE o.active = 1 AND rp.student_id = ?""",
+                (sid,),
+            ).fetchall()
+            student_patents = [
+                (json.loads(r["payload"]) if isinstance(r["payload"], str) else {}).get("title") or "已登记专利"
+                for r in pat_rows
+            ]
+
+            # Latest blind review
+            rev = db.execute(
+                "SELECT overall_score, summary FROM paper_thesis_reviews WHERE version_id=? ORDER BY id DESC LIMIT 1",
+                (version_id,),
+            ).fetchone()
+            blind_summary = {"overall_score": rev["overall_score"], "summary": rev["summary"]} if rev else None
+
+            rag_hits = retrieve_rag_context(db, f"{pv['level'] or ''} 学位论文 科学问题 创新点 撰写质量 盲审", top_k=3)
+
+        related_lit = _search_related_literature(title, top_k=3)
+        prompt = (
+            "你是高校学位评定委员会资深评审专家。请综合该生的学位论文题名与盲审概况、在读期间已发表论文与专利成果、OpenAlex 同主题高引文献以及知识库 RAG 评审标准，"
+            "从「科学问题」「创新点」「撰写质量」「成果支撑度」四个维度给出综合质量评价。\n"
+            "请只返回 JSON 对象：{\"overall_score\": 0-100数字, \"verdict\": \"优秀学位论文潜力|良好·同意答辩|合格·修改后答辩|需大修重审\", "
+            "\"summary\": \"3-4句综合评语\", \"dimensions\": ["
+            "{\"name\": \"科学问题\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"创新点\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"撰写质量\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"成果支撑度\", \"score\": 0-100, \"comment\": \"...\"}"
+            "]}\n"
+            + "输入事实："
+            + json.dumps(
+                {
+                    "thesis_title": title,
+                    "level": pv["level"],
+                    "major": pv["major"],
+                    "blind_review": blind_summary,
+                    "published_papers": student_papers,
+                    "patents": student_patents,
+                    "related_literature_openalex": related_lit,
+                    "rag_standards": [{"title": h["doc_title"], "content": h["content"]} for h in rag_hits],
+                },
+                ensure_ascii=False,
+            )
+        )
+        raw = invoke_model(path, "review", prompt)
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = {
+                "overall_score": blind_summary["overall_score"] if blind_summary else 82,
+                "verdict": "良好·同意答辩",
+                "summary": raw[:360],
+                "dimensions": [],
+            }
+        return {
+            "version_id": version_id,
+            "title": title,
+            "student_name": pv["student_name"],
+            "published_papers": student_papers,
+            "patents": student_patents,
+            "related_literature": related_lit,
+            "rag_standards": [{"title": h["doc_title"], "content": h["content"]} for h in rag_hits],
+            "evaluation": parsed,
+        }

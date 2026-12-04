@@ -187,12 +187,16 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     from aqp.journal_knowledge import register_journal_knowledge
     from aqp.knowledge_base import register_knowledge_base
     from aqp.triclass_model import register_triclass_model
+    from aqp.thesis_insights import register_thesis_insights
+    from aqp.student_process_insights import register_student_process_insights
 
     register_data_quality(app, path, current)
     register_import_wizard(app, path, current)
     register_knowledge_base(app, path, current)
     register_journal_knowledge(app, path, current)
     register_triclass_model(app, path, current)
+    register_thesis_insights(app, path, current)
+    register_student_process_insights(app, path, current)
     student_report, college_report = register_reports(app, path, current, snapshot_loader)
     from aqp.candidates import register_candidates
 

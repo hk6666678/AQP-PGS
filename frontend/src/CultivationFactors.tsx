@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { StudentProcessInsightsCard } from "./StudentProcessInsightsCard";
 import { CollegeSelect } from "./CollegeSelect";
 
 type Result = {
@@ -227,6 +228,7 @@ export function CultivationFactors() {
           </details>
         </>
       )}
+      <StudentProcessInsightsCard mode="attribution" />
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CandidatePanel } from "./CandidatePanel";
 import { ComparisonPanel } from "./ComparisonPanel";
+import { ComprehensiveThesisEvalCard, MentorGroupBlindAbilityCard } from "./ThesisInsightsCards";
 
 type PaperOption = {
   id: number;
@@ -417,6 +418,8 @@ function ThesisBlindReviewWorkbench({
             : "当前授权范围内没有可评阅的学位论文，或账号缺少学位论文查看权限。"}
         </p>
       )}
+      <ComprehensiveThesisEvalCard paperId={paperId} csrf={csrf} />
+      <MentorGroupBlindAbilityCard />
     </section>
   );
 }
