@@ -23,6 +23,8 @@ const CoursePanel = lazy(() => import("./CoursePanel").then((module) => ({ defau
 const ResolutionPanel = lazy(() => import("./ResolutionPanel").then((module) => ({ default: module.ResolutionPanel })));
 const DataQualityPanel = lazy(() => import("./DataQualityPanel").then((module) => ({ default: module.DataQualityPanel })));
 const ImportWizardPanel = lazy(() => import("./ImportWizardPanel").then((module) => ({ default: module.ImportWizardPanel })));
+const KnowledgeBasePanel = lazy(() => import("./KnowledgeBasePanel").then((module) => ({ default: module.KnowledgeBasePanel })));
+const JournalKnowledgePanel = lazy(() => import("./JournalKnowledgePanel").then((module) => ({ default: module.JournalKnowledgePanel })));
 const StudentPanel = lazy(() => import("./StudentPanel").then((module) => ({ default: module.StudentPanel })));
 
 type Role =
@@ -363,6 +365,8 @@ function App() {
                       ]
                     : []),
                   ["rules", "业务规则管理"],
+                  ["knowledge_base", "评价知识库（RAG）"],
+                  ["journal_knowledge", "期刊知识库与引用量"],
                 ],
               },
             ] as { label: string; items: string[][] }[]).map((group) => (
@@ -454,6 +458,8 @@ function App() {
               }}
             />
           )}
+          {page === "knowledge_base" && <KnowledgeBasePanel csrf={session.csrf_token} />}
+          {page === "journal_knowledge" && <JournalKnowledgePanel csrf={session.csrf_token} />}
           {page === "maintenance" && <DataQualityPanel />}
           {page === "maintenance" && (
             <ResolutionPanel csrf={session.csrf_token} />

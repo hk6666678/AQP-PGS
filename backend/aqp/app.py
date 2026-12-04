@@ -184,9 +184,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     register_mentor_research(app, path, current)
     from aqp.data_quality import register_data_quality
     from aqp.import_wizard import register_import_wizard
+    from aqp.journal_knowledge import register_journal_knowledge
+    from aqp.knowledge_base import register_knowledge_base
 
     register_data_quality(app, path, current)
     register_import_wizard(app, path, current)
+    register_knowledge_base(app, path, current)
+    register_journal_knowledge(app, path, current)
     student_report, college_report = register_reports(app, path, current, snapshot_loader)
     from aqp.candidates import register_candidates
 

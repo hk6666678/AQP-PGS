@@ -472,9 +472,30 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 raise HTTPException(404, "暂无阶段试算")
             snapshot = comparison_snapshot(result)
             facts, context_hash = build_review_facts(db, actor["id"], student_id, result, snapshot)
+            from aqp.knowledge_base import retrieve_rag_context
+
+            rag_query = f"{result['stage']} {score_tier(result['total']) or ''} {snapshot['comparison']['status']} 导师指导 预警 拔尖"
+            rag_hits = retrieve_rag_context(db, rag_query, top_k=3)
+            facts["rag_knowledge"] = [
+                {
+                    "ref": f"K{idx + 1}",
+                    "title": h["doc_title"],
+                    "category": h["category"],
+                    "content": h["content"],
+                }
+                for idx, h in enumerate(rag_hits)
+            ]
             cfg, _ = config_from(db)
             model_name = cfg.model or "default"
             evidence_index = _build_evidence_index(facts)
+            for item in facts["rag_knowledge"]:
+                evidence_index[item["ref"]] = {
+                    "ref": item["ref"],
+                    "kind": f"知识库 RAG（{item['category']}）",
+                    "title": item["title"],
+                    "score": None,
+                    "detail": item["content"],
+                }
             if not force:
                 cached = db.execute(
                     """SELECT explanation, created_at, model FROM stage_explanations

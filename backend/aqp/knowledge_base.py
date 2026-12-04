@@ -1,0 +1,171 @@
+"""Lightweight evaluation knowledge base and RAG retrieval engine (SQLite + pure Python)."""
+from __future__ import annotations
+
+import io
+import re
+import sqlite3
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+
+from aqp.store import audit, connection
+
+
+def _tokenize(text: str) -> set[str]:
+    cleaned = re.sub(r"\s+", "", text.lower())
+    tokens: set[str] = set()
+    # English/numeric words
+    for w in re.findall(r"[a-z0-9_]+", cleaned):
+        if len(w) >= 2:
+            tokens.add(w)
+    # Chinese character bigrams + trigrams
+    zh_runs = re.findall(r"[\u4e00-\u9fff]+", cleaned)
+    for run in zh_runs:
+        if len(run) == 1:
+            tokens.add(run)
+        for i in range(len(run) - 1):
+            tokens.add(run[i : i + 2])
+        for i in range(len(run) - 2):
+            tokens.add(run[i : i + 3])
+    return tokens
+
+
+def _chunk_text(text: str, max_len: int = 380) -> list[str]:
+    paras = [p.strip() for p in re.split(r"\n{2,}|\r\n\r\n", text) if p.strip()]
+    chunks: list[str] = []
+    buf = ""
+    for p in paras:
+        if len(buf) + len(p) + 1 <= max_len:
+            buf = f"{buf}\n{p}".strip() if buf else p
+        else:
+            if buf:
+                chunks.append(buf)
+            if len(p) <= max_len:
+                buf = p
+            else:
+                for start in range(0, len(p), max_len - 40):
+                    part = p[start : start + max_len].strip()
+                    if part:
+                        chunks.append(part)
+                buf = ""
+    if buf:
+        chunks.append(buf)
+    return chunks or ([text.strip()] if text.strip() else [])
+
+
+def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> list[dict[str, Any]]:
+    q_tokens = _tokenize(query)
+    if not q_tokens:
+        return []
+    rows = db.execute(
+        """SELECT c.id, c.doc_id, c.chunk_index, c.content, d.title AS doc_title, d.category, d.source
+           FROM knowledge_chunks c
+           JOIN knowledge_documents d ON d.id = c.doc_id"""
+    ).fetchall()
+    scored: list[dict[str, Any]] = []
+    for r in rows:
+        c_tokens = _tokenize(str(r["content"]) + " " + str(r["doc_title"]))
+        overlap = len(q_tokens & c_tokens)
+        if overlap == 0:
+            continue
+        score = overlap / (len(q_tokens) ** 0.5 * max(len(c_tokens), 1) ** 0.25)
+        scored.append(
+            {
+                "chunk_id": int(r["id"]),
+                "doc_id": int(r["doc_id"]),
+                "doc_title": str(r["doc_title"]),
+                "category": str(r["category"]),
+                "source": str(r["source"]),
+                "chunk_index": int(r["chunk_index"]),
+                "score": round(score, 3),
+                "content": str(r["content"]),
+            }
+        )
+    scored.sort(key=lambda item: float(item["score"]), reverse=True)
+    return scored[: max(1, min(top_k, 10))]
+
+
+def _extract_upload_text(filename: str, raw: bytes) -> str:
+    lower = (filename or "").lower()
+    if lower.endswith(".docx"):
+        doc = Document(io.BytesIO(raw))
+        return "\n\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def register_knowledge_base(
+    app: FastAPI,
+    path: Path,
+    current: Callable[[sqlite3.Connection, Request], tuple[sqlite3.Row, str]],
+) -> None:
+    @app.get("/api/knowledge/documents")
+    def list_documents(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            current(db, request)
+            docs = [
+                dict(r)
+                for r in db.execute(
+                    "SELECT id, title, category, source, file_name, chunk_count, created_at FROM knowledge_documents ORDER BY id DESC"
+                )
+            ]
+            total_chunks = int(db.execute("SELECT COUNT(*) FROM knowledge_chunks").fetchone()[0])
+            return {"items": docs, "total_documents": len(docs), "total_chunks": total_chunks}
+
+    @app.post("/api/knowledge/documents", status_code=201)
+    async def create_document(
+        request: Request,
+        title: str = Form(...),
+        category: str = Form("评审标准"),
+        source: str = Form("学院 / 研究生院文档"),
+        content: str = Form(""),
+        file: UploadFile | None = File(None),
+    ) -> dict[str, Any]:
+        file_name = ""
+        text = content.strip()
+        if file is not None and file.filename:
+            file_name = file.filename
+            raw = await file.read()
+            text = _extract_upload_text(file_name, raw).strip()
+        if not text:
+            raise HTTPException(400, "请粘贴知识文档正文或上传 .txt / .md / .docx 文件")
+        chunks = _chunk_text(text)
+        now = int(time.time())
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            try:
+                cur = db.execute(
+                    """INSERT INTO knowledge_documents (title, category, source, file_name, chunk_count, created_by, created_at)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (title.strip(), category.strip(), source.strip(), file_name, len(chunks), actor["id"], now),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "同名知识文档已存在，请更换标题或先删除旧文档")
+            doc_id = int(cur.lastrowid)
+            for idx, ch in enumerate(chunks):
+                db.execute(
+                    "INSERT INTO knowledge_chunks (doc_id, chunk_index, content, created_at) VALUES (?,?,?,?)",
+                    (doc_id, idx, ch, now),
+                )
+            audit(db, actor["id"], "knowledge.create", f"doc={doc_id},chunks={len(chunks)}")
+            db.commit()
+            return {"id": doc_id, "title": title.strip(), "chunk_count": len(chunks)}
+
+    @app.delete("/api/knowledge/documents/{doc_id}", status_code=204)
+    def delete_document(doc_id: int, request: Request) -> None:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            db.execute("DELETE FROM knowledge_chunks WHERE doc_id=?", (doc_id,))
+            db.execute("DELETE FROM knowledge_documents WHERE id=?", (doc_id,))
+            audit(db, actor["id"], "knowledge.delete", str(doc_id))
+            db.commit()
+
+    @app.get("/api/knowledge/search")
+    def search_knowledge(request: Request, q: str = "", top_k: int = 5) -> dict[str, Any]:
+        with connection(path) as db:
+            current(db, request)
+            hits = retrieve_rag_context(db, q, top_k=top_k)
+            return {"query": q, "items": hits, "total": len(hits)}

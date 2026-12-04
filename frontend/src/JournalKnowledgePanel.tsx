@@ -1,0 +1,241 @@
+import { useEffect, useState, type FormEvent } from "react";
+
+type JournalItem = {
+  id: number;
+  name: string;
+  issn: string;
+  discipline: string;
+  cas_quartile: string;
+  ccf_rank: string;
+  impact_factor: number | null;
+  importance_points: number;
+  catalogue: string;
+};
+
+type PaperCitationItem = {
+  id: number;
+  business_key: string;
+  title: string;
+  journal: string;
+  year: string;
+  doi: string;
+  citation_count: number | null;
+  citation_source: string | null;
+  citation_date: string | null;
+};
+
+export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
+  const [tab, setTab] = useState<"journals" | "citations">("journals");
+  const [journals, setJournals] = useState<JournalItem[]>([]);
+  const [papers, setPapers] = useState<PaperCitationItem[]>([]);
+  const [query, setQuery] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  async function loadJournals(q = query) {
+    const res = await fetch(`/api/journal-knowledge?q=${encodeURIComponent(q)}`);
+    if (res.ok) {
+      const data = await res.json();
+      setJournals(data.items ?? []);
+    }
+  }
+
+  async function loadPapers() {
+    const res = await fetch("/api/journal-knowledge/citations/papers");
+    if (res.ok) {
+      const data = await res.json();
+      setPapers(data.items ?? []);
+    }
+  }
+
+  useEffect(() => {
+    void loadJournals("");
+    void loadPapers();
+  }, []);
+
+  async function saveJournal(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    setError("");
+    setNotice("");
+    const impRaw = String(fd.get("impact_factor") ?? "").trim();
+    const res = await fetch("/api/journal-knowledge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify({
+        name: String(fd.get("name") ?? "").trim(),
+        issn: String(fd.get("issn") ?? "").trim(),
+        discipline: String(fd.get("discipline") ?? "").trim() || "管理科学与工程 / 交叉学科",
+        cas_quartile: String(fd.get("cas_quartile") ?? "").trim(),
+        ccf_rank: String(fd.get("ccf_rank") ?? "").trim(),
+        impact_factor: impRaw ? Number(impRaw) : null,
+        importance_points: Number(fd.get("importance_points") ?? 50),
+        catalogue: String(fd.get("catalogue") ?? "").trim(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(typeof data.detail === "string" ? data.detail : "保存失败");
+      return;
+    }
+    setNotice(`已保存期刊「${data.name}」`);
+    e.currentTarget.reset();
+    await loadJournals();
+  }
+
+  async function fetchCitation(paper: PaperCitationItem) {
+    setBusyId(paper.id);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/journal-knowledge/citations/fetch/${paper.id}`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "检索失败");
+      setNotice(`「${paper.title}」检索成功：引用量 ${data.cited_by_count} 次（来源：${data.source}）`);
+      await loadPapers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "检索失败");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="card cockpit-stage-enter" aria-label="期刊重要性知识库与论文引用量检索">
+      <div className="sr-card-head">
+        <div>
+          <h3>期刊重要性知识库与论文引用量检索</h3>
+          <p className="sr-muted-note">
+            维护中科院分区 / CCF / 影响因子与重要度分值，并支持通过 OpenAlex / Crossref 一键检索已发表论文引用量。
+          </p>
+        </div>
+        <div className="cockpit-tabs">
+          <button
+            type="button"
+            className={`cockpit-tab${tab === "journals" ? " is-active" : ""}`}
+            onClick={() => setTab("journals")}
+          >
+            期刊重要性知识库（{journals.length}）
+          </button>
+          <button
+            type="button"
+            className={`cockpit-tab${tab === "citations" ? " is-active" : ""}`}
+            onClick={() => setTab("citations")}
+          >
+            发表论文引用量检索（{papers.length}）
+          </button>
+        </div>
+      </div>
+
+      {notice && <div className="iw-result-box">{notice}</div>}
+      {error && <p role="alert">{error}</p>}
+
+      {tab === "journals" && (
+        <div>
+          <form
+            className="iw-upload-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadJournals(query);
+            }}
+          >
+            <input
+              type="search"
+              placeholder="搜索期刊名 / ISSN / 目录级别…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button type="submit">检索期刊</button>
+          </form>
+
+          <details className="sr-details" style={{ marginBottom: 14 }}>
+            <summary>新增或更新期刊条目</summary>
+            <form onSubmit={(e) => void saveJournal(e)} style={{ marginTop: 10 }}>
+              <div className="sr-two-col">
+                <label>期刊名称<input name="name" required placeholder="例如：Nature / 管理世界" /></label>
+                <label>ISSN<input name="issn" placeholder="例如：0028-0836" /></label>
+                <label>中科院分区<input name="cas_quartile" placeholder="例如：一区 Top" /></label>
+                <label>CCF 分级<input name="ccf_rank" placeholder="例如：CCF-A" /></label>
+                <label>影响因子<input name="impact_factor" type="number" step="0.1" placeholder="例如：12.5" /></label>
+                <label>重要度分值<input name="importance_points" type="number" step="0.5" defaultValue="80" required /></label>
+              </div>
+              <label>目录标签<input name="catalogue" placeholder="例如：国际顶刊 / 中文核心A类" /></label>
+              <button type="submit">保存期刊</button>
+            </form>
+          </details>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>期刊名称</th>
+                  <th>ISSN</th>
+                  <th>目录级别</th>
+                  <th>中科院 / CCF</th>
+                  <th>影响因子</th>
+                  <th>重要度分值</th>
+                </tr>
+              </thead>
+              <tbody>
+                {journals.map((j) => (
+                  <tr key={j.id}>
+                    <td><strong>{j.name}</strong></td>
+                    <td className="sr-num">{j.issn || "—"}</td>
+                    <td>{j.catalogue || "—"}</td>
+                    <td>{[j.cas_quartile, j.ccf_rank].filter(Boolean).join(" / ") || "—"}</td>
+                    <td className="sr-num">{j.impact_factor != null ? j.impact_factor : "—"}</td>
+                    <td className="sr-num"><strong>{j.importance_points}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "citations" && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>论文题名</th>
+                <th>期刊 / 年度</th>
+                <th>当前引用量</th>
+                <th>检索来源 / 日期</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {papers.map((p) => (
+                <tr key={p.id}>
+                  <td><strong>{p.title}</strong></td>
+                  <td>{[p.journal, p.year].filter(Boolean).join(" · ") || "—"}</td>
+                  <td className="sr-num">
+                    <strong>{p.citation_count != null ? `${p.citation_count} 次` : "未检索"}</strong>
+                  </td>
+                  <td>
+                    {p.citation_source ? `${p.citation_source} (${p.citation_date ?? ""})` : "—"}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="sr-clear-filter"
+                      disabled={busyId === p.id}
+                      onClick={() => void fetchCitation(p)}
+                    >
+                      {busyId === p.id ? "检索中…" : "一键检索引用量"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

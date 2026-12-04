@@ -345,7 +345,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         <div className="diagnosis-grid" role="list" aria-label="培养诊断维度卡片">
           {parsedDiagnosis.sections.map(({ spec, body }) => {
             const evMap = entry?.evidenceIndex ?? {};
-            const parts = body.split(/(\b(?:M|R|T)\d+\b)/g);
+            const parts = body.split(/(\b(?:M|R|T|K)\d+\b)/g);
             return (
               <article
                 key={spec.key}
