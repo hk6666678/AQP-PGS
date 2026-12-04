@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.candidate_warning import _course_mean_score
+from aqp.exports import table_excel_report
 from aqp.knowledge_base import retrieve_rag_context
 from aqp.model_connection import invoke_model
 from aqp.stage_scoring import stage_portrait
@@ -331,12 +334,86 @@ def register_triclass_model(
         except Exception:
             parsed = {"label": target["rule_label"], "confidence": "中", "reason": raw[:240]}
         label = parsed.get("label") if parsed.get("label") in CLASS_LABELS else target["rule_label"]
+        confidence = str(parsed.get("confidence", "中"))
+        reason = str(parsed.get("reason", ""))
+        now = int(time.time())
+        with connection(path) as db:
+            db.execute(
+                """INSERT INTO triclass_llm_results
+                   (student_id, rule_label, llm_label, confidence, reason, rag_refs_json, updated_at)
+                   VALUES (?,?,?,?,?,?,?)
+                   ON CONFLICT(student_id) DO UPDATE SET
+                     rule_label=excluded.rule_label, llm_label=excluded.llm_label,
+                     confidence=excluded.confidence, reason=excluded.reason,
+                     rag_refs_json=excluded.rag_refs_json, updated_at=excluded.updated_at""",
+                (student_id, target["rule_label"], label, confidence, reason, json.dumps(rag_payload, ensure_ascii=False), now),
+            )
+            db.commit()
         return {
             "student_id": student_id,
             "name": target["name"],
             "rule_label": target["rule_label"],
             "llm_label": label,
-            "confidence": parsed.get("confidence", "中"),
-            "reason": parsed.get("reason", ""),
+            "confidence": confidence,
+            "reason": reason,
             "rag_refs": rag_payload,
         }
+
+    @app.get("/api/triclass/llm-results")
+    def list_llm_results(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            current(db, request)
+            rows = db.execute(
+                "SELECT student_id, rule_label, llm_label, confidence, reason, rag_refs_json FROM triclass_llm_results"
+            ).fetchall()
+            items = {}
+            for r in rows:
+                items[int(r["student_id"])] = {
+                    "student_id": int(r["student_id"]),
+                    "rule_label": r["rule_label"],
+                    "llm_label": r["llm_label"],
+                    "confidence": r["confidence"],
+                    "reason": r["reason"],
+                    "rag_refs": json.loads(r["rag_refs_json"] or "[]"),
+                }
+            return {"items": items}
+
+    @app.get("/api/triclass/export.xlsx")
+    def export_triclass_excel(request: Request) -> Response:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            cohort = _extract_cohort(db, actor["id"])
+            llm_rows = {
+                int(r["student_id"]): dict(r)
+                for r in db.execute("SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results")
+            }
+        X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
+        y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
+        predict, _ = _train_softmax(X, y, 42)
+        preds = predict(X).argmax(axis=1) if len(cohort) else []
+        rows = []
+        for i, c in enumerate(cohort):
+            m_label = CLASS_LABELS[int(preds[i])] if len(preds) else "—"
+            llm = llm_rows.get(c["student_id"])
+            l_label = llm["llm_label"] if llm else "未运行"
+            diff = "存在分歧" if (m_label != c["rule_label"] or (llm and l_label != c["rule_label"])) else "一致"
+            rows.append(
+                [
+                    c["name"],
+                    c["student_number"],
+                    c["major"],
+                    c["stage"],
+                    c["total"] if c["total"] is not None else "暂缓",
+                    c["rule_label"],
+                    m_label,
+                    l_label,
+                    diff,
+                    llm["reason"] if llm else "",
+                ]
+            )
+        return table_excel_report(
+            "三分类三方比对表",
+            ["姓名", "学号", "专业", "培养阶段", "综合分", "规则分档", "自训练小模型", "大模型RAG识别", "一致性", "大模型RAG依据"],
+            rows,
+            "triclass_comparison.xlsx",
+        )

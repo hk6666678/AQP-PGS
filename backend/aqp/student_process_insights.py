@@ -88,14 +88,7 @@ def register_student_process_insights(
                 )
 
             # Research outputs
-            pub_cnt = int(
-                db.execute(
-                    """SELECT COUNT(*) FROM research_outputs o
-                       JOIN research_output_participants rp ON rp.output_id = o.id
-                       WHERE o.active=1 AND rp.student_id=?""",
-                    (student_id,),
-                ).fetchone()[0]
-            )
+            pub_cnt = len(portrait.get("research_scores", []))
             if pub_cnt > 0:
                 timeline.append(
                     {

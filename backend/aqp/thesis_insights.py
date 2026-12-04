@@ -64,10 +64,9 @@ def register_thesis_insights(
             }
             # Latest blind review per student
             rev_rows = db.execute(
-                """SELECT p.student_id, r.overall_score
+                """SELECT pv.student_id, r.overall_score
                    FROM paper_thesis_reviews r
                    JOIN paper_versions pv ON pv.id = r.version_id
-                   JOIN papers p ON p.id = pv.paper_id
                    WHERE r.status = 'succeeded' AND r.overall_score IS NOT NULL
                    ORDER BY r.id DESC"""
             ).fetchall()
@@ -139,10 +138,9 @@ def register_thesis_insights(
         with connection(path) as db:
             current(db, request)
             pv = db.execute(
-                """SELECT pv.id, pv.version, p.student_id, p.title, s.name AS student_name, s.major, s.level
+                """SELECT pv.id, pv.version, pv.student_id, pv.title, s.name AS student_name, s.major, s.level
                    FROM paper_versions pv
-                   JOIN papers p ON p.id = pv.paper_id
-                   LEFT JOIN students s ON s.id = p.student_id
+                   LEFT JOIN students s ON s.id = pv.student_id
                    WHERE pv.id = ?""",
                 (version_id,),
             ).fetchone()
@@ -151,38 +149,13 @@ def register_thesis_insights(
             sid = int(pv["student_id"])
             title = str(pv["title"] or "")
 
-            # Student's published papers & citations
-            pub_rows = db.execute(
-                """SELECT o.id, o.payload,
-                          (SELECT count FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS cites
-                   FROM research_outputs o
-                   JOIN research_output_participants rp ON rp.output_id = o.id
-                   WHERE o.active = 1 AND rp.student_id = ?""",
-                (sid,),
-            ).fetchall()
-            student_papers = []
-            for r in pub_rows:
-                pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
-                student_papers.append(
-                    {
-                        "title": pl.get("title") or pl.get("题名") or "",
-                        "journal": pl.get("journal") or pl.get("期刊") or "",
-                        "year": pl.get("year") or pl.get("年度") or "",
-                        "citations": r["cites"],
-                    }
-                )
-
-            # Student's patents
-            pat_rows = db.execute(
-                """SELECT o.payload FROM patents_outputs o
-                   JOIN patents_output_participants rp ON rp.output_id = o.id
-                   WHERE o.active = 1 AND rp.student_id = ?""",
-                (sid,),
-            ).fetchall()
-            student_patents = [
-                (json.loads(r["payload"]) if isinstance(r["payload"], str) else {}).get("title") or "已登记专利"
-                for r in pat_rows
+            from aqp.stage_scoring import stage_portrait
+            p_data = stage_portrait(db, 2, sid) or {}
+            student_papers = [
+                {"title": r.get("title", ""), "kind": r.get("kind", ""), "role": r.get("role", ""), "points": r.get("personal")}
+                for r in p_data.get("research_scores", [])
             ]
+            student_patents: list[str] = []
 
             # Latest blind review
             rev = db.execute(

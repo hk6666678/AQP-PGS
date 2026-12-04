@@ -60,6 +60,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   const [result, setResult] = useState<TrainResult | null>(null);
   const [customPrompt, setCustomPrompt] = useState("严格结合知识库标准，对科研突出但总分接近边界的学生给出重点复核建议。");
   const [llmMap, setLlmMap] = useState<Record<number, LlmResult>>({});
+  const [activeRag, setActiveRag] = useState<{ ref: string; title: string; content: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [llmBusyId, setLlmBusyId] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -85,6 +86,13 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
 
   useEffect(() => {
     void runTrain("softmax_logistic", 0.7);
+    void (async () => {
+      const res = await fetch("/api/triclass/llm-results");
+      if (res.ok) {
+        const data = await res.json();
+        if (data.items) setLlmMap(data.items as Record<number, LlmResult>);
+      }
+    })();
   }, []);
 
   async function runLlmClassify(studentId: number) {
@@ -218,7 +226,21 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
             />
           </div>
 
-          <h4>规则 / 自训练小模型 / 大模型 RAG 三方并排比对</h4>
+          <div className="sr-card-head">
+            <h4>规则 / 自训练小模型 / 大模型 RAG 三方并排比对</h4>
+            <a className="diagnosis-export-btn" href="/api/triclass/export.xlsx" target="_blank" rel="noreferrer">
+              导出三方比对表（Excel）
+            </a>
+          </div>
+          {activeRag && (
+            <div className="ev-ref-drawer" style={{ marginBottom: 10 }}>
+              <div className="ev-ref-drawer-head">
+                <strong><span className="ev-ref-badge">{activeRag.ref}</span>{activeRag.title}</strong>
+                <button type="button" className="sr-clear-filter" onClick={() => setActiveRag(null)}>关闭</button>
+              </div>
+              <p className="ev-ref-detail">{activeRag.content}</p>
+            </div>
+          )}
           <div className="table-wrap">
             <table>
               <thead>
@@ -257,7 +279,17 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                           <div>
                             <span className={badgeTone(llm.llm_label)}>{llm.llm_label}</span>{" "}
                             <span className="sr-pill">置信度 {llm.confidence}</span>
-                            <div className="sr-muted-note" style={{ maxWidth: 280 }}>{llm.reason}</div>
+                            <div className="sr-muted-note" style={{ maxWidth: 280 }}>
+                              {llm.reason.split(/(\bK\d+\b)/g).map((part, idx) => {
+                                const hit = llm.rag_refs?.find((r) => r.ref === part);
+                                if (!hit) return <span key={idx}>{part}</span>;
+                                return (
+                                  <button key={idx} type="button" className="ev-ref-chip" onClick={() => setActiveRag(hit)}>
+                                    {part}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         ) : (
                           <span className="sr-muted-note">点击右侧触发 RAG 识别</span>

@@ -315,6 +315,15 @@ function App() {
                 ["overview", "Agent 智能问答"],
               ],
             },
+            {
+              label: "数据与知识底座",
+              items: [
+                ["import_wizard", "多表向导式导入"],
+                ...(admin ? [["eval_params", "评价参数设置"]] : []),
+                ["knowledge_base", "评价知识库（RAG）"],
+                ["journal_knowledge", "期刊知识库与引用量"],
+              ],
+            },
           ] as { label: string; items: string[][] }[]).map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
@@ -346,7 +355,6 @@ function App() {
               {
                 label: "数据管理",
                 items: [
-                  ["import_wizard", "多表向导式导入"],
                   ["students", "基础导入与学生档案"],
                   ["courses", "课程导入与待关联"],
                   ["milestones", "选题与中期导入"],
@@ -364,12 +372,9 @@ function App() {
                     ? [
                         ["accounts", "个人账号管理"],
                         ["audit", "审计查询"],
-                        ["eval_params", "评价参数设置"],
                       ]
                     : []),
                   ["rules", "业务规则管理"],
-                  ["knowledge_base", "评价知识库（RAG）"],
-                  ["journal_knowledge", "期刊知识库与引用量"],
                 ],
               },
             ] as { label: string; items: string[][] }[]).map((group) => (
