@@ -123,7 +123,7 @@ def default_runner(config: ModelConfig, text: str) -> str:
                 http_client=client,
                 timeout=config.timeout_seconds,
                 max_completion_tokens=config.max_output_tokens,
-                max_retries=0,
+                max_retries=2,
             )
             output = model.invoke(text, config={"callbacks": []})
             if usage := output.usage_metadata:
