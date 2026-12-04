@@ -366,6 +366,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     result["items"] = snap.get("items", result["items"])
                 result.update(
                     score_tier=score_tier(result["total"]),
+                    mentor_group=_student_mentor_group(db, student_id, result["cycle"]),
                     review_comparison=snapshot["comparison"],
                     review_context=review_context(snapshot),
                     review_can_write=can_write and not restricted,
@@ -1225,3 +1226,55 @@ class ScoreInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     student_id: int = Field(ge=1)
     rule_id: int | None = Field(default=None, ge=1)
+
+
+def _student_mentor_group(db: sqlite3.Connection, student_id: int, cycle: str) -> dict[str, Any] | None:
+    rows = db.execute(
+        """SELECT r.group_id, r.start_date, r.end_date,
+                  g.name AS group_name, g.group_number, g.college AS group_college, g.major AS group_major,
+                  m.name AS mentor_name,
+                  p.title AS mentor_title, p.direction AS mentor_direction
+           FROM mentor_group_relations r
+           LEFT JOIN research_groups g ON g.id = r.group_id
+           LEFT JOIN mentor_directory m ON m.id = r.mentor_id
+           LEFT JOIN mentor_profiles p ON p.mentor_id = r.mentor_id
+           WHERE r.student_id = ?
+           ORDER BY (r.end_date IS NOT NULL), r.start_date DESC, r.id DESC""",
+        (student_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    first = rows[0]
+    score_row = (
+        db.execute(
+            "SELECT score, basis FROM stage_simulation_group_scores WHERE cycle = ? AND group_id = ?",
+            (cycle, first["group_id"]),
+        ).fetchone()
+        if first["group_id"] is not None
+        else None
+    )
+    mentors = []
+    seen: set[str] = set()
+    for row in rows:
+        name = row["mentor_name"]
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        mentors.append(
+            {
+                "name": name,
+                "title": row["mentor_title"],
+                "direction": row["mentor_direction"],
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
+            }
+        )
+    return {
+        "group_name": first["group_name"],
+        "group_number": first["group_number"],
+        "college": first["group_college"],
+        "major": first["group_major"],
+        "score": float(score_row["score"]) if score_row and score_row["score"] is not None else None,
+        "basis": score_row["basis"] if score_row else None,
+        "mentors": mentors,
+    }

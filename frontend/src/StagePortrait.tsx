@@ -3,7 +3,24 @@ import { useEffect, useState } from "react";
 import { StageExpertReview, type StageExpertReviewBlock } from "./StageExpertReview";
 import { ThesisPortraitBlock, ThesisReviewPortrait } from "./ThesisReviewPortrait";
 
+type MentorGroupInfo = {
+  group_name: string | null;
+  group_number: string | null;
+  college: string | null;
+  major: string | null;
+  score: number | null;
+  basis: string | null;
+  mentors: {
+    name: string;
+    title: string | null;
+    direction: string | null;
+    start_date: string | null;
+    end_date: string | null;
+  }[];
+};
+
 type Portrait = ThesisPortraitBlock & CandidateWarningBlock & StageExpertReviewBlock & {
+  mentor_group?: MentorGroupInfo | null;
   research_scores: { kind: string; key: string; title: string; role: string; status: string;
     base: number | null; personal: number | null; basis: string; matches: string[] }[];
   research_score?: number | null;
@@ -247,6 +264,44 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
           </div>
         </div>
       </div>
+
+      {portrait.mentor_group && (
+        <section className="portrait-mentor-card" aria-label="所属导师组">
+          <div className="portrait-mentor-head">
+            <h4>所属导师组</h4>
+            {portrait.mentor_group.score != null && (
+              <span className="sr-pill">导师组实力 {portrait.mentor_group.score} 分</span>
+            )}
+          </div>
+          <div className="portrait-mentor-group-meta">
+            <strong>{portrait.mentor_group.group_name ?? "未命名课题组"}</strong>
+            {portrait.mentor_group.group_number && <span className="sr-pill">{portrait.mentor_group.group_number}</span>}
+            {(portrait.mentor_group.college || portrait.mentor_group.major) && (
+              <span className="portrait-mentor-sub">
+                {[portrait.mentor_group.college, portrait.mentor_group.major].filter(Boolean).join(" · ")}
+              </span>
+            )}
+          </div>
+          {portrait.mentor_group.mentors.length > 0 && (
+            <div className="portrait-mentor-list">
+              {portrait.mentor_group.mentors.map((mentor) => (
+                <div key={mentor.name} className="portrait-mentor-item">
+                  <div className="portrait-mentor-name">
+                    <strong>{mentor.name}</strong>
+                    {mentor.title && <span className="sr-pill">{mentor.title}</span>}
+                  </div>
+                  {mentor.direction && <span className="portrait-mentor-sub">研究方向：{mentor.direction}</span>}
+                  {mentor.start_date && (
+                    <span className="portrait-mentor-sub">
+                      指导周期：{mentor.start_date} 至 {mentor.end_date ?? "今"}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="portrait-section-card">
         <h4>多维权重与分项得分</h4>

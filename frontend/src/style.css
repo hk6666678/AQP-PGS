@@ -2919,3 +2919,59 @@ button.secondary:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Portrait Mentor Group Card */
+.portrait-mentor-card {
+  margin-top: 14px;
+  padding: 16px 18px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+.portrait-mentor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.portrait-mentor-head h4 {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+.portrait-mentor-group-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+.portrait-mentor-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.portrait-mentor-item {
+  padding: 10px 12px;
+  background: #FCFBF8;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.portrait-mentor-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+.portrait-mentor-sub {
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
