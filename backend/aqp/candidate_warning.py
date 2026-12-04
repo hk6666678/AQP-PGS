@@ -1,8 +1,49 @@
 """Candidate recommendations and milestone warnings for simulation portraits."""
+import json
 import sqlite3
 from typing import Any
 
 from aqp.candidate_simulation import evaluate_multifeature_student
+
+
+def _course_mean_score(db: sqlite3.Connection, student_id: int) -> float | None:
+    rows = db.execute(
+        "SELECT payload FROM course_records WHERE student_id=? AND active=1",
+        (student_id,),
+    ).fetchall()
+    scores: list[float] = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
+        except Exception:
+            continue
+        raw = payload.get("score")
+        if raw is None:
+            raw = payload.get("grade")
+        try:
+            if raw is not None:
+                val = float(raw)
+                if 0 <= val <= 100:
+                    scores.append(val)
+        except (TypeError, ValueError):
+            continue
+    return (sum(scores) / len(scores)) if scores else None
+
+
+def _stage_scores(db: sqlite3.Connection, student_id: int, cycle: str) -> tuple[float | None, float | None]:
+    try:
+        row = db.execute(
+            """SELECT research_score, thesis_score FROM stage_simulation_records
+               WHERE student_id=? AND cycle=? LIMIT 1""",
+            (student_id, cycle),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None, None
+    if row is None:
+        return None, None
+    r_sc = float(row["research_score"]) if row["research_score"] is not None else None
+    t_sc = float(row["thesis_score"]) if row["thesis_score"] is not None else None
+    return r_sc, t_sc
 
 
 def candidate_warning_portrait(
@@ -46,14 +87,10 @@ def candidate_warning_portrait(
         progress_score = float(progress["score"])
         evidence = {"recorded_on": progress["recorded_on"], "progress_score": progress_score}
 
-        # 1. Course mean (numeric scores)
-        c_row = db.execute(
-            "SELECT AVG(score_numeric) AS avg_score FROM course_records WHERE student_id=? AND score_numeric IS NOT NULL",
-            (student_id,),
-        ).fetchone()
-        course_mean = float(c_row["avg_score"]) if c_row and c_row["avg_score"] is not None else progress_score
+        course_mean = _course_mean_score(db, student_id)
+        if course_mean is None:
+            course_mean = progress_score
 
-        # 2. On-time rate from warning nodes
         if nodes:
             due_nodes = [n for n in nodes if n["due_on"] <= cutoff]
             on_time_count = sum(1 for n in due_nodes if not n["overdue"])
@@ -61,14 +98,9 @@ def candidate_warning_portrait(
         else:
             on_time_rate = 100.0
 
-        # 3. Research & thesis scores from stage_simulation_inputs (if available)
-        s_row = db.execute(
-            """SELECT research_score, thesis_score FROM stage_simulation_inputs
-               WHERE student_id=? AND cycle=? LIMIT 1""",
-            (student_id, cycle),
-        ).fetchone()
-        research_score = float(s_row["research_score"]) if s_row and s_row["research_score"] is not None else progress_score
-        thesis_score = float(s_row["thesis_score"]) if s_row and s_row["thesis_score"] is not None else progress_score
+        r_sc, t_sc = _stage_scores(db, student_id, cycle)
+        research_score = r_sc if r_sc is not None else progress_score
+        thesis_score = t_sc if t_sc is not None else progress_score
 
         mf = evaluate_multifeature_student(
             {
