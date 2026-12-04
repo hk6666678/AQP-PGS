@@ -423,104 +423,66 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             return {"review_history": review_history(db, student_id, result["cycle"])}
 
     @app.post("/api/students/{student_id}/stage-evaluation/explanation")
-    def explain_stage_review(student_id: int, request: Request) -> dict[str, str]:
+    def explain_stage_review(student_id: int, request: Request, force: bool = False) -> dict[str, Any]:
+        from aqp.model_connection import config_from
+        from aqp.stage_review_facts import build_review_facts
+
         with connection(path) as db:
             actor, _ = current(db, request)
             result, _ = authorized_stage(db, actor["id"], student_id)
             if result is None:
                 raise HTTPException(404, "暂无阶段试算")
             snapshot = comparison_snapshot(result)
+            facts, context_hash = build_review_facts(db, actor["id"], student_id, result, snapshot)
+            cfg, _ = config_from(db)
+            model_name = cfg.model or "default"
+            if not force:
+                cached = db.execute(
+                    """SELECT explanation, created_at, model FROM stage_explanations
+                       WHERE student_id=? AND cycle=? AND context_hash=? AND model=?""",
+                    (student_id, result["cycle"], context_hash, model_name),
+                ).fetchone()
+                if cached is not None:
+                    return {
+                        "review_explanation": str(cached["explanation"]),
+                        "cached": True,
+                        "generated_at": int(cached["created_at"]),
+                        "model": str(cached["model"]),
+                    }
 
-        def status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
-            counts: dict[str, int] = {}
-            for row in rows:
-                status = str(row["status"])
-                counts[status] = counts.get(status, 0) + 1
-            return counts
-
-        papers = [item for item in result["research_scores"] if item["kind"] == "论文"]
-        patents = [item for item in result["research_scores"] if item["kind"] == "专利"]
-        comparison = snapshot["comparison"]
-        facts = {
-            "stage": snapshot["stage"],
-            "cycle": snapshot["cycle"],
-            "cutoff": snapshot["cutoff"],
-            "comparison": {
-                "rule_total": comparison["rule_total"],
-                "rule_tier": comparison["rule_tier"] or "待补材料（暂缓出分）",
-                "rule_threshold": comparison["rule_threshold"],
-                "rule_pass_threshold": comparison["rule_pass_threshold"],
-                "rule_recommended": comparison["rule_recommended"],
-                "candidate_recommended": comparison["candidate_recommended"],
-                "candidate_models": comparison["candidate_models"],
-                "status": comparison["status"],
-                "progress_score": (result["candidate_evidence"] or {}).get("progress_score"),
-            },
-            "items": [
-                {key: item[key] for key in ("name", "score", "weight", "status", "basis")}
-                for item in result["items"]
-            ],
-            "research_score": result["research_score"],
-            "research_confirmed_points": result["research_confirmed_points"],
-            "research_cap": result["research_cap"],
-            "research_restricted": result["research_restricted"],
-            "research_summary": {
-                "paper_count": len(papers),
-                "paper_status_counts": status_counts(papers),
-                "patent_count": len(patents),
-                "patent_status_counts": status_counts(patents),
-            },
-            "journal_scoring": [
-                {
-                    "role": item["role"],
-                    "status": item["status"],
-                    "base": item["base"],
-                    "personal": item["personal"],
-                    **({"matches": item["matches"]} if item.get("matches") else {}),
-                }
-                for item in papers
-            ],
-            "patent_scoring": [
-                {key: item[key] for key in ("role", "status", "base", "personal")}
-                for item in patents
-            ],
-            "thesis_review": {
-                "thesis_status": result["thesis_status"],
-                "thesis_score": result["thesis_score"],
-                "thesis_summary": result["thesis_summary"],
-                "items": [
-                    {key: item[key] for key in ("name", "score", "weight", "status")}
-                    for item in result["thesis_items"]
-                ],
-            },
-            "warning_triggered": result["warning_triggered"],
-            "overdue_nodes": [node["node"] for node in result["warning_nodes"] if node["overdue"]],
-            "warning_nodes": [
-                {key: node[key] for key in ("node", "due_on", "completed_on", "overdue")}
-                for node in result["warning_nodes"]
-            ],
-        }
         explanation = invoke_model(
             path, "review",
-            "你是一位资深研究生院评审专家。系统已完成该生的百分制多维模拟评分，"
-            "请基于下方脱敏事实，为导师和研究生院领导撰写「培养诊断与决策辅助报告」，"
-            "便于直接用于师生谈话或专家复核。\n"
-            "硬性要求：严格输出以下4个自然段，每段独占一行且必须以对应编号和标题原样开头，"
-            "每段约2句，精炼有力，全文总字数控制在280字以内；"
-            "严禁使用 Markdown 星号 **、井号 #、竖线表格 | 或列表符号；"
-            "事实未提供的信息不得编造，原因不明处写「原因待核」；"
-            "权重为0%（本阶段不适用）的维度不视为缺项；口径为模拟试算、供人工复核参考。\n"
-            "1. 综合定档：点明当前培养阶段、综合总分（或暂缓出分）、模拟分档"
-            "（≥90分拔尖学生、60–89分普通学生、<60分预警学生、缺必需材料为待补材料）及整体水平定位。\n"
-            "2. 核心优势：结合四维得分（导师组实力、课程成绩与培养进展、科研成果、学位论文）中表现突出的项目，"
-            "辅以已核定论文/专利或学位论文评阅分项，说明为什么分高（整体偏低时客观指出相对较好维度）。\n"
-            "3. 短板与预警：指出拉低总分的薄弱项、必需材料缺项、待人工匹配/目录待补齐成果、逾期节点，"
-            "并明确说明规则分档与分类模型推荐是否一致或存在分歧。\n"
-            "4. 导师跟进建议：针对该生所属档位给出1–2条具体可落地的培养或复核建议"
-            "（拔尖生如何拔高冲刺、普通生如何补齐短板、预警生如何约谈整改干预、待补材料如何限期催交复核）。\n"
+            "你是一位资深高校研究生院评审专家。系统已完成该生的百分制多维模拟评分并聚合了脱敏档案事实，"
+            "请为导师和研究生院领导撰写一份详实、专业、有据可查的「研究生阶段专家评审意见书」，"
+            "便于直接用于师生深度谈话与专家复核。\n"
+            "硬性格式与真实性要求：\n"
+            "1. 严格输出以下5个自然段，每段独占一行且必须以对应编号和标题原样开头，全文控制在700至900字之间（缺关键材料暂缓出分时可适当精简至450字左右）。\n"
+            "2. 严禁使用 Markdown 星号 **、井号 #、竖线表格 | 或无序列表符号；所有数字、排名、百分位、期刊级别和评语引用必须严格来自下方 JSON 事实，严禁编造或估算（例如只有 cohort_benchmark.available 为 true 时才可引用真实排位与均分）。\n"
+            "3. 导师组实力属于培养平台条件，不可写成学生个人能力；权重为0%（本阶段不适用）的维度不视为缺项；引用开题/中期评语、科研成果或论文分项时自然带出证据编号（如 M1、R1、T1）。\n"
+            "4. 事实未提供的信息写「原因待核」；口径为模拟试算，最终定档由专家人工复核确认。\n\n"
+            "1. 综合定档与同届定位：点明当前培养阶段、截止日、模拟综合总分（或暂缓出分）、四档结论及距上一档线差值（gap_to_top / gap_to_pass），结合 cohort_benchmark 说明该生在同阶段有效样本中的真实排位、均分与中位数对比。\n"
+            "2. 四维得分拆解与贡献：逐一拆解导师组实力、课程成绩与培养进展、科研成果、学位论文四项的得分、权重、加权贡献（weighted_contribution）与拖累分（drag_points），明确指出哪一维拉高最多、哪一维拖累最重，并结合 course_summary 说明课程通过率、均分及挂科情况。\n"
+            "3. 核心优势与代表成果：结合 milestone_comments（如 M1/M2）中的积极评价、research.evidence（如 R1/R2）命中的知名期刊级别与署名折算、以及 thesis_review.items（如 T1–T5）的高分维度，深入剖析该生的核心学术竞争力。\n"
+            "4. 短板风险与分歧核查：指出拉低总分的薄弱维度、课程挂科或评语指出的具体不足、必需材料缺项、待匹配成果与逾期节点（overdue_nodes）；重点核查规则分档与分类模型（决策树/神经网络）推荐是否一致或存在分歧，点明人工复核应优先核验的证据。\n"
+            "5. 分阶段导师指导清单：结合 drag_points 最大的提分杠杆与具体薄弱证据，给出2至3条具体可落地的指导行动（写清针对的短板、建议推进节点、具体交付物与下次复核判断标准），拔尖生侧重冲刺顶刊与拔尖培育，普通生侧重精准补短板，预警生侧重约谈督导与限期整改。\n"
             + json.dumps(facts, ensure_ascii=False),
         )
-        return {"review_explanation": explanation}
+        now = int(time.time())
+        with connection(path) as db:
+            db.execute(
+                """INSERT INTO stage_explanations (student_id, cycle, context_hash, model, explanation, created_at)
+                   VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(student_id, cycle, context_hash, model)
+                   DO UPDATE SET explanation=excluded.explanation, created_at=excluded.created_at""",
+                (student_id, result["cycle"], context_hash, model_name, explanation, now),
+            )
+            db.commit()
+        return {
+            "review_explanation": explanation,
+            "cached": False,
+            "generated_at": now,
+            "model": model_name,
+        }
 
     @app.get("/api/evaluation-rules")
     def listing(request: Request) -> dict[str, Any]:

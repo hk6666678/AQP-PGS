@@ -2561,27 +2561,30 @@ button.secondary:hover:not(:disabled) {
   .cockpit-stage-enter { animation: none; }
 }
 
-/* AI 4-card diagnosis — Claude clay accent */
+/* AI 5-section editorial diagnosis — Claude clay accent */
 .diagnosis-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
   margin-top: 12px;
 }
 .diagnosis-card {
   background: #FCFBF8;
   border: 1px solid var(--hairline);
-  border-top: 2px solid var(--clay);
+  border-left: 3px solid var(--clay);
   border-radius: 10px;
-  padding: 14px 16px;
+  padding: 14px 18px;
 }
-.diagnosis-card-head {
+.diagnosis-card > strong {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+  font-size: 0.93rem;
+  font-weight: 600;
+  color: var(--ink);
 }
-.diagnosis-card-index {
+.diagnosis-card > strong > span {
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--clay-ink);
@@ -2589,14 +2592,25 @@ button.secondary:hover:not(:disabled) {
   padding: 2px 7px;
   border-radius: 999px;
 }
-.diagnosis-card-title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-.diagnosis-card-body {
+.diagnosis-card > p {
   margin: 0;
   color: var(--ink-2);
-  font-size: 0.88rem;
-  line-height: 1.75;
+  font-size: 0.9rem;
+  line-height: 1.8;
+  white-space: pre-line;
+}
+.diagnosis-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.diagnosis-meta-badge {
+  background: var(--clay-wash);
+  color: var(--clay-ink);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 600;
 }

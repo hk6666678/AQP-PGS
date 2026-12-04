@@ -1,35 +1,52 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-const explanationCache = new Map<string, string>();
+type ExplanationEntry = {
+  text: string;
+  cached?: boolean;
+  generatedAt?: string;
+  model?: string;
+};
 
-type DiagnosisSectionKey = "tier" | "strengths" | "risks" | "actions";
+const explanationCache = new Map<string, ExplanationEntry>();
+
+type DiagnosisSectionKey = "tier" | "dimensions" | "strengths" | "risks" | "actions";
 
 type DiagnosisSpec = {
   key: DiagnosisSectionKey;
   index: string;
   title: string;
+  aliases?: readonly string[];
 };
 
 const DIAGNOSIS_SPECS: readonly DiagnosisSpec[] = [
   {
     key: "tier",
     index: "01",
-    title: "综合定档",
+    title: "综合定档与同届定位",
+    aliases: ["综合定档"],
+  },
+  {
+    key: "dimensions",
+    index: "02",
+    title: "四维得分拆解与贡献",
   },
   {
     key: "strengths",
-    index: "02",
-    title: "核心优势",
+    index: "03",
+    title: "核心优势与代表成果",
+    aliases: ["核心优势"],
   },
   {
     key: "risks",
-    index: "03",
-    title: "短板与预警",
+    index: "04",
+    title: "短板风险与分歧核查",
+    aliases: ["短板与预警"],
   },
   {
     key: "actions",
-    index: "04",
-    title: "导师跟进建议",
+    index: "05",
+    title: "分阶段导师指导清单",
+    aliases: ["导师跟进建议"],
   },
 ] as const;
 
@@ -44,7 +61,7 @@ type ParsedDiagnosis = {
 };
 
 const SECTION_HEADING_RE =
-  /(^|[\n。！？；;）)\s])([ \t]*(?:[-•·]\s*)?(?:[1-4]\s*[.、．]\s*|[（(][1-4][)）]\s*)?(综合定档|核心优势|短板与预警|导师跟进建议)[ \t]*[：:][ \t]*)/g;
+  /(^|[\n。！？；;）)\s])([ \t]*(?:[-•·]\s*)?(?:[1-5]\s*[.、．]\s*|[（(][1-5][)）]\s*)?(综合定档与同届定位|四维得分拆解与贡献|核心优势与代表成果|短板风险与分歧核查|分阶段导师指导清单|综合定档|核心优势|短板与预警|导师跟进建议)[ \t]*[：:][ \t]*)/g;
 
 function sanitizeExplanation(raw: string): string {
   return raw
@@ -96,8 +113,9 @@ function parseDiagnosis(raw: string): ParsedDiagnosis | null {
 
   const sections: ParsedDiagnosisSection[] = [];
   for (const spec of DIAGNOSIS_SPECS) {
-    const body = collected.get(spec.title);
-    if (body) sections.push({ spec, body });
+    const names = [spec.title, ...(spec.aliases ?? [])];
+    const parts = names.map(name => collected.get(name)).filter(Boolean) as string[];
+    if (parts.length > 0) sections.push({ spec, body: parts.join("\n") });
   }
 
   if (sections.length < 2) return null;
@@ -150,11 +168,12 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   const cacheKey = `${studentId}:${portrait.review_context}`;
   const activeRequestRef = useRef<AbortController | null>(null);
   const [history, setHistory] = useState(portrait.review_history);
-  const [explanation, setExplanation] = useState(() => explanationCache.get(cacheKey) ?? "");
+  const [entry, setEntry] = useState<ExplanationEntry | null>(() => explanationCache.get(cacheKey) ?? null);
   const [explanationError, setExplanationError] = useState("");
   const [explanationBusy, setExplanationBusy] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
+  const explanation = entry?.text ?? "";
   const comparison = portrait.review_comparison;
   const parsedDiagnosis = explanation ? parseDiagnosis(explanation) : null;
 
@@ -168,7 +187,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       const cached = explanationCache.get(cacheKey);
       if (cached) {
         activeRequestRef.current = null;
-        setExplanation(cached);
+        setEntry(cached);
         setExplanationError("");
         setExplanationBusy(false);
         return;
@@ -179,9 +198,9 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
     const { signal } = controller;
     setExplanationBusy(true);
     setExplanationError("");
-    if (force) setExplanation("");
     try {
-      const response = await fetch(`/api/students/${studentId}/stage-evaluation/explanation`, {
+      const url = `/api/students/${studentId}/stage-evaluation/explanation${force ? "?force=true" : ""}`;
+      const response = await fetch(url, {
         method: "POST",
         headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
         signal,
@@ -190,8 +209,14 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       if (signal.aborted) return;
       if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "模型解释生成失败");
       const text = typeof data.review_explanation === "string" ? data.review_explanation : "";
-      explanationCache.set(cacheKey, text);
-      setExplanation(text);
+      const nextEntry: ExplanationEntry = {
+        text,
+        cached: Boolean(data.cached),
+        generatedAt: typeof data.generated_at === "string" ? data.generated_at : undefined,
+        model: typeof data.model === "string" ? data.model : undefined,
+      };
+      explanationCache.set(cacheKey, nextEntry);
+      setEntry(nextEntry);
     } catch (err) {
       if (signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setExplanationError(err instanceof Error ? err.message : "操作失败");
@@ -204,7 +229,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   }
 
   useEffect(() => {
-    setExplanation(explanationCache.get(cacheKey) ?? "");
+    setEntry(explanationCache.get(cacheKey) ?? null);
     void loadExplanation(false);
     return () => {
       activeRequestRef.current?.abort();
@@ -256,8 +281,15 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
     </p>}
     <div className="diagnosis-header">
       <div className="diagnosis-title-group">
-        <span className="diagnosis-title">AI 培养诊断与决策辅助报告</span>
-        <span className="diagnosis-subtitle">围绕定档、优势、短板预警与跟进建议提炼，供师生谈话与复核参考</span>
+        <span className="diagnosis-title">AI 评审专家详评报告（默认展开）</span>
+        <span className="diagnosis-subtitle">基于同届基准、四维贡献拆解、真实成果与论文评审证据生成，供师生谈话与复核参考</span>
+        {entry && (
+          <span className="diagnosis-meta">
+            <span className="diagnosis-meta-badge">{entry.cached ? "已命中缓存 · 秒出" : "实时生成"}</span>
+            {entry.model && <span>模型 {entry.model}</span>}
+            {entry.generatedAt && <span>{new Date(entry.generatedAt).toLocaleString()}</span>}
+          </span>
+        )}
       </div>
       <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
         {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
