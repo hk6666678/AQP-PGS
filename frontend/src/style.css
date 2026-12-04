@@ -3168,3 +3168,150 @@ button.secondary:hover:not(:disabled) {
   color: var(--ink);
   line-height: 1.65;
 }
+
+/* Thesis Blind Review Workbench */
+.tq-controls {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(200px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 8px;
+}
+@media (max-width: 860px) {
+  .tq-controls {
+    grid-template-columns: 1fr;
+  }
+}
+.tq-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+}
+.tq-field select {
+  margin: 0;
+}
+.tq-run-btn {
+  height: 38px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+.tq-history-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+.tq-history-pill {
+  appearance: none;
+  border: 1px solid var(--hairline-strong);
+  background: var(--well);
+  color: var(--ink);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.tq-history-pill.is-active {
+  background: #0E5C46;
+  border-color: #0E5C46;
+  color: #FFFFFF;
+}
+.tq-report {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tq-report-hero {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: #FCFBF8;
+  border: 1px solid var(--hairline);
+  border-left: 4px solid #0E5C46;
+}
+.tq-verdict-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.tq-score-num {
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.tq-summary {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink);
+  line-height: 1.75;
+}
+.tq-dims {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+.tq-dim-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+}
+.tq-dim-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.88rem;
+}
+.tq-dim-comment {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+  line-height: 1.65;
+}
+.tq-dim-quote {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.tq-lists-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.tq-list-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #FCFBF8;
+  border: 1px solid var(--hairline);
+}
+.tq-list-box--warn {
+  border-left: 3px solid #C15F3C;
+}
+.tq-list-box h5 {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+.tq-list-box ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  line-height: 1.65;
+}
+.tq-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}

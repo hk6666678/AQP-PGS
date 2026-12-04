@@ -271,7 +271,7 @@ def register_papers(
             return semantic_history_for(db, actor["id"], version_id)
 
     @app.post("/api/papers/{version_id}/thesis-review")
-    def thesis_review_run(version_id: int, request: Request) -> dict[str, object]:
+    def thesis_review_run(version_id: int, request: Request, role: str = "standard") -> dict[str, object]:
         from aqp.thesis_review import review_paper
 
         with connection(path) as db:
@@ -287,7 +287,7 @@ def register_papers(
             if row["status"] != "succeeded" or not row["result"]:
                 raise HTTPException(409, "请先完成本地解析")
             # Keep authorization stable through dispatch, then recheck before delivery.
-            result = review_paper(path, row, actor["id"])
+            result = review_paper(path, row, actor["id"], role=role)
             access(db, actor["id"], row, ("view", "identity", "analyze", "download"))
             return result
 
