@@ -123,7 +123,7 @@ const OUTPUT_CATEGORY_META: {
   { key: "research_papers", label: "科研论文", color: "#0E5C46" },
   { key: "patents", label: "专利", color: "#4A8B76" },
   { key: "awards", label: "获奖项目", color: "#C15F3C" },
-  { key: "conferences", label: "会议", color: "#6F8596" },
+  { key: "conferences", label: "会议", color: "#8A857A" },
 ];
 
 type MilestoneRecord = {

@@ -140,7 +140,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
       </div>
 
       {notice && <div className="iw-result-box">{notice}</div>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       {tab === "journals" && (
         <div>
@@ -185,11 +185,11 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               <thead>
                 <tr>
                   <th>期刊名称</th>
-                  <th>ISSN</th>
+                  <th className="num">ISSN</th>
                   <th>目录级别</th>
                   <th>中科院 / 权威分级</th>
-                  <th>参考 IF</th>
-                  <th>档位与分值</th>
+                  <th className="num">参考 IF</th>
+                  <th className="num">档位与分值</th>
                 </tr>
               </thead>
               <tbody>
@@ -198,11 +198,11 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                   return (
                     <tr key={j.id}>
                       <td><strong>{j.name}</strong></td>
-                      <td className="sr-num">{j.issn || "—"}</td>
+                      <td className="sr-num num">{j.issn || "—"}</td>
                       <td>{j.catalogue || "—"}</td>
                       <td>{[j.cas_quartile, j.ccf_rank].filter(Boolean).join(" / ") || "—"}</td>
-                      <td className="sr-num">{j.impact_factor != null ? j.impact_factor.toFixed(1) : "—"}</td>
-                      <td className="sr-num">
+                      <td className="sr-num num">{j.impact_factor != null ? j.impact_factor.toFixed(1) : "—"}</td>
+                      <td className="sr-num num">
                         <span className={tier.tone} style={{ marginRight: 6 }}>{tier.code}</span>
                         <strong>{j.importance_points}</strong>
                       </td>
@@ -222,7 +222,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               <tr>
                 <th>论文题名</th>
                 <th>期刊 / 年度</th>
-                <th>当前引用量</th>
+                <th className="num">当前引用量</th>
                 <th>检索来源 / 日期</th>
                 <th>操作</th>
               </tr>
@@ -232,7 +232,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                 <tr key={p.id}>
                   <td><strong>{p.title}</strong></td>
                   <td>{[p.journal, p.year].filter(Boolean).join(" · ") || "—"}</td>
-                  <td className="sr-num">
+                  <td className="sr-num num">
                     <strong>{p.citation_count != null ? `${p.citation_count} 次` : "未检索"}</strong>
                   </td>
                   <td>
@@ -245,6 +245,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                       disabled={busyId === p.id}
                       onClick={() => void fetchCitation(p)}
                     >
+                      {busyId === p.id && <span className="btn-spinner" aria-hidden="true" />}
                       {busyId === p.id ? "检索中…" : "一键检索引用量"}
                     </button>
                   </td>

@@ -263,6 +263,7 @@ function ThesisBlindReviewWorkbench({
           disabled={!paperId || busy}
           onClick={() => void runBlindReview()}
         >
+          {busy && <span className="btn-spinner" aria-hidden="true" />}
           {busy ? activeRole.busy : activeRole.action}
         </button>
       </div>
@@ -289,7 +290,7 @@ function ThesisBlindReviewWorkbench({
         当前视角（{activeRole.label}）：{activeRole.desc}
       </p>
 
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       {history.length > 1 && (
         <div className="tq-history-bar">

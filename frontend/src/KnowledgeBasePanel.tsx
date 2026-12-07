@@ -104,7 +104,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
       </div>
 
       {notice && <div className="iw-result-box">{notice}</div>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       <div className="sr-two-col" style={{ marginBottom: 16 }}>
         <div className="sr-card">
@@ -163,7 +163,10 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
             </div>
             <label>上传文件（.txt / .md / .docx，可选）<input type="file" name="file" accept=".txt,.md,.docx" /></label>
             <label>或直接粘贴正文<textarea name="content" rows={4} placeholder="粘贴评审条文或培养规范，系统自动按段落切片…" /></label>
-            <button type="submit" disabled={busy}>{busy ? "正在切片入库…" : "切片并入库"}</button>
+            <button type="submit" disabled={busy}>
+              {busy && <span className="btn-spinner" aria-hidden="true" />}
+              {busy ? "正在切片入库…" : "切片并入库"}
+            </button>
           </form>
         </div>
       </div>
@@ -176,7 +179,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
               <th>文档标题</th>
               <th>分类</th>
               <th>来源</th>
-              <th>切片数</th>
+              <th className="num">切片数</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -186,7 +189,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
                 <td><strong>{d.title}</strong></td>
                 <td><span className="sr-pill">{d.category}</span></td>
                 <td>{d.source}</td>
-                <td className="sr-num">{d.chunk_count}</td>
+                <td className="sr-num num">{d.chunk_count}</td>
                 <td>
                   <button type="button" className="sr-clear-filter" onClick={() => void removeDoc(d.id)}>
                     删除

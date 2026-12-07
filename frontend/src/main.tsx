@@ -460,7 +460,7 @@ function App() {
           </div>
         </header>
         {alert}
-        <Suspense fallback={<p role="status">正在加载页面…</p>}>
+        <Suspense fallback={<div role="status" className="page-skeleton"><p>正在加载页面…</p><i /><i /><i /></div>}>
           {page === "maintenance" ? (
             <>
               <DataQualityPanel />

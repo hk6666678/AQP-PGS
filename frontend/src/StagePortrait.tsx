@@ -246,15 +246,12 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
               <span key={portrait.total} className="score-hero-value">{portrait.total ?? "暂缓出分"}</span>
               <span className={tier.className}>{tier.label}</span>
             </div>
-            <p className="score-hero-meta">综合评分 <strong>{portrait.total ?? "暂缓出分"}</strong> · 规则版本 {portrait.rule_version} · 评价参数 V{portrait.params_version ?? 0}</p>
-            <p className="score-hero-meta">模拟评价 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff}</p>
+            <p className="score-hero-meta">
+              综合评分 · {portrait.stage} · {portrait.cycle} · 截至 {portrait.cutoff} · 规则版本 {portrait.rule_version} · 评价参数 V{portrait.params_version ?? 0}
+            </p>
           </div>
         </div>
         <div className="score-hero-metrics">
-          <div className="hero-metric-item">
-            <span className="hero-metric-label">培养阶段</span>
-            <span className="hero-metric-val">{portrait.stage}</span>
-          </div>
           <div className="hero-metric-item">
             <span className="hero-metric-label">科研成果得分</span>
             <span className="hero-metric-val">{researchItemScore ?? "—"}</span>
@@ -313,10 +310,12 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         <div className="cockpit-dimensions-grid">
           <DimensionRadar items={portrait.items} />
           <div className="evaluation-table"><div className="table-wrap"><table>
-            <thead><tr>{["评价维度", "得分", "权重", "状态", "依据"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <thead><tr>
+              <th>评价维度</th><th className="num">得分</th><th className="num">权重</th><th>状态</th><th>依据</th>
+            </tr></thead>
             <tbody>{portrait.items.map(item => <tr key={item.name}>
               <td><strong>{item.name}</strong></td>
-              <td>
+              <td className="num">
                 {item.score !== null ? (
                   <div className="score-bar-cell">
                     <span>{item.score}</span>
@@ -329,7 +328,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
                   </div>
                 ) : "—"}
               </td>
-              <td>{item.weight}%</td>
+              <td className="num">{item.weight}%</td>
               <td><span className="status-tag">{item.status}</span></td>
               <td>{item.weight ? item.basis : "—"}</td>
             </tr>)}</tbody>
@@ -343,10 +342,10 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
           <p>已核定成果明细小计 {portrait.research_confirmed_points ?? 0} 分 · 科研维度计分 {researchItemScore ?? "待核"} 分（满分 {portrait.research_cap ?? 100} 分，已直接计入上方综合分）</p>
           {portrait.research_restricted.length > 0 ? <p>{portrait.research_restricted.join("、")}评分查看权限不足</p> : null}
           {portrait.research_scores.length > 0 ? <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>
-            {["成果", "署名", "状态", "基础分", "个人实得分", "计分依据"].map(label => <th key={label}>{label}</th>)}
+            <th>成果</th><th>署名</th><th>状态</th><th className="num">基础分</th><th className="num">个人实得分</th><th>计分依据</th>
           </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
             <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
-            <td>{row.base ?? "待核"}</td><td>{row.personal ?? "待核"}</td>
+            <td className="num">{row.base ?? "待核"}</td><td className="num">{row.personal ?? "待核"}</td>
             <td>{row.basis}{row.matches.length > 0 ? <div>目录命中 · {row.matches.join("、")}</div> : null}</td>
           </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果明细</p>}
         </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}

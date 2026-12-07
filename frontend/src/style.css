@@ -3474,3 +3474,296 @@ button.secondary:hover:not(:disabled) {
   background: #FCFBF8;
   border: 1px solid var(--hairline);
 }
+
+/* ==========================================================================
+   Editorial polish pass · Warm Parchment consolidation
+   ① AI diagnosis header   ② palette consolidation   ③ interaction feedback
+   ④ table & chart refinement   ⑤ spacing rhythm & de-duplication
+   ========================================================================== */
+
+/* ---- ② Palette consolidation: retire the legacy cool layers ---- */
+.workspace .notice {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+  border: 1px solid rgba(14, 92, 70, 0.2);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+}
+input:hover, select:hover, textarea:hover {
+  border-color: #B5AE9F;
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(14, 92, 70, 0.14);
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible,
+button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+summary { color: var(--accent-deep); }
+.tq-run-btn--reference {
+  background: var(--paper);
+  color: var(--accent-deep);
+  border: 1px solid var(--hairline-strong);
+}
+.tq-run-btn--reference:hover:not(:disabled) {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+}
+.brief-switch {
+  background: var(--well);
+  border: 1px solid var(--hairline);
+}
+.brief-switch button { color: var(--ink-2); }
+.brief-switch button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.07);
+}
+.summary-pair dt { color: var(--ink-2); }
+.summary-pair dd { color: var(--ink); }
+.reading-note {
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.reading-note > summary { color: var(--ink); }
+.comparison-result td:nth-child(2),
+.comparison-result thead th:nth-child(2) {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+}
+.score-lead {
+  background: var(--well);
+  border-inline-start: 3px solid var(--accent);
+  color: var(--ink-2);
+}
+.score-lead h3 { color: var(--ink); }
+.workspace .outputs-tabs {
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 4px;
+  gap: 3px;
+}
+.workspace .outputs-tabs button {
+  background: transparent;
+  color: var(--ink-2);
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.workspace .outputs-tabs button:hover:not(.active) {
+  background: rgba(20, 20, 19, 0.045);
+  border-color: transparent;
+  color: var(--ink);
+  filter: none;
+}
+.workspace .outputs-tabs button.active {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--hairline-strong);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.05);
+}
+.login-shell .login-form label { color: var(--ink-2); }
+.login-shell .login-form input {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--hairline-strong);
+}
+.login-shell .login-form input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---- ① AI diagnosis header (previously unstyled) ---- */
+.diagnosis-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 18px 0 12px;
+  padding: 14px 16px;
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+.diagnosis-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.diagnosis-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.diagnosis-title::before {
+  content: "";
+  width: 20px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--clay);
+  flex-shrink: 0;
+}
+.diagnosis-subtitle {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.diagnosis-actions { flex-shrink: 0; }
+.diagnosis-preamble {
+  margin: 2px 0 12px;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--ink-2);
+}
+.diagnosis-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 14px 18px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: 10px;
+  background: #FCFBF8;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.diagnosis-loading::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--clay);
+  animation: diagPulse 1.1s ease-in-out infinite;
+}
+@keyframes diagPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.tq-controls .tq-field--wide select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* ---- ③ Interaction feedback ---- */
+.btn-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  opacity: 0.6;
+  vertical-align: -1px;
+  animation: btnSpin 0.65s linear infinite;
+}
+@keyframes btnSpin {
+  to { transform: rotate(360deg); }
+}
+.ev-ref-drawer {
+  animation: cockpitRise 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ev-ref-chip {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.ev-ref-chip[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+.page-skeleton {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+  padding: 28px 0 12px;
+}
+.page-skeleton p {
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.page-skeleton i {
+  display: block;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--well);
+  animation: skPulse 1.2s ease-in-out infinite;
+}
+.page-skeleton i:nth-child(3) { width: 82%; }
+.page-skeleton i:nth-child(4) { width: 58%; }
+@keyframes skPulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+/* ---- ④ Table & chart refinement ---- */
+.workspace th { letter-spacing: 0.04em; }
+table th.num, table td.num { text-align: right; }
+.cm-matrix td {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.cm-matrix td:first-child { text-align: left; }
+.cm-matrix tbody td.cm-diag { background: rgba(14, 92, 70, 0.1); }
+.cm-matrix tbody td.cm-diag strong { color: var(--accent-deep); }
+.cm-matrix tbody td.cm-off { background: var(--clay-wash); }
+.cm-matrix tbody td.cm-off strong { color: var(--clay-ink); }
+.workspace table tbody tr.is-disagreement td { background: var(--clay-wash); }
+.workspace table tbody tr.is-disagreement:hover td { background: #F4E2D9; }
+.sr-bar-track {
+  gap: 1.5px;
+  background: rgba(20, 20, 19, 0.05);
+}
+.sr-bar-seg {
+  transition: opacity 0.15s ease, filter 0.15s ease;
+}
+.sr-year-row:hover .sr-bar-seg {
+  filter: saturate(1.15) brightness(1.03);
+}
+
+/* ---- ⑤ Spacing rhythm & surfaces ---- */
+label { margin-bottom: 16px; }
+.workspace :is(.card, section.card, .portrait-section-card),
+.workspace .agent-composer {
+  box-shadow:
+    0 1px 2px rgba(20, 20, 19, 0.04),
+    0 8px 24px rgba(20, 20, 19, 0.035);
+}
+.portrait-mentor-card, .portrait-section-card { margin-top: 16px; }
+.review-history {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.review-history-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #FCFBF8;
+  border: 1px solid var(--hairline);
+}
+.review-history-item > p {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+.review-history-item > p:first-of-type {
+  color: var(--ink);
+  font-size: 0.88rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner, .page-skeleton i, .diagnosis-loading::before { animation: none; }
+  .ev-ref-drawer { animation: none; }
+}

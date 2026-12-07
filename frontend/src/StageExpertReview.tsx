@@ -176,6 +176,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
 }) {
   const cacheKey = `${studentId}:${portrait.review_context}`;
   const activeRequestRef = useRef<AbortController | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState(portrait.review_history);
   const [entry, setEntry] = useState<ExplanationEntry | null>(() => explanationCache.get(cacheKey) ?? null);
   const [activeRef, setActiveRef] = useState<EvidenceRefItem | null>(null);
@@ -190,6 +191,12 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   useEffect(() => {
     setHistory(portrait.review_history);
   }, [portrait.review_history]);
+
+  useEffect(() => {
+    if (!activeRef) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    drawerRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [activeRef]);
 
   async function loadExplanation(force: boolean) {
     activeRequestRef.current?.abort();
@@ -317,12 +324,13 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
           导出评审意见书（Word）
         </a>
         <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
+          {explanationBusy && <span className="btn-spinner" aria-hidden="true" />}
           {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}
         </button>
       </div>
     </div>
     {activeRef && (
-      <div className="ev-ref-drawer" role="region" aria-label="证据核验详情">
+      <div className="ev-ref-drawer" id="ev-ref-drawer" ref={drawerRef} role="region" aria-label="证据核验详情">
         <div className="ev-ref-drawer-head">
           <strong>
             <span className="ev-ref-badge">{activeRef.ref}</span>
@@ -365,6 +373,8 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
                         type="button"
                         className={isKb ? "ev-ref-chip ev-ref-chip--kb" : "ev-ref-chip"}
                         title={`点击核验 ${hit.kind}：${hit.title}`}
+                        aria-expanded={activeRef?.ref === part}
+                        aria-controls="ev-ref-drawer"
                         onClick={() => setActiveRef(hit)}
                       >
                         {isKb ? `《${hit.title}》` : part}
@@ -382,16 +392,19 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         {sanitizeExplanation(explanation)}
       </div>
     ))}
-    {explanationError && <p role="alert">{explanationError}</p>}
+    {explanationError && <p role="alert" className="error">{explanationError}</p>}
     {portrait.review_can_write && <form onSubmit={event => void submitReview(event)}>
       <label>复核判断<select name="decision">
         <option>建议列为候选</option><option>不建议列为候选</option><option>待补充材料</option>
       </select></label>
       <label>复核理由<textarea name="reason" required maxLength={2000} /></label>
-      <button disabled={reviewBusy}>保存专家复核</button>
+      <button disabled={reviewBusy}>
+        {reviewBusy && <span className="btn-spinner" aria-hidden="true" />}
+        保存专家复核
+      </button>
     </form>}
-    {reviewError && <p role="alert">{reviewError}</p>}
-    {history.length > 0 && <ul aria-label="专家复核历史">{history.map(entry => <li key={entry.id}>
+    {reviewError && <p role="alert" className="error">{reviewError}</p>}
+    {history.length > 0 && <ul className="review-history" aria-label="专家复核历史">{history.map(entry => <li className="review-history-item" key={entry.id}>
       <strong>{entry.decision}</strong> · {entry.reviewer} · <time dateTime={entry.reviewed_at}>
         {new Date(entry.reviewed_at).toLocaleString()}
       </time>

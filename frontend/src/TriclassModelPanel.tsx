@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type PerClassMetric = {
   label: string;
@@ -64,6 +64,13 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   const [busy, setBusy] = useState(false);
   const [llmBusyId, setLlmBusyId] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const ragDrawerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!activeRag) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    ragDrawerRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [activeRag]);
 
   async function runTrain(algo = algorithm, ratio = trainRatio) {
     setBusy(true);
@@ -146,11 +153,12 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
           />
         </label>
         <button type="button" className="tq-run-btn" disabled={busy} onClick={() => void runTrain()}>
+          {busy && <span className="btn-spinner" aria-hidden="true" />}
           {busy ? "正在训练并评估…" : "开始训练与识别"}
         </button>
       </div>
 
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       {result && (
         <>
@@ -177,7 +185,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
             <div className="sr-card">
               <h4>3×3 混淆矩阵（测试集）</h4>
               <div className="table-wrap">
-                <table>
+                <table className="cm-matrix">
                   <thead>
                     <tr>
                       <th>真实 \ 预测</th>
@@ -189,8 +197,11 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                       <tr key={LABELS[ri]}>
                         <td><strong>{LABELS[ri]}</strong></td>
                         {row.map((val, ci) => (
-                          <td key={ci} className="sr-num">
-                            <strong style={ri === ci ? { color: "#0E5C46" } : undefined}>{val}</strong>
+                          <td
+                            key={ci}
+                            className={`cm-cell${ri === ci ? " cm-diag" : val ? " cm-off" : ""}`}
+                          >
+                            <strong>{val}</strong>
                           </td>
                         ))}
                       </tr>
@@ -233,7 +244,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
             </a>
           </div>
           {activeRag && (
-            <div className="ev-ref-drawer" style={{ marginBottom: 10 }}>
+            <div className="ev-ref-drawer" ref={ragDrawerRef} style={{ marginBottom: 10 }}>
               <div className="ev-ref-drawer-head">
                 <strong><span className="ev-ref-badge">{activeRag.ref}</span>{activeRag.title}</strong>
                 <button type="button" className="sr-clear-filter" onClick={() => setActiveRag(null)}>关闭</button>
@@ -258,7 +269,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                   const llm = llmMap[row.student_id];
                   const hasDiff = row.disagreement || (llm && llm.llm_label !== row.rule_label);
                   return (
-                    <tr key={row.student_id} style={hasDiff ? { background: "rgba(193, 95, 60, 0.06)" } : undefined}>
+                    <tr key={row.student_id} className={hasDiff ? "is-disagreement" : undefined}>
                       <td>
                         <strong>{row.name}</strong>
                         <div className="sr-muted-note">{row.student_number}</div>
@@ -284,7 +295,13 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                                 const hit = llm.rag_refs?.find((r) => r.ref === part);
                                 if (!hit) return <span key={idx}>{part}</span>;
                                 return (
-                                  <button key={idx} type="button" className="ev-ref-chip ev-ref-chip--kb" onClick={() => setActiveRag(hit)}>
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    className="ev-ref-chip ev-ref-chip--kb"
+                                    aria-expanded={activeRag?.ref === part}
+                                    onClick={() => setActiveRag(hit)}
+                                  >
                                     《{hit.title}》
                                   </button>
                                 );
@@ -302,6 +319,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                           disabled={llmBusyId === row.student_id}
                           onClick={() => void runLlmClassify(row.student_id)}
                         >
+                          {llmBusyId === row.student_id && <span className="btn-spinner" aria-hidden="true" />}
                           {llmBusyId === row.student_id ? "RAG 识别中…" : llm ? "重新识别" : "大模型 RAG 识别"}
                         </button>
                       </td>
