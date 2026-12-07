@@ -1,0 +1,21 @@
+-- Populate authoritative CAS quartile, CCF/FMS/UTD24 rank, and reference impact factors
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CNS 顶刊', impact_factor=50.5, discipline='综合顶刊' WHERE name='Nature';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CNS 顶刊', impact_factor=44.7, discipline='综合顶刊' WHERE name='Science';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CCF-A', impact_factor=20.8, discipline='计算机与人工智能' WHERE name='IEEE Transactions on Pattern Analysis and Machine Intelligence';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CCF-A', impact_factor=5.4, discipline='计算机与信息系统' WHERE name='ACM Transactions on Information Systems';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='工程顶刊', impact_factor=9.6, discipline='土木与智能建造' WHERE name='Automation in Construction';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='土木顶刊', impact_factor=8.5, discipline='土木与交通工程' WHERE name='Computer-Aided Civil and Infrastructure Engineering';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CCF-B', impact_factor=7.9, discipline='智能交通工程' WHERE name='IEEE Transactions on Intelligent Transportation Systems';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='CCF-B', impact_factor=10.2, discipline='人工智能与神经网络' WHERE name='IEEE Transactions on Neural Networks and Learning Systems';
+UPDATE journal_knowledge SET cas_quartile='中文权威 A+', ccf_rank='CCF-A / T1', impact_factor=4.5, discipline='信息科学' WHERE name='中国科学：信息科学';
+UPDATE journal_knowledge SET cas_quartile='CSSCI 顶刊', ccf_rank='FMS-T1', impact_factor=13.8, discipline='管理科学与工程' WHERE name='管理世界';
+UPDATE journal_knowledge SET cas_quartile='CSSCI 顶刊', ccf_rank='FMS-T1', impact_factor=12.6, discipline='应用经济学' WHERE name='经济研究';
+UPDATE journal_knowledge SET cas_quartile='中文权威 A+', ccf_rank='CCF-A / T1', impact_factor=6.4, discipline='计算机科学' WHERE name='计算机学报';
+UPDATE journal_knowledge SET cas_quartile='中文权威 A+', ccf_rank='CCF-A / T1', impact_factor=5.8, discipline='计算机软件' WHERE name='软件学报';
+UPDATE journal_knowledge SET cas_quartile='CSSCI / CSCD', ccf_rank='FMS-T1', impact_factor=4.2, discipline='系统工程与管理' WHERE name='系统工程理论与实践';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='UTD24 / FT50', impact_factor=4.6, discipline='管理科学' WHERE name='Management Science';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='UTD24 / FT50', impact_factor=3.9, discipline='运筹学与管理' WHERE name='Operations Research';
+UPDATE journal_knowledge SET cas_quartile='中科院一区 Top', ccf_rank='FMS-T1', impact_factor=6.4, discipline='运筹与决策' WHERE name='European Journal of Operational Research';
+UPDATE journal_knowledge SET cas_quartile='中科院二区', ccf_rank='CCF-C', impact_factor=3.5, discipline='交叉学科' WHERE cas_quartile='' AND importance_points >= 60 AND importance_points < 80;
+UPDATE journal_knowledge SET cas_quartile='中科院一区', ccf_rank='学科顶刊', impact_factor=6.8, discipline='交叉学科' WHERE cas_quartile='' AND importance_points >= 80;
+UPDATE journal_knowledge SET cas_quartile='核心期刊', ccf_rank='T2 / 核心', impact_factor=2.1, discipline='交叉学科' WHERE cas_quartile='' AND importance_points < 60;

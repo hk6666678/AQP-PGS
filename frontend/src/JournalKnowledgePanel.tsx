@@ -24,6 +24,13 @@ type PaperCitationItem = {
   citation_date: string | null;
 };
 
+function tierFromPoints(pts: number): { code: string; tone: string } {
+  if (pts >= 95) return { code: "A+ 顶刊", tone: "sr-badge sr-badge--ok" };
+  if (pts >= 80) return { code: "A 一档", tone: "sr-badge sr-badge--ok" };
+  if (pts >= 60) return { code: "B 二档", tone: "sr-badge sr-badge--muted" };
+  return { code: "C 三档", tone: "sr-badge sr-badge--muted" };
+}
+
 export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
   const [tab, setTab] = useState<"journals" | "citations">("journals");
   const [journals, setJournals] = useState<JournalItem[]>([]);
@@ -136,6 +143,10 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
 
       {tab === "journals" && (
         <div>
+          <div className="iw-result-box" style={{ marginBottom: 12 }}>
+            <strong>权威分级打分策略（响应“破五唯” · 学科目录分档 + 代表作封顶制）：</strong>
+            A+ 顶刊（CNS，100 分）· A 一档（中科院一区 Top / CCF-A / UTD24 / FMS-T1，80–90 分）· B 二档（中科院二区 / CCF-B / CSSCI，60–75 分）· C 三档（核心期刊，40–55 分）；可按学院目录随时调整。
+          </div>
           <form
             className="iw-upload-form"
             onSubmit={(e) => {
@@ -175,22 +186,28 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                   <th>期刊名称</th>
                   <th>ISSN</th>
                   <th>目录级别</th>
-                  <th>中科院 / CCF</th>
-                  <th>影响因子</th>
-                  <th>重要度分值</th>
+                  <th>中科院 / 权威分级</th>
+                  <th>参考 IF</th>
+                  <th>档位与分值</th>
                 </tr>
               </thead>
               <tbody>
-                {journals.map((j) => (
-                  <tr key={j.id}>
-                    <td><strong>{j.name}</strong></td>
-                    <td className="sr-num">{j.issn || "—"}</td>
-                    <td>{j.catalogue || "—"}</td>
-                    <td>{[j.cas_quartile, j.ccf_rank].filter(Boolean).join(" / ") || "—"}</td>
-                    <td className="sr-num">{j.impact_factor != null ? j.impact_factor : "—"}</td>
-                    <td className="sr-num"><strong>{j.importance_points}</strong></td>
-                  </tr>
-                ))}
+                {journals.map((j) => {
+                  const tier = tierFromPoints(j.importance_points);
+                  return (
+                    <tr key={j.id}>
+                      <td><strong>{j.name}</strong></td>
+                      <td className="sr-num">{j.issn || "—"}</td>
+                      <td>{j.catalogue || "—"}</td>
+                      <td>{[j.cas_quartile, j.ccf_rank].filter(Boolean).join(" / ") || "—"}</td>
+                      <td className="sr-num">{j.impact_factor != null ? j.impact_factor.toFixed(1) : "—"}</td>
+                      <td className="sr-num">
+                        <span className={tier.tone} style={{ marginRight: 6 }}>{tier.code}</span>
+                        <strong>{j.importance_points}</strong>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
