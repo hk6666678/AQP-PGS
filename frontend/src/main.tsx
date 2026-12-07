@@ -457,7 +457,12 @@ function App() {
         </header>
         {alert}
         <Suspense fallback={<p role="status">正在加载页面…</p>}>
-          {page === "import_wizard" && (
+          {page === "maintenance" && <DataQualityPanel />}
+          {page === "maintenance" && (
+            <ResolutionPanel csrf={session.csrf_token} />
+          )}
+          {page === "maintenance" && <RecordPanel csrf={session.csrf_token} />}
+          {page === "import_wizard" ? (
             <ImportWizardPanel
               csrf={session.csrf_token}
               onNavigate={(nextPage, nextLabel) => {
@@ -465,16 +470,13 @@ function App() {
                 setNavLabel(nextLabel);
               }}
             />
-          )}
-          {page === "triclass" && <TriclassModelPanel csrf={session.csrf_token} />}
-          {page === "knowledge_base" && <KnowledgeBasePanel csrf={session.csrf_token} />}
-          {page === "journal_knowledge" && <JournalKnowledgePanel csrf={session.csrf_token} />}
-          {page === "maintenance" && <DataQualityPanel />}
-          {page === "maintenance" && (
-            <ResolutionPanel csrf={session.csrf_token} />
-          )}
-          {page === "maintenance" && <RecordPanel csrf={session.csrf_token} />}
-          {page === "audit" && admin ? (
+          ) : page === "triclass" ? (
+            <TriclassModelPanel csrf={session.csrf_token} />
+          ) : page === "knowledge_base" ? (
+            <KnowledgeBasePanel csrf={session.csrf_token} />
+          ) : page === "journal_knowledge" ? (
+            <JournalKnowledgePanel csrf={session.csrf_token} />
+          ) : page === "audit" && admin ? (
             <AuditPanel fetcher={request} />
           ) : page === "eval_params" && admin ? (
             <EvalParamsPanel csrf={session.csrf_token} fetcher={request} />
