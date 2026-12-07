@@ -51,6 +51,19 @@ def main() -> int:
     passed = 0
     failed = 0
     try:
+        # Unauthenticated guard check
+        try:
+            urllib.request.urlopen(BASE_URL + "/api/import-wizard/completeness", timeout=10)
+            print("[FAIL] 权限拦截:未登录访问完整度总检     expected 401, got 200")
+            failed += 1
+        except urllib.error.HTTPError as he:
+            if he.code == 401:
+                print("[PASS] 权限拦截:未登录访问完整度总检     401 (blocked)")
+                passed += 1
+            else:
+                print(f"[FAIL] 权限拦截:未登录访问完整度总检     expected 401, got {he.code}")
+                failed += 1
+
         for name, method, path, body in checks:
             req_headers = dict(headers)
             if body is not None:

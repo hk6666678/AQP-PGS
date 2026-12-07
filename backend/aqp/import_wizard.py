@@ -128,7 +128,8 @@ def register_import_wizard(
     @app.get("/api/import-wizard/completeness")
     def get_completeness(request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            current(db, request)
+            actor, _ = current(db, request)
+            require_admin(actor)
             return completeness_report(db)
 
     @app.post("/api/import-wizard/students")
