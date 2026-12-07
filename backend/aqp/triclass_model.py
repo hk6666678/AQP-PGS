@@ -351,7 +351,7 @@ def register_triclass_model(
                      rag_refs_json=excluded.rag_refs_json, updated_at=excluded.updated_at""",
                 (student_id, target["rule_label"], label, confidence, reason, json.dumps(rag_payload, ensure_ascii=False), now),
             )
-            audit(db, actor["id"], "triclass.llm_classify", str(student_id), json.dumps({"label": label}, ensure_ascii=False))
+            audit(db, actor["id"], "triclass.llm_classify", str(student_id), details={"label": label})
             db.commit()
         return {
             "student_id": student_id,

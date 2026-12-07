@@ -62,9 +62,9 @@ def register_thesis_insights(
                     "SELECT group_id, AVG(score) AS score FROM stage_simulation_group_scores GROUP BY group_id"
                 )
             }
-            # Latest blind review per student
+            # Latest standard blind review per student
             rev_rows = db.execute(
-                """SELECT pv.student_id, r.overall_score
+                """SELECT pv.student_id, r.overall_score, r.result
                    FROM paper_thesis_reviews r
                    JOIN paper_versions pv ON pv.id = r.version_id
                    WHERE r.status = 'succeeded' AND r.overall_score IS NOT NULL
@@ -72,6 +72,13 @@ def register_thesis_insights(
             ).fetchall()
             student_blind: dict[int, float] = {}
             for r in rev_rows:
+                try:
+                    res_obj = json.loads(r["result"]) if isinstance(r["result"], str) else {}
+                except Exception:
+                    res_obj = {}
+                role = res_obj.get("review_role")
+                if role and role != "standard":
+                    continue
                 sid = int(r["student_id"])
                 if sid not in student_blind:
                     student_blind[sid] = float(r["overall_score"])
@@ -201,10 +208,12 @@ def register_thesis_insights(
         raw = invoke_model(path, "review", prompt)
         try:
             parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("not dict")
         except Exception:
             parsed = {
-                "overall_score": blind_summary["overall_score"] if blind_summary else 82,
-                "verdict": "良好·同意答辩",
+                "overall_score": None,
+                "verdict": "模型响应格式异常 · 请重试",
                 "summary": raw[:360],
                 "dimensions": [],
             }

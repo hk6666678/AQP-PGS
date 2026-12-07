@@ -485,6 +485,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 }
                 for idx, h in enumerate(rag_hits)
             ]
+            context_hash = hashlib.sha256(
+                (context_hash + json.dumps(facts["rag_knowledge"], ensure_ascii=False, sort_keys=True)).encode()
+            ).hexdigest()
             cfg, _ = config_from(db)
             model_name = cfg.model or "default"
             evidence_index = _build_evidence_index(facts)

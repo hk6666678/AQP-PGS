@@ -118,7 +118,7 @@ def register_journal_knowledge(
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             db.execute(
                 """INSERT INTO journal_knowledge
                    (name, issn, discipline, cas_quartile, ccf_rank, impact_factor, importance_points, catalogue, updated_at)
@@ -153,7 +153,7 @@ def register_journal_knowledge(
     def delete_journal(journal_id: int, request: Request) -> None:
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             db.execute("DELETE FROM journal_knowledge WHERE id=?", (journal_id,))
             audit(db, actor["id"], "journal_knowledge.delete", str(journal_id))
             db.commit()
@@ -181,7 +181,7 @@ def register_journal_knowledge(
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             for r in rows:
                 name = r.get("期刊名称") or r.get("期刊") or r.get("name") or ""
                 if not name:
@@ -211,7 +211,7 @@ def register_journal_knowledge(
                     (name, issn, disc, cas, ccf, imp, pts, cat, now),
                 )
                 upserted += 1
-            audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", json.dumps({"upserted": upserted}))
+            audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
             db.commit()
         return {"total": len(rows), "upserted": upserted}
 
@@ -248,6 +248,7 @@ def register_journal_knowledge(
     def fetch_paper_citation(output_id: int, request: Request) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
+            require_admin(actor)
             row = db.execute(
                 "SELECT id, business_key, payload FROM research_outputs WHERE id=? AND active=1",
                 (output_id,),
@@ -263,7 +264,7 @@ def register_journal_knowledge(
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             ver_row = db.execute(
                 "SELECT COALESCE(MAX(version), 0) FROM research_citations WHERE output_id=? AND snapshot_date=?",
                 (output_id, today),
@@ -284,7 +285,7 @@ def register_journal_knowledge(
                     now,
                 ),
             )
-            audit(db, actor["id"], "journal_knowledge.fetch_citation", str(output_id), json.dumps({"count": fetched["cited_by_count"]}))
+            audit(db, actor["id"], "journal_knowledge.fetch_citation", str(output_id), details={"count": fetched["cited_by_count"]})
             db.commit()
         return {
             "output_id": output_id,

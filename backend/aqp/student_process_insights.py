@@ -56,7 +56,8 @@ def register_student_process_insights(
             for r in c_rows:
                 pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
                 passed = pl.get("passed")
-                if passed is False or str(pl.get("status", "")) in ("不通过", "不及格"):
+                zh_pass = str(pl.get("是否通过", "")).strip()
+                if passed is False or zh_pass in ("否", "不通过", "不及格") or str(pl.get("status", "")) in ("不通过", "不及格"):
                     failed_courses += 1
                     timeline.append(
                         {
@@ -119,12 +120,13 @@ def register_student_process_insights(
             if portrait.get("candidate_recommended") is True:
                 top_signals.append("多特征决策树与神经网络一致推荐为拔尖候选")
 
-            # 2. Individual attribution vs cohort mean (Item 11)
+            # 2. Individual attribution vs same-stage cohort mean (Item 11)
+            target_stage = portrait.get("stage")
             peer_rows = db.execute("SELECT id FROM students").fetchall()
             dim_sums: dict[str, list[float]] = {}
             for pr in peer_rows:
                 pp = stage_portrait(db, actor["id"], int(pr["id"]))
-                if not pp:
+                if not pp or (target_stage and pp.get("stage") != target_stage):
                     continue
                 for it in pp.get("items", []):
                     if it.get("score") is not None:

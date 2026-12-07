@@ -40,10 +40,17 @@ export function StudentProcessInsightsCard({ mode }: { mode: "process" | "attrib
 
   useEffect(() => {
     if (!studentId) return;
+    const controller = new AbortController();
+    setData(null);
     void (async () => {
-      const res = await fetch(`/api/process-insights/students/${studentId}`);
-      if (res.ok) setData(await res.json());
+      try {
+        const res = await fetch(`/api/process-insights/students/${studentId}`, { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted) setData(await res.json());
+      } catch {
+        // ignore abort
+      }
     })();
+    return () => controller.abort();
   }, [studentId]);
 
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type GroupAbility = {
   rank: number;
@@ -123,28 +123,35 @@ export function ComprehensiveThesisEvalCard({
   const [data, setData] = useState<ComprehensiveResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const activePaperRef = useRef(paperId);
 
   useEffect(() => {
+    activePaperRef.current = paperId;
     setData(null);
     setError("");
+    setBusy(false);
   }, [paperId]);
 
   async function runComprehensive() {
     if (!paperId || busy) return;
+    const reqPaperId = paperId;
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/thesis-insights/comprehensive-review/${paperId}`, {
+      const res = await fetch(`/api/thesis-insights/comprehensive-review/${reqPaperId}`, {
         method: "POST",
         headers: { "X-CSRF-Token": csrf },
       });
       const json = await res.json();
+      if (reqPaperId !== activePaperRef.current) return;
       if (!res.ok) throw Error(typeof json.detail === "string" ? json.detail : "综合评价失败");
       setData(json as ComprehensiveResult);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "综合评价失败");
+      if (reqPaperId === activePaperRef.current) {
+        setError(err instanceof Error ? err.message : "综合评价失败");
+      }
     } finally {
-      setBusy(false);
+      if (reqPaperId === activePaperRef.current) setBusy(false);
     }
   }
 

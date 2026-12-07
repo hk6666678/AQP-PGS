@@ -143,7 +143,7 @@ def register_import_wizard(
         duplicates: list[str] = []
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             existing = {
                 str(r["student_number"])
                 for r in db.execute("SELECT student_number FROM students")
@@ -168,14 +168,15 @@ def register_import_wizard(
                 except ValueError:
                     ey = 2024
                 rid = f"R-{uuid.uuid4().hex[:16]}"
+                payload_json = json.dumps(row, ensure_ascii=False)
                 db.execute(
-                    """INSERT INTO students (research_id, student_number, name, college, major, level, entry_year)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (rid, sn, name, college, major, level, ey),
+                    """INSERT INTO students (research_id, student_number, name, college, major, level, entry_year, payload)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (rid, sn, name, college, major, level, ey, payload_json),
                 )
                 existing.add(sn)
                 inserted += 1
-            audit(db, actor["id"], "import_wizard.students", "students", json.dumps({"inserted": inserted, "skipped_duplicate": skipped_duplicate}))
+            audit(db, actor["id"], "import_wizard.students", "students", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
             db.commit()
         return {
             "total": len(rows),
@@ -197,7 +198,7 @@ def register_import_wizard(
         duplicates: list[str] = []
         with connection(path) as db:
             actor, _ = current(db, request)
-            require_admin(db, actor["id"])
+            require_admin(actor)
             existing = {
                 str(r["mentor_number"])
                 for r in db.execute("SELECT mentor_number FROM mentor_directory")
@@ -222,7 +223,7 @@ def register_import_wizard(
                 )
                 existing.add(mn)
                 inserted += 1
-            audit(db, actor["id"], "import_wizard.mentors", "mentors", json.dumps({"inserted": inserted, "skipped_duplicate": skipped_duplicate}))
+            audit(db, actor["id"], "import_wizard.mentors", "mentors", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
             db.commit()
         return {
             "total": len(rows),
