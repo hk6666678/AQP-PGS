@@ -63,7 +63,8 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
 
   async function saveJournal(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     setError("");
     setNotice("");
     const impRaw = String(fd.get("impact_factor") ?? "").trim();
@@ -87,7 +88,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
       return;
     }
     setNotice(`已保存期刊「${data.name}」`);
-    e.currentTarget.reset();
+    form.reset();
     await loadJournals();
   }
 

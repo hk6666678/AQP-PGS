@@ -97,16 +97,19 @@ def completeness_report(db: sqlite3.Connection) -> dict[str, Any]:
         )
     ]
 
-    total_stu = max(counts["students"], 1)
-    score = round(
-        (
-            (1.0 - len(no_mentor) / total_stu) * 0.4
-            + (1.0 - len(no_courses) / total_stu) * 0.3
-            + (1.0 - len(no_milestones) / total_stu) * 0.3
+    if counts["students"] == 0:
+        score = 0.0
+    else:
+        total_stu = counts["students"]
+        score = round(
+            (
+                (1.0 - len(no_mentor) / total_stu) * 0.4
+                + (1.0 - len(no_courses) / total_stu) * 0.3
+                + (1.0 - len(no_milestones) / total_stu) * 0.3
+            )
+            * 100.0,
+            1,
         )
-        * 100.0,
-        1,
-    )
 
     return {
         "counts": counts,

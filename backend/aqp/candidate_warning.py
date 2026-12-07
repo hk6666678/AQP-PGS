@@ -17,7 +17,9 @@ def _course_mean_score(db: sqlite3.Connection, student_id: int) -> float | None:
             payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
         except Exception:
             continue
-        raw = payload.get("score")
+        raw = payload.get("原始成绩")
+        if raw is None:
+            raw = payload.get("score")
         if raw is None:
             raw = payload.get("grade")
         try:

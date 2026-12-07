@@ -33,7 +33,10 @@ def register_student_process_insights(
             if stu is None:
                 raise HTTPException(404, "未找到该研究生档案")
 
-            portrait = stage_portrait(db, actor["id"], student_id)
+            try:
+                portrait = stage_portrait(db, actor["id"], student_id)
+            except PermissionError:
+                raise HTTPException(403, "缺少查看该生阶段评价的授权")
             if portrait is None:
                 raise HTTPException(404, "该生暂无阶段评价数据")
 
@@ -56,14 +59,14 @@ def register_student_process_insights(
             for r in c_rows:
                 pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
                 passed = pl.get("passed")
-                zh_pass = str(pl.get("是否通过", "")).strip()
+                zh_pass = str(pl.get("业务通过结果") or pl.get("是否通过") or "").strip()
                 if passed is False or zh_pass in ("否", "不通过", "不及格") or str(pl.get("status", "")) in ("不通过", "不及格"):
                     failed_courses += 1
                     timeline.append(
                         {
                             "date": str(r["term"] or ""),
                             "type": "课程异常",
-                            "title": f"课程未通过：{pl.get('course_name') or r['course_code']}",
+                            "title": f"课程未通过：{pl.get('课程名称') or pl.get('course_name') or r['course_code']}",
                             "status": "warning",
                         }
                     )
@@ -125,7 +128,10 @@ def register_student_process_insights(
             peer_rows = db.execute("SELECT id FROM students").fetchall()
             dim_sums: dict[str, list[float]] = {}
             for pr in peer_rows:
-                pp = stage_portrait(db, actor["id"], int(pr["id"]))
+                try:
+                    pp = stage_portrait(db, actor["id"], int(pr["id"]))
+                except PermissionError:
+                    continue
                 if not pp or (target_stage and pp.get("stage") != target_stage):
                     continue
                 for it in pp.get("items", []):

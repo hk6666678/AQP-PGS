@@ -405,6 +405,10 @@ function App() {
               {
                 {
                   maintenance: "数据纠错与维护",
+                  import_wizard: "多表向导式导入",
+                  triclass: "三分类模型与三方比对",
+                  knowledge_base: "评价知识库（RAG）",
+                  journal_knowledge: "期刊知识库与引用量",
                   overview: "Agent 智能问答",
                   accounts: "个人账号管理",
                   audit: "审计查询",
@@ -457,12 +461,13 @@ function App() {
         </header>
         {alert}
         <Suspense fallback={<p role="status">正在加载页面…</p>}>
-          {page === "maintenance" && <DataQualityPanel />}
-          {page === "maintenance" && (
-            <ResolutionPanel csrf={session.csrf_token} />
-          )}
-          {page === "maintenance" && <RecordPanel csrf={session.csrf_token} />}
-          {page === "import_wizard" ? (
+          {page === "maintenance" ? (
+            <>
+              <DataQualityPanel />
+              <ResolutionPanel csrf={session.csrf_token} />
+              <RecordPanel csrf={session.csrf_token} />
+            </>
+          ) : page === "import_wizard" ? (
             <ImportWizardPanel
               csrf={session.csrf_token}
               onNavigate={(nextPage, nextLabel) => {

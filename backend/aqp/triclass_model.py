@@ -54,14 +54,17 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any
     rows: list[dict[str, Any]] = []
     for s in students:
         sid = int(s["id"])
-        p = stage_portrait(db, actor_id, sid)
+        try:
+            p = stage_portrait(db, actor_id, sid)
+        except PermissionError:
+            continue
         if not p:
             continue
         items_by_name = {item["name"]: item["score"] for item in p.get("items", [])}
-        mentor_sc = float(items_by_name.get("导师组实力") or 75.0)
-        prog_sc = float(items_by_name.get("课程成绩与培养进展") or 75.0)
-        res_sc = float(items_by_name.get("科研成果") or 70.0)
-        thesis_sc = float(items_by_name.get("学位论文") or prog_sc)
+        mentor_sc = float(items_by_name["导师组实力"]) if items_by_name.get("导师组实力") is not None else 75.0
+        prog_sc = float(items_by_name["课程成绩与培养进展"]) if items_by_name.get("课程成绩与培养进展") is not None else 75.0
+        res_sc = float(items_by_name["科研成果"]) if items_by_name.get("科研成果") is not None else 70.0
+        thesis_sc = float(items_by_name["学位论文"]) if items_by_name.get("学位论文") is not None else prog_sc
         c_mean = _course_mean_score(db, sid)
         course_sc = float(c_mean) if c_mean is not None else prog_sc
         total = p.get("total")

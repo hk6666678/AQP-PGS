@@ -170,12 +170,21 @@ def register_thesis_insights(
                 if "专利" in str(r.get("kind", ""))
             ]
 
-            # Latest blind review
-            rev = db.execute(
-                "SELECT overall_score, summary FROM paper_thesis_reviews WHERE version_id=? ORDER BY id DESC LIMIT 1",
+            # Latest succeeded standard blind review
+            blind_summary = None
+            for rev in db.execute(
+                "SELECT overall_score, summary, result FROM paper_thesis_reviews WHERE version_id=? AND status='succeeded' ORDER BY id DESC",
                 (version_id,),
-            ).fetchone()
-            blind_summary = {"overall_score": rev["overall_score"], "summary": rev["summary"]} if rev else None
+            ):
+                try:
+                    res_obj = json.loads(rev["result"]) if isinstance(rev["result"], str) else {}
+                except Exception:
+                    res_obj = {}
+                role = res_obj.get("review_role")
+                if role and role != "standard":
+                    continue
+                blind_summary = {"overall_score": rev["overall_score"], "summary": rev["summary"]}
+                break
 
             rag_hits = retrieve_rag_context(db, f"{pv['level'] or ''} 学位论文 科学问题 创新点 撰写质量 盲审", top_k=3)
 
