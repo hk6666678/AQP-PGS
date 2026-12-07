@@ -358,15 +358,16 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
                   {parts.map((part, idx) => {
                     const hit = evMap[part];
                     if (!hit) return <span key={idx}>{part}</span>;
+                    const isKb = part.startsWith("K");
                     return (
                       <button
                         key={idx}
                         type="button"
-                        className="ev-ref-chip"
+                        className={isKb ? "ev-ref-chip ev-ref-chip--kb" : "ev-ref-chip"}
                         title={`点击核验 ${hit.kind}：${hit.title}`}
                         onClick={() => setActiveRef(hit)}
                       >
-                        {part}
+                        {isKb ? `《${hit.title}》` : part}
                       </button>
                     );
                   })}

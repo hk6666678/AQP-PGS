@@ -284,8 +284,8 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                                 const hit = llm.rag_refs?.find((r) => r.ref === part);
                                 if (!hit) return <span key={idx}>{part}</span>;
                                 return (
-                                  <button key={idx} type="button" className="ev-ref-chip" onClick={() => setActiveRag(hit)}>
-                                    {part}
+                                  <button key={idx} type="button" className="ev-ref-chip ev-ref-chip--kb" onClick={() => setActiveRag(hit)}>
+                                    《{hit.title}》
                                   </button>
                                 );
                               })}
