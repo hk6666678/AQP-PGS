@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.candidate_warning import _course_mean_score
+from aqp.eval_params import thresholds
 from aqp.exports import table_excel_report
 from aqp.knowledge_base import retrieve_rag_context
 from aqp.model_connection import invoke_model
@@ -46,6 +47,7 @@ class LlmClassifyRequest(BaseModel):
 
 
 def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any]]:
+    top_thr, warn_thr = thresholds(db)
     students = db.execute(
         "SELECT id, student_number, name, college, major, level FROM students ORDER BY id"
     ).fetchall()
@@ -65,9 +67,9 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any
         total = p.get("total")
         if total is None:
             rule_cls = 0 if p.get("warning_triggered") else 1
-        elif float(total) >= 90.0:
+        elif float(total) >= top_thr:
             rule_cls = 2
-        elif float(total) < 60.0 or p.get("warning_triggered"):
+        elif float(total) < warn_thr or p.get("warning_triggered"):
             rule_cls = 0
         else:
             rule_cls = 1
@@ -332,12 +334,13 @@ def register_triclass_model(
         try:
             parsed = json.loads(raw)
         except Exception:
-            parsed = {"label": target["rule_label"], "confidence": "中", "reason": raw[:240]}
+            parsed = {"label": target["rule_label"], "confidence": "低（格式回退）", "reason": raw[:240]}
         label = parsed.get("label") if parsed.get("label") in CLASS_LABELS else target["rule_label"]
         confidence = str(parsed.get("confidence", "中"))
         reason = str(parsed.get("reason", ""))
         now = int(time.time())
         with connection(path) as db:
+            actor, _ = current(db, request)
             db.execute(
                 """INSERT INTO triclass_llm_results
                    (student_id, rule_label, llm_label, confidence, reason, rag_refs_json, updated_at)
@@ -348,6 +351,7 @@ def register_triclass_model(
                      rag_refs_json=excluded.rag_refs_json, updated_at=excluded.updated_at""",
                 (student_id, target["rule_label"], label, confidence, reason, json.dumps(rag_payload, ensure_ascii=False), now),
             )
+            audit(db, actor["id"], "triclass.llm_classify", str(student_id), json.dumps({"label": label}, ensure_ascii=False))
             db.commit()
         return {
             "student_id": student_id,
@@ -362,14 +366,18 @@ def register_triclass_model(
     @app.get("/api/triclass/llm-results")
     def list_llm_results(request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            current(db, request)
+            actor, _ = current(db, request)
+            allowed_ids = {c["student_id"] for c in _extract_cohort(db, actor["id"])}
             rows = db.execute(
                 "SELECT student_id, rule_label, llm_label, confidence, reason, rag_refs_json FROM triclass_llm_results"
             ).fetchall()
             items = {}
             for r in rows:
-                items[int(r["student_id"])] = {
-                    "student_id": int(r["student_id"]),
+                sid = int(r["student_id"])
+                if sid not in allowed_ids:
+                    continue
+                items[sid] = {
+                    "student_id": sid,
                     "rule_label": r["rule_label"],
                     "llm_label": r["llm_label"],
                     "confidence": r["confidence"],

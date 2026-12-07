@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 
 from aqp.candidate_warning import _course_mean_score
+from aqp.eval_params import thresholds
 from aqp.stage_scoring import stage_portrait
 from aqp.store import connection
 
@@ -100,18 +101,19 @@ def register_student_process_insights(
                 )
 
             # Anomalies & Top-talent signals (Item 10)
+            top_thr, warn_thr = thresholds(db)
             warnings: list[str] = []
             if failed_courses > 0:
                 warnings.append(f"存在 {failed_courses} 门课程未通过")
             for n in portrait.get("warning_nodes", []):
                 if n.get("overdue"):
                     warnings.append(f"培养节点「{n['node']}」逾期未完成（截止 {n['due_on']}）")
-            if portrait.get("total") is not None and float(portrait["total"]) < 60:
-                warnings.append(f"阶段综合评分 {portrait['total']} 分，低于预警线 60 分")
+            if portrait.get("total") is not None and float(portrait["total"]) < warn_thr:
+                warnings.append(f"阶段综合评分 {portrait['total']} 分，低于预警线 {warn_thr} 分")
 
             top_signals: list[str] = []
-            if portrait.get("total") is not None and float(portrait["total"]) >= 90:
-                top_signals.append(f"阶段综合评分 {portrait['total']} 分，达到拔尖档（≥90 分）")
+            if portrait.get("total") is not None and float(portrait["total"]) >= top_thr:
+                top_signals.append(f"阶段综合评分 {portrait['total']} 分，达到拔尖档（≥{top_thr} 分）")
             if (portrait.get("research_score") or 0) >= 85:
                 top_signals.append(f"科研成果维度得分 {portrait.get('research_score')} 分（高水平产出突出）")
             if portrait.get("candidate_recommended") is True:

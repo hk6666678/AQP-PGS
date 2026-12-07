@@ -136,7 +136,7 @@ def register_thesis_insights(
     @app.post("/api/thesis-insights/comprehensive-review/{version_id}")
     def comprehensive_thesis_review(version_id: int, request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            current(db, request)
+            actor, _ = current(db, request)
             pv = db.execute(
                 """SELECT pv.id, pv.version, pv.student_id, pv.title, s.name AS student_name, s.major, s.level
                    FROM paper_versions pv
@@ -150,12 +150,18 @@ def register_thesis_insights(
             title = str(pv["title"] or "")
 
             from aqp.stage_scoring import stage_portrait
-            p_data = stage_portrait(db, 2, sid) or {}
+            p_data = stage_portrait(db, actor["id"], sid) or {}
+            all_research = p_data.get("research_scores", [])
             student_papers = [
                 {"title": r.get("title", ""), "kind": r.get("kind", ""), "role": r.get("role", ""), "points": r.get("personal")}
-                for r in p_data.get("research_scores", [])
+                for r in all_research
+                if "专利" not in str(r.get("kind", ""))
             ]
-            student_patents: list[str] = []
+            student_patents = [
+                str(r.get("title") or r.get("key") or "已登记专利")
+                for r in all_research
+                if "专利" in str(r.get("kind", ""))
+            ]
 
             # Latest blind review
             rev = db.execute(

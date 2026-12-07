@@ -12,6 +12,7 @@ from typing import Any
 from docx import Document
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 
+from aqp.accounts import require_admin
 from aqp.store import audit, connection
 
 
@@ -136,6 +137,7 @@ def register_knowledge_base(
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
+            require_admin(db, actor["id"])
             try:
                 cur = db.execute(
                     """INSERT INTO knowledge_documents (title, category, source, file_name, chunk_count, created_by, created_at)
@@ -150,7 +152,7 @@ def register_knowledge_base(
                     "INSERT INTO knowledge_chunks (doc_id, chunk_index, content, created_at) VALUES (?,?,?,?)",
                     (doc_id, idx, ch, now),
                 )
-            audit(db, actor["id"], "knowledge.create", f"doc={doc_id},chunks={len(chunks)}")
+            audit(db, actor["id"], "knowledge.create", str(doc_id), f'{{"chunks":{len(chunks)}}}')
             db.commit()
             return {"id": doc_id, "title": title.strip(), "chunk_count": len(chunks)}
 
@@ -158,6 +160,7 @@ def register_knowledge_base(
     def delete_document(doc_id: int, request: Request) -> None:
         with connection(path) as db:
             actor, _ = current(db, request)
+            require_admin(db, actor["id"])
             db.execute("DELETE FROM knowledge_chunks WHERE doc_id=?", (doc_id,))
             db.execute("DELETE FROM knowledge_documents WHERE id=?", (doc_id,))
             audit(db, actor["id"], "knowledge.delete", str(doc_id))

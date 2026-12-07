@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import sqlite3
 import uuid
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from openpyxl import load_workbook
 
+from aqp.accounts import require_admin
 from aqp.store import audit, connection
 
 
@@ -141,6 +143,7 @@ def register_import_wizard(
         duplicates: list[str] = []
         with connection(path) as db:
             actor, _ = current(db, request)
+            require_admin(db, actor["id"])
             existing = {
                 str(r["student_number"])
                 for r in db.execute("SELECT student_number FROM students")
@@ -172,7 +175,7 @@ def register_import_wizard(
                 )
                 existing.add(sn)
                 inserted += 1
-            audit(db, actor["id"], "import_wizard.students", f"inserted={inserted},dup={skipped_duplicate}")
+            audit(db, actor["id"], "import_wizard.students", "students", json.dumps({"inserted": inserted, "skipped_duplicate": skipped_duplicate}))
             db.commit()
         return {
             "total": len(rows),
@@ -194,6 +197,7 @@ def register_import_wizard(
         duplicates: list[str] = []
         with connection(path) as db:
             actor, _ = current(db, request)
+            require_admin(db, actor["id"])
             existing = {
                 str(r["mentor_number"])
                 for r in db.execute("SELECT mentor_number FROM mentor_directory")
@@ -218,7 +222,7 @@ def register_import_wizard(
                 )
                 existing.add(mn)
                 inserted += 1
-            audit(db, actor["id"], "import_wizard.mentors", f"inserted={inserted},dup={skipped_duplicate}")
+            audit(db, actor["id"], "import_wizard.mentors", "mentors", json.dumps({"inserted": inserted, "skipped_duplicate": skipped_duplicate}))
             db.commit()
         return {
             "total": len(rows),
