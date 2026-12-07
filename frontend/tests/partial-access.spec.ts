@@ -13,7 +13,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await p.getByLabel("用户名",{exact:true}).fill(username);
     await p.getByLabel("密码",{exact:true}).fill(password);
     await p.getByRole("button",{name:"登录平台"}).click();
-    await expect(p.getByRole("heading",{name:"Agent 智能问答"})).toBeVisible();
+    await expect(p.getByRole("heading",{name:"拔尖人才模拟评价"})).toBeVisible();
   }
   await login(page,"synthetic-admin");
   const me = await (await page.request.get("/api/me")).json();
