@@ -27,18 +27,41 @@ def _login(client: TestClient, username: str) -> str:
     return str(response.json()["csrf_token"])
 
 
+def _mid_student_id(database: Path) -> int:
+    with connection(database) as db:
+        row = db.execute(
+            "SELECT student_id FROM stage_simulation_students "
+            "WHERE stage='培养中期' AND progress_score IS NOT NULL AND progress_score != 95 "
+            "ORDER BY student_id LIMIT 1"
+        ).fetchone()
+    assert row is not None
+    return int(row["student_id"])
+
+
+def _thesis_student_id(database: Path) -> int:
+    with connection(database) as db:
+        row = db.execute(
+            "SELECT student_id FROM stage_simulation_students "
+            "WHERE stage='论文评阅期' AND progress_score IS NOT NULL AND progress_score > 0 "
+            "ORDER BY student_id LIMIT 1"
+        ).fetchone()
+    assert row is not None
+    return int(row["student_id"])
+
+
 def test_formal_publication_requires_approved_rules_and_marks_simulation(tmp_path: Path) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-admin")
+    sid = _mid_student_id(tmp_path / "aqp.sqlite3")
 
-    portrait = client.get("/api/students/73/stage-evaluation")
+    portrait = client.get(f"/api/students/{sid}/stage-evaluation")
     assert portrait.status_code == 200
     body = portrait.json()
     assert body["publication_caliber"] == "模拟口径"
     assert body["publication_missing_rules"]
 
     resp = client.post(
-        "/api/students/73/stage-evaluation/publications",
+        f"/api/students/{sid}/stage-evaluation/publications",
         headers={"x-csrf-token": csrf},
         json={"mode": "formal"},
     )
@@ -49,6 +72,7 @@ def test_formal_publication_requires_approved_rules_and_marks_simulation(tmp_pat
 def test_simulation_publication_correction_and_institute_no_double_count(tmp_path: Path) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-admin")
+    sid = _mid_student_id(tmp_path / "aqp.sqlite3")
 
     before_profile = client.get("/api/evaluation/institute-profile?scope=due").json()
     before_stage = before_profile["stages"][0]
@@ -57,7 +81,7 @@ def test_simulation_publication_correction_and_institute_no_double_count(tmp_pat
 
     # Publish v1 (simulation)
     pub1 = client.post(
-        "/api/students/73/stage-evaluation/publications",
+        f"/api/students/{sid}/stage-evaluation/publications",
         headers={"x-csrf-token": csrf},
         json={"mode": "simulation"},
     )
@@ -69,7 +93,7 @@ def test_simulation_publication_correction_and_institute_no_double_count(tmp_pat
 
     # Correct & publish v2
     pub2 = client.post(
-        "/api/students/73/stage-evaluation/publications",
+        f"/api/students/{sid}/stage-evaluation/publications",
         headers={"x-csrf-token": csrf},
         json={
             "mode": "simulation",
@@ -96,11 +120,11 @@ def test_simulation_publication_correction_and_institute_no_double_count(tmp_pat
     assert history[1]["is_current"] is False
 
     # Personal portrait uses current effective version
-    portrait = client.get("/api/students/73/stage-evaluation").json()
+    portrait = client.get(f"/api/students/{sid}/stage-evaluation").json()
     assert portrait["publication_current"]["version"] == 2
     assert portrait["total"] == v2["total"]
 
-    # Institute profile uses current effective version and does NOT double-count student 73
+    # Institute profile uses current effective version and does NOT double-count student
     after_profile = client.get("/api/evaluation/institute-profile?scope=due").json()
     after_stage = next(s for s in after_profile["stages"] if s["stage"] == stage_name)
     assert after_stage["due"] == before_due
@@ -109,8 +133,9 @@ def test_simulation_publication_correction_and_institute_no_double_count(tmp_pat
 def test_publication_requires_write_permission(tmp_path: Path) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-viewer")
+    sid = _mid_student_id(tmp_path / "aqp.sqlite3")
     resp = client.post(
-        "/api/students/73/stage-evaluation/publications",
+        f"/api/students/{sid}/stage-evaluation/publications",
         headers={"x-csrf-token": csrf},
         json={"mode": "simulation"},
     )
@@ -120,11 +145,12 @@ def test_publication_requires_write_permission(tmp_path: Path) -> None:
 def test_corrections_recalculate_and_preserve_source_scores(tmp_path: Path) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-admin")
-    url = "/api/students/50/stage-evaluation"
     database = tmp_path / "aqp.sqlite3"
-    query = "SELECT progress_score, thesis_score FROM stage_simulation_students WHERE student_id=50"
+    sid = _thesis_student_id(database)
+    url = f"/api/students/{sid}/stage-evaluation"
+    query = "SELECT progress_score, thesis_score FROM stage_simulation_students WHERE student_id=?"
     with connection(database) as db:
-        source = db.execute(query).fetchall()
+        source = db.execute(query, (sid,)).fetchall()
     for correction in (
         {"corrected_thesis_score": 0},
         {"corrected_progress_score": 100},
@@ -139,13 +165,13 @@ def test_corrections_recalculate_and_preserve_source_scores(tmp_path: Path) -> N
         items = {item["name"]: item for item in snapshot["items"]}
         assert items["学位论文"]["score"] == 0
         if "corrected_progress_score" in correction:
-            assert items["培养进展"]["score"] == 100
+            assert items["课程成绩与培养进展"]["score"] == 100
         assert snapshot["total"] == round(sum(item["score"] * item["weight"] / 100 for item in items.values()), 2)
     portrait = client.get(url).json()
     assert portrait["items"] == snapshot["items"]
     assert portrait["total"] == snapshot["total"]
     with connection(database) as db:
-        assert db.execute(query).fetchall() == source
+        assert db.execute(query, (sid,)).fetchall() == source
 
 
 @pytest.mark.parametrize("field", ["corrected_progress_score", "corrected_thesis_score"])
@@ -153,8 +179,9 @@ def test_corrections_recalculate_and_preserve_source_scores(tmp_path: Path) -> N
 def test_invalid_correction_scores_are_rejected(tmp_path: Path, field: str, value: int | str) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-admin")
+    sid = _thesis_student_id(tmp_path / "aqp.sqlite3")
     response = client.post(
-        "/api/students/50/stage-evaluation/publications",
+        f"/api/students/{sid}/stage-evaluation/publications",
         headers={"x-csrf-token": csrf},
         json={"mode": "simulation", field: value},
     )
@@ -165,7 +192,8 @@ def test_invalid_correction_scores_are_rejected(tmp_path: Path, field: str, valu
 def test_restricted_portrait_withholds_publication_versions(tmp_path: Path, restricted: str) -> None:
     client = _client(tmp_path)
     csrf = _login(client, "pub-admin")
-    url = "/api/students/50/stage-evaluation"
+    sid = _thesis_student_id(tmp_path / "aqp.sqlite3")
+    url = f"/api/students/{sid}/stage-evaluation"
     baseline = client.get(url).json()
     for reason in ("", "复核"):
         response = client.post(
@@ -186,8 +214,8 @@ def test_restricted_portrait_withholds_publication_versions(tmp_path: Path, rest
         for category in categories:
             for operation in ("view", "identity", "analyze"):
                 db.execute(
-                    "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
-                    (viewer, category, operation),
+                    "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=?",
+                    (viewer, category, operation, sid),
                 )
     response = client.get(url)
     assert response.status_code == 200
@@ -201,6 +229,7 @@ def test_restricted_portrait_withholds_publication_versions(tmp_path: Path, rest
     assert portrait["items"][1] == baseline["items"][1]
     if restricted == "thesis_restricted":
         assert portrait["total"] is None
-        assert portrait["items"][2]["score"] is None
+        assert portrait["items"][3]["score"] is None
     else:
-        assert portrait["total"] == baseline["total"]
+        assert portrait["total"] is None
+        assert portrait["items"][2]["score"] is None

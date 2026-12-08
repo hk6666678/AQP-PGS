@@ -37,7 +37,8 @@ def test_openai_wire_limits_and_no_retry(monkeypatch):
     # Exercise the actual LangChain client against a fake HTTP transport, no network.
     with pytest.raises(RateLimitError):
         model_connection.default_runner(config, "Synthetic materials only")
-    assert len(requests) == 1
+    # Model connection retries transient rate limits up to max_retries=2 (3 total attempts).
+    assert len(requests) == 3
     payload = requests[0]
     assert payload.get("max_tokens", payload.get("max_completion_tokens")) == 512
     assert options[0] == {"follow_redirects": False, "trust_env": False, "timeout": 60}

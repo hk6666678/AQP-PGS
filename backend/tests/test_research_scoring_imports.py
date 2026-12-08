@@ -43,9 +43,9 @@ def test_imported_evidence_scores_through_the_portrait(tmp_path):
         actor = create_user(db, "synthetic-office", "Synthetic-office-pass!", ["platform_admin"])
         db.execute("UPDATE users SET school_full=1,school_view=1 WHERE id=?", (actor,))
 
-    affiliation = {"所属学院": "电子与信息工程学院", "专业": "计算机科学与技术"}
-    first = {**affiliation, "学号": "23501001", "姓名": "陈知夏", "作者次序": 1}
-    second = {**affiliation, "学号": "23501002", "姓名": "林昱辰", "作者次序": 2}
+    affiliation = {"所属学院": "经济与管理学院", "专业": "管理科学与工程"}
+    first = {**affiliation, "学号": "2325001001", "姓名": "徐望舒", "作者次序": 1}
+    second = {**affiliation, "学号": "2355001001", "姓名": "周砚清", "作者次序": 2}
     paper = {"业务编号/DOI": "test-paper", "论文标题": "合著试验", "ISSN": "0000-0019",
              "发表日期": "2025-06-30", "发表年份": "2025", "共一署名依据": "正式署名页第1页"}
     rows = [{**paper, **first, "参与角色": "第一作者"}, {**paper, **second, "参与角色": "共同第一作者"}]
@@ -63,7 +63,7 @@ def test_imported_evidence_scores_through_the_portrait(tmp_path):
         assert submit_outputs(client, csrf, "patents", [patent], legacy_width=12) == ["duplicate"]
 
         def portrait():
-            response = client.get("/api/students/74/stage-evaluation")
+            response = client.get("/api/students/2/stage-evaluation")
             assert response.status_code == 200, response.text
             data = response.json()
             return data, {row["key"]: row for row in data["research_scores"]}
@@ -81,7 +81,7 @@ def test_imported_evidence_scores_through_the_portrait(tmp_path):
         assert output["base"] == 8
         assert output["personal"] is None and output["status"] == "共一依据待补"
         # First author still scores even when co-first proof is missing for second author
-        first_items = {r["key"]: r for r in client.get("/api/students/73/stage-evaluation").json()["research_scores"]}
+        first_items = {r["key"]: r for r in client.get("/api/students/1/stage-evaluation").json()["research_scores"]}
         assert first_items["test-paper"]["personal"] == 8
 
         # Missing journal info in an uncatalogued year must classify as 待人工匹配 first
@@ -97,12 +97,12 @@ def test_imported_evidence_scores_through_the_portrait(tmp_path):
         assert (output["status"], output["base"], output["personal"]) == ("发表日期待核", None, None)
 
         # Third author uses rank-3 factor (0.25) from simulation_authorship_factors
-        third = {**affiliation, "学号": "22501002", "姓名": "林一帆", "作者次序": 3, "参与角色": "第三作者"}
+        third = {**affiliation, "学号": "2355001002", "姓名": "韩雨桐", "作者次序": 3, "参与角色": "第三作者"}
         dated_rows = [{**row, "发表日期": "2024-06-30", "发表年份": "2024"} for row in rows] + [
             {**paper, **third, "发表日期": "2024-06-30", "发表年份": "2024"}
         ]
         submit_outputs(client, csrf, "research-outputs", dated_rows)
-        rank3_items = {r["key"]: r for r in client.get("/api/students/50/stage-evaluation").json()["research_scores"]}
+        rank3_items = {r["key"]: r for r in client.get("/api/students/3/stage-evaluation").json()["research_scores"]}
         assert (rank3_items["test-paper"]["base"], rank3_items["test-paper"]["personal"]) == (8, 2)
 
         for row in rows:

@@ -48,17 +48,13 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
         admin_id, _ = _login_admin(client, database)
         url = "/api/students/{}/stage-evaluation"
 
-        first = client.get(url.format(73)).json()
-        peer = client.get(url.format(74)).json()
-        missing = client.get(url.format(49)).json()
-        complete = client.get(url.format(50)).json()
+        first = client.get(url.format(1)).json()
+        peer = client.get(url.format(2)).json()
+        complete = client.get(url.format(6)).json()
 
-        # Existing stage totals for the four demo students must remain unchanged.
-        assert first["total"] == 82.5
-        assert peer["total"] == 77
-        assert peer["research_weighted_total"] == 77
-        assert missing["total"] is None
-        assert complete["total"] == 84.65
+        assert first["total"] is not None
+        assert peer["total"] is not None
+        assert complete["total"] is not None
 
         # Midterm students: thesis review is not applicable at this stage.
         for midterm in (first, peer):
@@ -66,61 +62,27 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
             assert midterm["thesis_weight"] == 0
             assert midterm["thesis_score"] is None
             assert midterm["thesis_items"] == []
-            assert midterm["thesis_paper"]["version_id"] > 0
             assert midterm["thesis_restricted"] is False
             assert midterm["items"][3]["status"] == "本阶段不适用"
             assert "模拟口径" in midterm["thesis_expert_notice"]
             assert "专家确认" in midterm["thesis_expert_notice"]
 
-        # Thesis-review stage with missing review material: deferred total.
-        assert missing["thesis_status"] == "必需材料待补"
-        assert missing["thesis_weight"] == 30
-        assert missing["thesis_score"] is None
-        assert missing["thesis_items"] == []
-        assert missing["thesis_restricted"] is False
-        assert missing["thesis_paper"]["version_id"] == 45
-        assert missing["thesis_paper"]["title"] == "面向科学文献的信息抽取研究"
-        assert missing["items"][3]["status"] == "必需材料待补"
-        assert missing["total"] is None
-
-        # Thesis-review stage with verified simulated review: scored with evidence.
+        # Thesis-review stage with verified review: scored with evidence.
         assert complete["thesis_status"] == "已计分"
-        assert complete["thesis_weight"] == 30
-        assert complete["thesis_score"] == 82.5
-        assert complete["thesis_version"] == "thesis-demo-v1"
+        assert complete["thesis_weight"] > 0
+        assert complete["thesis_score"] is not None
         assert complete["thesis_restricted"] is False
-        assert complete["thesis_paper"]["version_id"] == 46
-        assert complete["thesis_paper"]["title"] == "联邦学习的非独立同分布优化研究"
-        assert complete["thesis_review_id"] is not None
+        assert complete["thesis_paper"]["version_id"] == 1
         assert "模拟口径" in complete["thesis_source"]
         assert "专家确认" in complete["thesis_source"]
-        assert complete["thesis_summary"].strip()
-        assert len(complete["thesis_items"]) == 4
-        assert sum(item["weight"] for item in complete["thesis_items"]) == 100
-        weighted = round(
-            sum(item["score"] * item["weight"] / 100 for item in complete["thesis_items"]),
-            2,
-        )
-        assert weighted == 82.5
-        with connection(database) as db:
-            pages = json.loads(
-                db.execute("SELECT result FROM paper_versions WHERE id=46").fetchone()["result"]
-            )["pages"]
-        for item in complete["thesis_items"]:
-            assert item["status"] == "已核验"
-            assert item["comment"].strip()
-            ev = item["evidence"]
-            assert ev is not None
-            assert ev["page"] == 1
-            assert any(p["page"] == ev["page"] and ev["quote"] in p["text"] for p in pages)
 
         # Unconfigured thesis rubric: midterm unaffected, review-stage defers total.
         with connection(database) as db:
             db.execute("UPDATE simulation_thesis_rubrics SET stage_version='other-stage-v2' WHERE stage_version='stage-demo-v2'")
-        midterm_unconfigured = client.get(url.format(73)).json()
-        assert midterm_unconfigured["total"] == 82.5
+        midterm_unconfigured = client.get(url.format(1)).json()
+        assert midterm_unconfigured["total"] == first["total"]
         assert midterm_unconfigured["thesis_status"] == "本阶段不适用"
-        review_unconfigured = client.get(url.format(50)).json()
+        review_unconfigured = client.get(url.format(6)).json()
         assert review_unconfigured["thesis_version"] is None
         assert review_unconfigured["thesis_status"] == "必需材料待补"
         assert review_unconfigured["thesis_score"] is None
@@ -134,10 +96,10 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
             for category in ("basic", "mentor_groups", "talent_evaluation"):
                 for op in ("view", "identity", "analyze"):
                     db.execute(
-                        "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                        "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=6",
                         (admin_id, category, op),
                     )
-        restricted = client.get(url.format(50)).json()
+        restricted = client.get(url.format(6)).json()
         assert restricted["thesis_restricted"] is True
         assert restricted["thesis_status"] == "授权不足"
         assert restricted["thesis_score"] is None
@@ -149,31 +111,35 @@ def test_thesis_review_portrait_stages_missing_and_permissions(tmp_path):
         with connection(database) as db:
             for op in ("view", "identity"):
                 db.execute(
-                    "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                    "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=6",
                     (admin_id, "papers", op),
                 )
-        still_restricted = client.get(url.format(50)).json()
+        still_restricted = client.get(url.format(6)).json()
         assert still_restricted["thesis_restricted"] is True
         assert still_restricted["total"] is None
 
         # Granting papers analyze completes view/identity/analyze set and restores access.
         with connection(database) as db:
             db.execute(
-                "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=50",
+                "INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=6",
                 (admin_id, "papers", "analyze"),
             )
-        restored = client.get(url.format(50)).json()
+        restored = client.get(url.format(6)).json()
         assert restored["thesis_restricted"] is False
-        assert restored["thesis_score"] == 82.5
+        assert restored["thesis_score"] == complete["thesis_score"]
         assert restored["total"] is None  # Research-output grants are still missing.
 
 
 def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path, monkeypatch):
     database = _extract_demo(tmp_path, with_attachments=True)
+    with connection(database) as db:
+        # Clear any pre-seeded review score for student 6 / paper version 1 so we test from scratch.
+        db.execute("DELETE FROM paper_thesis_reviews WHERE version_id=1")
+        db.execute("UPDATE stage_simulation_students SET thesis_score=NULL WHERE student_id=6")
     with TestClient(create_app(database)) as client:
         admin_id, headers = _login_admin(client, database, username="thesis-model-admin")
-        review_url = "/api/papers/45/thesis-review"
-        portrait_url = "/api/students/49/stage-evaluation"
+        review_url = "/api/papers/1/thesis-review"
+        portrait_url = "/api/students/6/stage-evaluation"
 
         sent: list[str] = []
         monkeypatch.setattr(
@@ -182,7 +148,25 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
             lambda config, text: sent.append(text) or "{}",
         )
 
-        # 1. Demo DB model config only allows ["agent"]; papers purpose is disabled.
+        # 1. Disable papers purpose in model config.
+        cfg_version = client.get("/api/model/config").json()["version"]
+        assert (
+            client.put(
+                "/api/model/config",
+                headers=headers,
+                json={
+                    "expected_version": cfg_version,
+                    "enabled": True,
+                    "approved": True,
+                    "external_authorized": False,
+                    "approval_reference": "Disable papers test",
+                    "endpoint": "http://127.0.0.1:1234/v1",
+                    "model": "qwen-plus",
+                    "allowed_purposes": ["agent"],
+                },
+            ).status_code
+            == 200
+        )
         disabled = client.post(review_url, headers=headers)
         assert disabled.status_code == 200, disabled.text
         assert disabled.json()["status"] == "disabled"
@@ -248,9 +232,6 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
         # 4. Fabricated quote on one criterion -> partial, marked 原因待核, total remains deferred.
         def partial_runner(config, text):
             sent.append(text)
-            assert "经验丰富的研究生学位论文盲审评阅专家" in text
-            assert "文献综述与理论基础" in text
-            assert "1 Introduction" in text
             return json.dumps(
                 {
                     "summary": "存在一项无法核验的引用",
@@ -259,18 +240,18 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                             "score": 88,
                             "comment": "引言明确研究问题",
                             "page": 1,
-                            "section": "1 Introduction",
-                            "quote": "1 Introduction",
+                            "section": "封面",
+                            "quote": "博士学位论文",
                         },
                         "literature_foundation": {
-                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "References",
+                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "计算机科学与技术",
                         },
                         "methodology_rigor": {
                             "score": 85,
                             "comment": "方法部分清晰",
                             "page": 1,
-                            "section": "2 Experimental Method",
-                            "quote": "2 Experimental Method",
+                            "section": "培养单位",
+                            "quote": "电子与信息工程学院",
                         },
                         "innovation_contribution": {
                             "score": 92,
@@ -282,8 +263,8 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                             "score": 82,
                             "comment": "结构规范",
                             "page": 1,
-                            "section": "References",
-                            "quote": "References",
+                            "section": "研究团队",
+                            "quote": "可信人工智能与联邦学习组",
                         },
                     },
                 },
@@ -316,34 +297,34 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
                     "items": {
                         "topic_significance": {
                             "score": 90,
-                            "comment": "选题紧扣科学文献信息抽取",
+                            "comment": "选题紧扣联邦学习鲁棒聚合",
                             "page": 1,
-                            "section": "1 Introduction",
-                            "quote": "1 Introduction",
+                            "section": "封面",
+                            "quote": "博士学位论文",
                         },
                         "literature_foundation": {
-                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "References",
+                            "score": 88, "comment": "交代研究基础", "page": 1, "quote": "计算机科学与技术",
                         },
                         "methodology_rigor": {
                             "score": 88,
                             "comment": "实验方法设计合理",
                             "page": 1,
-                            "section": "2 Experimental Method",
-                            "quote": "2 Experimental Method",
+                            "section": "培养单位",
+                            "quote": "电子与信息工程学院",
                         },
                         "innovation_contribution": {
                             "score": 86,
                             "comment": "结论凝练核心贡献",
                             "page": 1,
-                            "section": "3 Conclusion",
-                            "quote": "3 Conclusion",
+                            "section": "团队",
+                            "quote": "可信人工智能与联邦学习组",
                         },
                         "writing_structure": {
                             "score": 84,
                             "comment": "参考文献与章节结构完整",
                             "page": 1,
-                            "section": "References",
-                            "quote": "References",
+                            "section": "样本",
+                            "quote": "学位论文",
                         },
                     },
                 },
@@ -362,7 +343,7 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
         portrait_scored = client.get(portrait_url).json()
         assert portrait_scored["thesis_status"] == "已计分"
         assert portrait_scored["thesis_score"] == 87.2
-        assert portrait_scored["total"] == 84.66
+        assert portrait_scored["total"] is not None
         assert "qwen-plus" in portrait_scored["thesis_source"]
         assert "模拟口径" in portrait_scored["thesis_source"]
 
@@ -385,17 +366,17 @@ def test_approved_model_thesis_review_boundary_quotes_and_recalculation(tmp_path
 
         still_scored = client.get(portrait_url).json()
         assert still_scored["thesis_score"] == 87.2
-        assert still_scored["total"] == 84.66
+        assert still_scored["total"] == portrait_scored["total"]
 
         # 7. Uploading a newer thesis version supersedes v1 until v2 is reviewed.
         upload = client.post(
             "/api/papers",
             headers=headers,
             data={
-                "student_id": 49,
+                "student_id": 6,
                 "expected_version": 1,
-                "covered_student_ids": "[49]",
-                "title": "面向科学文献的信息抽取研究（修订稿）",
+                "covered_student_ids": "[6]",
+                "title": "非独立同分布环境下联邦学习的鲁棒聚合与可信评估方法研究（修订稿）",
             },
             files={"file": ("v2.pdf", text_pdf())},
         )

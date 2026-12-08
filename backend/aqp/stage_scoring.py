@@ -109,7 +109,7 @@ def stage_portrait(
             total += score * weight / 100
         items.append({"name": name, "score": score, "weight": weight, "status": status, "basis": basis})
     stage_total = round(total, 2) if complete else None
-    research["research_weighted_total"] = stage_total
+    research["research_weighted_total"] = None if research["research_restricted"] else stage_total
     return {"mode": "simulation", "cycle": record["cycle"], "stage": record["stage"],
             "cutoff": record["cutoff"], "rule_version": record["version"], "items": items,
             "total": stage_total,

@@ -134,6 +134,7 @@ def test_live_synthetic_flow(client, tmp_path, monkeypatch, caplog):
         update_grants(
             client, headers, ["view", "maintain", "analyze", "identity", "download"]
         )
+        monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(fixture_db))
         response = post_fixture(f"/api/papers/{paper['id']}/semantic")
         assert response.status_code == 200
         features = response.json()
