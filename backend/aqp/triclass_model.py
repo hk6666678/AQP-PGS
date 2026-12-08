@@ -50,8 +50,18 @@ class LlmClassifyRequest(BaseModel):
 def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False) -> list[dict[str, Any]]:
     top_thr, warn_thr = thresholds(db)
     students = db.execute(
-        "SELECT id, student_number, name, college, major, level FROM students ORDER BY id"
+        "SELECT id, student_number, name, college, major, level, entry_year FROM students ORDER BY id"
     ).fetchall()
+    group_by_student: dict[int, str] = {}
+    for gr in db.execute(
+        """SELECT r.student_id, g.name AS group_name
+           FROM mentor_group_relations r
+           JOIN research_groups g ON g.id = r.group_id
+           ORDER BY r.start_date DESC, r.id DESC"""
+    ).fetchall():
+        sid_g = int(gr["student_id"])
+        if sid_g not in group_by_student:
+            group_by_student[sid_g] = str(gr["group_name"])
     rows: list[dict[str, Any]] = []
     for s in students:
         sid = int(s["id"])
@@ -88,6 +98,8 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
                 "name": s["name"],
                 "major": s["major"],
                 "level": s["level"],
+                "grade": str(s["entry_year"] or ""),
+                "group_name": group_by_student.get(sid, "未归属课题组"),
                 "stage": p.get("stage", ""),
                 "total": total,
                 "rule_class": rule_cls,
@@ -234,6 +246,92 @@ def _metrics_3x3(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
     return {"accuracy": round(acc, 3), "confusion_matrix": cm.tolist(), "per_class": per_class}
 
 
+def _calibration_metrics(y_true: np.ndarray, probs: np.ndarray, n_bins: int = 5) -> dict[str, Any]:
+    """Multiclass Brier score and Expected Calibration Error (ECE) per TRIPOD+AI reporting."""
+    if len(y_true) == 0:
+        return {"brier_score": None, "ece": None, "bins": []}
+    y_oh = np.eye(3)[y_true]
+    brier = float(np.mean(np.sum((probs - y_oh) ** 2, axis=1)))
+    conf = probs.max(axis=1)
+    pred = probs.argmax(axis=1)
+    correct = (pred == y_true).astype(np.float64)
+    ece = 0.0
+    bins_out: list[dict[str, Any]] = []
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    for b in range(n_bins):
+        lo, hi = float(edges[b]), float(edges[b + 1])
+        mask = (conf >= lo) & (conf <= hi if b == n_bins - 1 else conf < hi)
+        cnt = int(mask.sum())
+        if cnt > 0:
+            avg_conf = float(conf[mask].mean())
+            avg_acc = float(correct[mask].mean())
+            ece += (cnt / len(y_true)) * abs(avg_acc - avg_conf)
+            bins_out.append({
+                "range": f"{lo:.1f}-{hi:.1f}",
+                "count": cnt,
+                "avg_confidence": round(avg_conf, 3),
+                "empirical_accuracy": round(avg_acc, 3),
+            })
+    return {"brier_score": round(brier, 4), "ece": round(float(ece), 4), "bins": bins_out}
+
+
+def _temporal_validation(
+    cohort: list[dict[str, Any]],
+    trainer: Callable[[np.ndarray, np.ndarray, int], tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]],
+    seed: int,
+) -> dict[str, Any]:
+    """Out-of-time validation: train on earlier grades, evaluate on the latest grade."""
+    grades = sorted({c.get("grade", "") for c in cohort if c.get("grade", "")})
+    if len(grades) < 2:
+        return {"available": False, "reason": "样本仅含单一入学年级，暂无法执行跨届时间外验证"}
+    latest = grades[-1]
+    tr_idx = [i for i, c in enumerate(cohort) if c.get("grade", "") != latest]
+    te_idx = [i for i, c in enumerate(cohort) if c.get("grade", "") == latest]
+    if len(tr_idx) < 4 or len(te_idx) < 2:
+        return {"available": False, "reason": "按年级切分后训练或测试样本不足"}
+    X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
+    y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
+    predict, _ = trainer(X[tr_idx], y[tr_idx], seed)
+    te_probs = predict(X[te_idx])
+    te_pred = te_probs.argmax(axis=1)
+    return {
+        "available": True,
+        "train_grades": grades[:-1],
+        "test_grade": latest,
+        "train_size": len(tr_idx),
+        "test_size": len(te_idx),
+        "metrics": _metrics_3x3(y[te_idx], te_pred),
+        "calibration": _calibration_metrics(y[te_idx], te_probs),
+    }
+
+
+def _group_validation(
+    cohort: list[dict[str, Any]],
+    y_true: np.ndarray,
+    all_pred: np.ndarray,
+    all_probs: np.ndarray,
+) -> list[dict[str, Any]]:
+    """Subgroup evaluation by mentor group to detect performance drift or subgroup bias."""
+    by_group: dict[str, list[int]] = {}
+    for i, row in enumerate(cohort):
+        by_group.setdefault(str(row.get("group_name") or "未归属课题组"), []).append(i)
+    results: list[dict[str, Any]] = []
+    for gname, idxs in sorted(by_group.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        yt = y_true[idxs]
+        yp = all_pred[idxs]
+        pr = all_probs[idxs]
+        acc = float((yt == yp).mean()) if len(yt) else 0.0
+        cal = _calibration_metrics(yt, pr)
+        results.append({
+            "group_name": gname,
+            "support": len(idxs),
+            "accuracy": round(acc, 3),
+            "brier_score": cal["brier_score"],
+            "ece": cal["ece"],
+        })
+    return results
+
+
 def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: float, seed: int) -> dict[str, Any]:
     X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
     y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
@@ -253,11 +351,15 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
         te_probs = predict(X[te_idx])
         te_pred = te_probs.argmax(axis=1)
     else:
+        te_probs = np.zeros((0, 3), dtype=np.float64)
         te_pred = np.zeros(0, dtype=int)
     all_probs = predict(X)
     all_pred = all_probs.argmax(axis=1)
 
     metrics = _metrics_3x3(y[te_idx], te_pred)
+    calibration = _calibration_metrics(y[te_idx], te_probs)
+    temporal = _temporal_validation(cohort, trainer, seed)
+    by_group = _group_validation(cohort, y, all_pred, all_probs)
     importance = sorted(
         [
             {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
@@ -291,6 +393,10 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
         "train_size": len(tr_idx),
         "test_size": len(te_idx),
         "metrics": metrics,
+        "calibration": calibration,
+        "temporal_validation": temporal,
+        "group_validation": by_group,
+        "governance_notice": "本模型输出及校准/分组指标仅用于教育教学研究与辅助预警，不直接作为正式评价或学位决定依据（参考 TRIPOD+AI 透明报告规范）。",
         "feature_importance": importance,
         "predictions": predictions,
     }

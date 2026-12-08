@@ -33,6 +33,10 @@ class JournalPayload(BaseModel):
     impact_factor: float | None = Field(default=None, ge=0, le=500)
     importance_points: float = Field(default=50, ge=0, le=200)
     catalogue: str = Field(default="", max_length=160)
+    version_label: str = Field(default="2025版", max_length=60)
+    effective_from: str = Field(default="2025-01-01", max_length=20)
+    effective_to: str = Field(default="", max_length=20)
+    source_url: str = Field(default="", max_length=300)
 
 
 def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, Any]:
@@ -106,7 +110,8 @@ def register_journal_knowledge(
             like = f"%{q.strip()}%"
             rows = db.execute(
                 """SELECT id, name, issn, discipline, cas_quartile, ccf_rank,
-                          impact_factor, importance_points, catalogue, updated_at
+                          impact_factor, importance_points, catalogue,
+                          version_label, effective_from, effective_to, source_url, updated_at
                    FROM journal_knowledge
                    WHERE (? = '' OR name LIKE ? OR issn LIKE ? OR catalogue LIKE ? OR discipline LIKE ?)
                    ORDER BY importance_points DESC, name ASC""",
@@ -122,8 +127,9 @@ def register_journal_knowledge(
             require_admin(actor)
             db.execute(
                 """INSERT INTO journal_knowledge
-                   (name, issn, discipline, cas_quartile, ccf_rank, impact_factor, importance_points, catalogue, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+                   (name, issn, discipline, cas_quartile, ccf_rank, impact_factor, importance_points, catalogue,
+                    version_label, effective_from, effective_to, source_url, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(name) DO UPDATE SET
                      issn=excluded.issn,
                      discipline=excluded.discipline,
@@ -132,6 +138,10 @@ def register_journal_knowledge(
                      impact_factor=excluded.impact_factor,
                      importance_points=excluded.importance_points,
                      catalogue=excluded.catalogue,
+                     version_label=excluded.version_label,
+                     effective_from=excluded.effective_from,
+                     effective_to=excluded.effective_to,
+                     source_url=excluded.source_url,
                      updated_at=excluded.updated_at""",
                 (
                     body.name,
@@ -142,6 +152,10 @@ def register_journal_knowledge(
                     body.impact_factor,
                     body.importance_points,
                     body.catalogue,
+                    body.version_label,
+                    body.effective_from,
+                    body.effective_to,
+                    body.source_url,
                     now,
                 ),
             )

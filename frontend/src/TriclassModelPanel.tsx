@@ -34,6 +34,29 @@ type TrainResult = {
   feature_importance: { key: string; label: string; importance: number }[];
   predictions: PredictionRow[];
   notice: string;
+  calibration?: {
+    brier_score: number | null;
+    ece: number | null;
+    bins: { range: string; count: number; avg_confidence: number; empirical_accuracy: number }[];
+  };
+  temporal_validation?: {
+    available: boolean;
+    reason?: string;
+    train_grades?: string[];
+    test_grade?: string;
+    train_size?: number;
+    test_size?: number;
+    metrics?: { accuracy: number };
+    calibration?: { brier_score: number | null; ece: number | null };
+  };
+  group_validation?: {
+    group_name: string;
+    support: number;
+    accuracy: number;
+    brier_score: number | null;
+    ece: number | null;
+  }[];
+  governance_notice?: string;
 };
 
 type LlmResult = {
@@ -223,6 +246,55 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                     <span className="cw-imp-val">{Math.round(item.importance * 100)}%</span>
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="sr-card" style={{ marginBottom: 14 }}>
+            <h4>科研验证与校准报告（TRIPOD+AI 透明评估）</h4>
+            {result.governance_notice && <p className="hint" style={{ marginTop: 4 }}>{result.governance_notice}</p>}
+            <div className="sr-two-col" style={{ marginTop: 10 }}>
+              <div>
+                <strong>概率校准与跨届时间外验证</strong>
+                <ul style={{ margin: "6px 0 0 18px", padding: 0, lineHeight: 1.7 }}>
+                  <li>
+                    测试集多分类 Brier Score：<strong>{result.calibration?.brier_score ?? "—"}</strong>（越低越准） · ECE 期望校准误差：<strong>{result.calibration?.ece ?? "—"}</strong>
+                  </li>
+                  {result.temporal_validation?.available ? (
+                    <li>
+                      跨届时间外验证（训练集 {result.temporal_validation.train_grades?.join("/")} 级 {result.temporal_validation.train_size} 人 → 验证集 {result.temporal_validation.test_grade} 级 {result.temporal_validation.test_size} 人）：准确率{" "}
+                      <strong>{Math.round((result.temporal_validation.metrics?.accuracy ?? 0) * 100)}%</strong> · Brier{" "}
+                      <strong>{result.temporal_validation.calibration?.brier_score ?? "—"}</strong>
+                    </li>
+                  ) : (
+                    <li>跨届时间外验证：{result.temporal_validation?.reason || "暂不可用"}</li>
+                  )}
+                </ul>
+              </div>
+              <div>
+                <strong>按导师组分组表现</strong>
+                <div className="table-wrap" style={{ marginTop: 6 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>导师组</th>
+                        <th>样本</th>
+                        <th>准确率</th>
+                        <th>Brier</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(result.group_validation || []).slice(0, 6).map((g) => (
+                        <tr key={g.group_name}>
+                          <td>{g.group_name}</td>
+                          <td>{g.support}</td>
+                          <td>{Math.round(g.accuracy * 100)}%</td>
+                          <td>{g.brier_score ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

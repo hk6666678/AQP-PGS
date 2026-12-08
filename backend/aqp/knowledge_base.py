@@ -80,7 +80,8 @@ def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> 
     if not q_tokens:
         return []
     rows = db.execute(
-        """SELECT c.id, c.doc_id, c.chunk_index, c.content, d.title AS doc_title, d.category, d.source
+        """SELECT c.id, c.doc_id, c.chunk_index, c.content, d.title AS doc_title, d.category, d.source,
+                  d.version_label, d.effective_from, d.effective_to
            FROM knowledge_chunks c
            JOIN knowledge_documents d ON d.id = c.doc_id"""
     ).fetchall()
@@ -98,6 +99,9 @@ def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> 
                 "doc_title": str(r["doc_title"]),
                 "category": str(r["category"]),
                 "source": str(r["source"]),
+                "version_label": str(r["version_label"]),
+                "effective_from": str(r["effective_from"]),
+                "effective_to": str(r["effective_to"]),
                 "chunk_index": int(r["chunk_index"]),
                 "score": round(score, 3),
                 "content": str(r["content"]),
@@ -130,7 +134,7 @@ def register_knowledge_base(
             docs = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT id, title, category, source, file_name, chunk_count, created_at FROM knowledge_documents ORDER BY id DESC"
+                    "SELECT id, title, category, source, file_name, chunk_count, version_label, effective_from, effective_to, superseded_by, created_at FROM knowledge_documents ORDER BY id DESC"
                 )
             ]
             total_chunks = int(db.execute("SELECT COUNT(*) FROM knowledge_chunks").fetchone()[0])
@@ -142,6 +146,9 @@ def register_knowledge_base(
         title: str = Form(...),
         category: str = Form("评审标准"),
         source: str = Form("学院 / 研究生院文档"),
+        version_label: str = Form("v1.0"),
+        effective_from: str = Form("2025-01-01"),
+        effective_to: str = Form(""),
         content: str = Form(""),
         file: UploadFile | None = File(None),
     ) -> dict[str, Any]:
@@ -171,9 +178,21 @@ def register_knowledge_base(
             require_admin(actor)
             try:
                 cur = db.execute(
-                    """INSERT INTO knowledge_documents (title, category, source, file_name, chunk_count, created_by, created_at)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (clean_title, category.strip(), source.strip(), file_name, len(chunks), actor["id"], now),
+                    """INSERT INTO knowledge_documents
+                       (title, category, source, file_name, chunk_count, version_label, effective_from, effective_to, created_by, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        clean_title,
+                        category.strip(),
+                        source.strip(),
+                        file_name,
+                        len(chunks),
+                        version_label.strip() or "v1.0",
+                        effective_from.strip() or "2025-01-01",
+                        effective_to.strip(),
+                        actor["id"],
+                        now,
+                    ),
                 )
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "同名知识文档已存在，请更换标题或先删除旧文档")
