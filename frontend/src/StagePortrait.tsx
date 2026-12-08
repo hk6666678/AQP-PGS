@@ -206,6 +206,89 @@ function DimensionRadar({ items }: { items: Portrait["items"] }) {
   );
 }
 
+type TimelineEvent = {
+  date: string;
+  type: string;
+  title: string;
+  status: "top" | "ok" | "warning" | "normal" | string;
+};
+
+function LongitudinalTimeline({ studentId }: { studentId: number }) {
+  const [events, setEvents] = useState<TimelineEvent[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setEvents(null);
+    fetch(`/api/process-insights/students/${studentId}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && data && Array.isArray(data.timeline)) {
+          setEvents(data.timeline as TimelineEvent[]);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [studentId]);
+
+  if (!events || events.length === 0) return null;
+  return (
+    <details className="stage-research-section" open>
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+        全周期纵向成长时间线（{events.length} 个培养节点与产出事件）
+      </summary>
+      <ol
+        aria-label="全周期纵向成长时间线"
+        style={{
+          listStyle: "none",
+          margin: "12px 0 0",
+          padding: "0 0 0 18px",
+          borderLeft: "2px solid var(--border, #d8d2c7)",
+        }}
+      >
+        {events.map((ev, idx) => {
+          const dotColor =
+            ev.status === "warning"
+              ? "#c2503e"
+              : ev.status === "top"
+                ? "#0f766e"
+                : ev.status === "ok"
+                  ? "#2f6f4e"
+                  : "#7a7469";
+          return (
+            <li
+              key={`${ev.date}-${ev.type}-${idx}`}
+              style={{ position: "relative", padding: "0 0 10px 14px" }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  left: -24,
+                  top: 5,
+                  width: 10,
+                  height: 10,
+                  borderRadius: "50%",
+                  background: dotColor,
+                  border: "2px solid var(--surface, #fff)",
+                }}
+              />
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline" }}>
+                <span className="muted small" style={{ minWidth: 84, fontVariantNumeric: "tabular-nums" }}>
+                  {ev.date || "时间待补"}
+                </span>
+                <span className="badge" style={{ fontSize: 11 }}>
+                  {ev.type}
+                </span>
+                <span>{ev.title}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
 export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
   const [portrait, setPortrait] = useState<Portrait | null>();
   const [revision, setRevision] = useState(0);
@@ -351,6 +434,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       </div>
 
+      <LongitudinalTimeline studentId={studentId} />
       <ThesisReviewPortrait portrait={portrait} csrf={csrf} onReviewed={() => setRevision((value) => value + 1)} />
       <CandidateWarningPortrait portrait={portrait} />
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />

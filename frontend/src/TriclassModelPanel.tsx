@@ -77,6 +77,124 @@ function badgeTone(label: string) {
   return "sr-badge sr-badge--muted";
 }
 
+function ReliabilityDiagram({
+  bins,
+}: {
+  bins: { range: string; count: number; avg_confidence: number; empirical_accuracy: number }[];
+}) {
+  if (!bins.length) return null;
+  const W = 280;
+  const H = 190;
+  const padL = 36;
+  const padR = 14;
+  const padT = 14;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const xOf = (v: number) => padL + Math.max(0, Math.min(1, v)) * plotW;
+  const yOf = (v: number) => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+  const sorted = [...bins].sort((a, b) => a.avg_confidence - b.avg_confidence);
+  const poly = sorted.map((b) => `${xOf(b.avg_confidence).toFixed(1)},${yOf(b.empirical_accuracy).toFixed(1)}`).join(" ");
+
+  return (
+    <svg
+      width={W}
+      height={H}
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label="概率校准可靠性曲线图（Reliability Diagram）"
+      style={{ display: "block", marginTop: 8, maxWidth: "100%" }}
+    >
+      <rect x={padL} y={padT} width={plotW} height={plotH} fill="#faf8f4" stroke="#d8d2c7" />
+      {[0, 0.5, 1].map((t) => (
+        <g key={t}>
+          <line x1={padL} y1={yOf(t)} x2={W - padR} y2={yOf(t)} stroke="#ebe6dc" strokeDasharray="2 2" />
+          <text x={padL - 6} y={yOf(t) + 3} fontSize="10" textAnchor="end" fill="#6b655c">
+            {t.toFixed(1)}
+          </text>
+          <text x={xOf(t)} y={H - 10} fontSize="10" textAnchor="middle" fill="#6b655c">
+            {t.toFixed(1)}
+          </text>
+        </g>
+      ))}
+      <line
+        x1={xOf(0)}
+        y1={yOf(0)}
+        x2={xOf(1)}
+        y2={yOf(1)}
+        stroke="#9a9387"
+        strokeDasharray="4 3"
+        strokeWidth="1.2"
+      />
+      {sorted.length >= 2 && (
+        <polyline fill="none" stroke="#0f766e" strokeWidth="2" points={poly} />
+      )}
+      {sorted.map((b) => (
+        <g key={b.range}>
+          <circle cx={xOf(b.avg_confidence)} cy={yOf(b.empirical_accuracy)} r={4} fill="#0f766e" />
+          <title>{`区间 ${b.range}：样本 ${b.count}，平均置信度 ${b.avg_confidence}，实测准确率 ${b.empirical_accuracy}`}</title>
+        </g>
+      ))}
+      <text x={padL + plotW / 2} y={H - 1} fontSize="10" textAnchor="middle" fill="#4f4a43">
+        预测置信度（虚线为理想校准 y=x）
+      </text>
+    </svg>
+  );
+}
+
+function downloadResearchValidationMarkdown(result: TrainResult) {
+  const lines: string[] = [
+    "# AQP-PGS 三分类模型科研验证与校准报告（TRIPOD+AI 透明评估）",
+    "",
+    `- **算法**：\`${result.algorithm}\``,
+    `- **样本划分**：总样本 ${result.sample_size} 人（训练集 ${result.train_size} 人 / 测试集 ${result.test_size} 人）`,
+    `- **测试集整体准确率**：${(result.metrics.accuracy * 100).toFixed(1)}%`,
+    `- **多分类 Brier Score**：${result.calibration?.brier_score ?? "—"}（越低越优）`,
+    `- **期望校准误差（ECE）**：${result.calibration?.ece ?? "—"}`,
+    "",
+    "## 1. 各类别精确率 / 召回率 / F1",
+    "| 类别 | 支持数 | Precision | Recall | F1 |",
+    "| --- | ---: | ---: | ---: | ---: |",
+    ...result.metrics.per_class.map(
+      (c) => `| ${c.label} | ${c.support} | ${c.precision} | ${c.recall} | ${c.f1} |`,
+    ),
+    "",
+    "## 2. 概率校准分箱表（Reliability Bins）",
+    "| 置信度区间 | 样本数 | 平均置信度 | 实测准确率 |",
+    "| --- | ---: | ---: | ---: |",
+    ...(result.calibration?.bins ?? []).map(
+      (b) => `| ${b.range} | ${b.count} | ${b.avg_confidence} | ${b.empirical_accuracy} |`,
+    ),
+    "",
+    "## 3. 跨届时间外验证（Out-of-Time Validation）",
+    result.temporal_validation?.available
+      ? `- 训练集年级：${result.temporal_validation.train_grades?.join(" / ")}（${result.temporal_validation.train_size} 人）\n- 验证集年级：${result.temporal_validation.test_grade}（${result.temporal_validation.test_size} 人）\n- 时间外准确率：${Math.round((result.temporal_validation.metrics?.accuracy ?? 0) * 100)}% · Brier：${result.temporal_validation.calibration?.brier_score ?? "—"}`
+      : `- 暂不可用：${result.temporal_validation?.reason ?? "样本年级不足"}`,
+    "",
+    "## 4. 按导师组分组表现（Subgroup Validation）",
+    "| 导师组 | 样本数 | 准确率 | Brier Score | ECE |",
+    "| --- | ---: | ---: | ---: | ---: |",
+    ...(result.group_validation ?? []).map(
+      (g) => `| ${g.group_name} | ${g.support} | ${Math.round(g.accuracy * 100)}% | ${g.brier_score ?? "—"} | ${g.ece ?? "—"} |`,
+    ),
+    "",
+    "## 5. 特征重要性排序",
+    "| 特征 | 权重占比 |",
+    "| --- | ---: |",
+    ...result.feature_importance.map((f) => `| ${f.label} | ${Math.round(f.importance * 100)}% |`),
+    "",
+    `> **研究用途声明**：${result.governance_notice || result.notice}`,
+    "",
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `triclass-research-validation-${result.algorithm}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function TriclassModelPanel({ csrf }: { csrf: string }) {
   const [algorithm, setAlgorithm] = useState<"softmax_logistic" | "decision_tree" | "mlp">("softmax_logistic");
   const [trainRatio, setTrainRatio] = useState(0.7);
@@ -255,7 +373,16 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
           </div>
 
           <div className="sr-card" style={{ marginBottom: 14 }}>
-            <h4>科研验证与校准报告（TRIPOD+AI 透明评估）</h4>
+            <div className="sr-card-head">
+              <h4>科研验证与校准报告（TRIPOD+AI 透明评估）</h4>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => downloadResearchValidationMarkdown(result)}
+              >
+                导出科研验证报告（Markdown）
+              </button>
+            </div>
             {result.governance_notice && <p className="hint" style={{ marginTop: 4 }}>{result.governance_notice}</p>}
             <div className="sr-two-col" style={{ marginTop: 10 }}>
               <div>
@@ -274,6 +401,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                     <li>跨届时间外验证：{result.temporal_validation?.reason || "暂不可用"}</li>
                   )}
                 </ul>
+                <ReliabilityDiagram bins={result.calibration?.bins ?? []} />
               </div>
               <div>
                 <strong>按导师组分组表现</strong>

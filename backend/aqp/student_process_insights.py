@@ -65,7 +65,7 @@ def register_student_process_insights(
             for r in c_rows:
                 try:
                     pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
-                except Exception:
+                except (json.JSONDecodeError, TypeError, ValueError):
                     pl = {}
                 if not isinstance(pl, dict):
                     pl = {}
@@ -81,6 +81,34 @@ def register_student_process_insights(
                             "status": "warning",
                         }
                     )
+            # Per-term course trajectory
+            term_scores: dict[str, list[float]] = {}
+            term_counts: dict[str, int] = {}
+            for r in c_rows:
+                term_key = str(r["term"] or (f"{entry_year + 1}-01" if entry_year is not None else "未知学期"))
+                term_counts[term_key] = term_counts.get(term_key, 0) + 1
+                try:
+                    pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    pl = {}
+                if isinstance(pl, dict):
+                    raw_sc = pl.get("原始成绩") if pl.get("原始成绩") is not None else pl.get("score")
+                    try:
+                        if raw_sc is not None and str(raw_sc).strip() != "":
+                            term_scores.setdefault(term_key, []).append(float(raw_sc))
+                    except (TypeError, ValueError):
+                        pass
+            for term_key in sorted(term_counts):
+                scores_t = term_scores.get(term_key, [])
+                mean_txt = f"，学期均分 {sum(scores_t) / len(scores_t):.1f}" if scores_t else ""
+                timeline.append(
+                    {
+                        "date": term_key,
+                        "type": "学期课程",
+                        "title": f"{term_key} 修读 {term_counts[term_key]} 门课程{mean_txt}",
+                        "status": "ok" if (not scores_t or sum(scores_t) / len(scores_t) >= 80) else "normal",
+                    }
+                )
             if c_rows:
                 c_mean = _course_mean_score(db, student_id)
                 last_term = str(c_rows[-1]["term"] or (f"{entry_year + 1}-01" if entry_year is not None else ""))
@@ -104,17 +132,35 @@ def register_student_process_insights(
                     }
                 )
 
-            # Research outputs
-            pub_cnt = len(portrait.get("research_scores", []))
-            if pub_cnt > 0:
+            # Individual research outputs (chronological)
+            research_scores = portrait.get("research_scores", [])
+            for item in research_scores[:8]:
+                yr = str(item.get("year") or portrait.get("cutoff") or "")
+                timeline.append(
+                    {
+                        "date": yr,
+                        "type": f"科研·{item.get('kind') or '成果'}",
+                        "title": f"{item.get('title') or item.get('key')}（{item.get('status') or '已登记'}，个人分 {item.get('personal') if item.get('personal') is not None else '待核'}）",
+                        "status": "top" if (item.get("personal") or 0) >= 6 else "ok",
+                    }
+                )
+
+            # Thesis upload & review milestone
+            thesis_paper = portrait.get("thesis_paper")
+            if isinstance(thesis_paper, dict) and thesis_paper.get("title"):
+                t_score = portrait.get("thesis_score")
+                t_status = portrait.get("thesis_status") or "已提交"
                 timeline.append(
                     {
                         "date": str(portrait.get("cutoff") or ""),
-                        "type": "科研产出",
-                        "title": f"已登记 {pub_cnt} 篇科研论文，科研维度得分 {portrait.get('research_score') or '—'}",
-                        "status": "top" if (portrait.get("research_score") or 0) >= 85 else "ok",
+                        "type": "学位论文",
+                        "title": f"《{thesis_paper['title']}》· {t_status}" + (f"（评阅得分 {t_score}）" if t_score is not None else ""),
+                        "status": "top" if (t_score or 0) >= 85 else ("ok" if t_score is not None else "normal"),
                     }
                 )
+
+            # Keep 入学建档 first and sort subsequent lifecycle events chronologically (empty dates last)
+            timeline[1:] = sorted(timeline[1:], key=lambda ev: (ev["date"] == "", str(ev["date"])))
 
             # Anomalies & Top-talent signals (Item 10)
             top_thr, warn_thr = thresholds(db)
