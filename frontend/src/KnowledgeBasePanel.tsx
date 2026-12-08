@@ -32,25 +32,29 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
 
   async function loadDocs() {
     const res = await fetch("/api/knowledge/documents");
-    if (res.ok) {
-      const data = await res.json();
-      setDocs(data.items ?? []);
-      setTotalChunks(data.total_chunks ?? 0);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Error(typeof data.detail === "string" ? data.detail : "知识文档列表加载失败，请刷新重试");
     }
+    const data = await res.json();
+    setDocs(data.items ?? []);
+    setTotalChunks(data.total_chunks ?? 0);
   }
 
   async function runSearch(q = query) {
     if (!q.trim()) return;
     const res = await fetch(`/api/knowledge/search?q=${encodeURIComponent(q)}&top_k=5`);
-    if (res.ok) {
-      const data = await res.json();
-      setHits(data.items ?? []);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Error(typeof data.detail === "string" ? data.detail : "知识检索失败，请刷新重试");
     }
+    const data = await res.json();
+    setHits(data.items ?? []);
   }
 
   useEffect(() => {
-    void loadDocs();
-    void runSearch();
+    void loadDocs().catch((err) => setError(err instanceof Error ? err.message : "知识文档列表加载失败，请刷新重试"));
+    void runSearch().catch((err) => setError(err instanceof Error ? err.message : "知识检索失败，请刷新重试"));
   }, []);
 
   async function uploadDoc(e: FormEvent<HTMLFormElement>) {
@@ -78,14 +82,27 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
     }
   }
 
-  async function removeDoc(id: number) {
-    const res = await fetch(`/api/knowledge/documents/${id}`, {
-      method: "DELETE",
-      headers: { "X-CSRF-Token": csrf },
-    });
-    if (res.ok) {
+  async function removeDoc(doc: KnowledgeDoc) {
+    const confirmed = window.confirm(
+      `确认删除知识文档「${doc.title}」？其全部 ${doc.chunk_count} 个知识切片将一并删除，且不可恢复。`,
+    );
+    if (!confirmed) return;
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/knowledge/documents/${doc.id}`, {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw Error(typeof data.detail === "string" ? data.detail : "删除失败，请稍后重试");
+      }
+      setNotice(`已删除知识文档「${doc.title}」`);
       await loadDocs();
       await runSearch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败，请稍后重试");
     }
   }
 
@@ -113,7 +130,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
             className="iw-upload-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void runSearch(query);
+              void runSearch(query).catch((err) => setError(err instanceof Error ? err.message : "知识检索失败，请刷新重试"));
             }}
           >
             <input
@@ -191,7 +208,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
                 <td>{d.source}</td>
                 <td className="sr-num num">{d.chunk_count}</td>
                 <td>
-                  <button type="button" className="sr-clear-filter" onClick={() => void removeDoc(d.id)}>
+                  <button type="button" className="sr-clear-filter" onClick={() => void removeDoc(d)}>
                     删除
                   </button>
                 </td>

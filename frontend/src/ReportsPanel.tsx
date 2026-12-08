@@ -606,7 +606,10 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     setStageBrief(null);
     const [reportRes, stageRes] = await Promise.all([
       get(`/api/reports/students/${id}`),
-      fetch(`/api/students/${id}/stage-evaluation`).catch(() => null),
+      fetch(`/api/students/${id}/stage-evaluation`).catch((e) => {
+        setError(`阶段评价补充数据加载失败，可稍后重试：${String(e)}`);
+        return null;
+      }),
     ]);
     const report: StudentReport = await reportRes.json();
     if (requestId !== reportRequest.current) return;
@@ -637,7 +640,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   }
 
   useEffect(() => {
-    void fetchStudents("").catch(() => {});
+    void perform(() => fetchStudents(""));
     void (async () => {
       try {
         const profileRes = await fetch("/api/evaluation/institute-profile?scope=evaluated");
@@ -669,7 +672,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
           }
         }
       } catch {
-        /* 重点学生列表加载失败不阻塞页面 */
+        setError("重点学生报告列表加载失败，可稍后重试。");
       }
       try {
         const filters = await (
@@ -677,7 +680,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         ).json();
         setMajorFilters(filters.filters);
       } catch {
-        /* 过滤器加载失败不阻塞页面 */
+        setError("学生筛选器加载失败，可稍后重试。");
       }
       try {
         // 目录接口返回裸数组（无权行已由服务端过滤）
@@ -686,7 +689,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         ).json();
         setMentors(mentorRows);
       } catch {
-        /* 目录加载失败不阻塞页面 */
+        setError("导师目录加载失败，可稍后重试。");
       }
       try {
         const groupRows = await (
@@ -694,7 +697,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         ).json();
         setGroups(groupRows);
       } catch {
-        /* 目录加载失败不阻塞页面 */
+        setError("课题组目录加载失败，可稍后重试。");
       }
     })();
   }, []);

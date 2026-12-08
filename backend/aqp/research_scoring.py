@@ -5,6 +5,7 @@ from typing import Any
 
 from aqp.authorization import allowed
 from aqp.research_outputs import current_participant
+from aqp.store import memo
 
 
 def normalize_issn(value: str) -> str:
@@ -13,6 +14,10 @@ def normalize_issn(value: str) -> str:
 
 
 def authorship_factor(db: sqlite3.Connection, rule: sqlite3.Row, rank: int) -> float:
+    return memo(db, ("authorship_factor", rule["version"], rank), lambda: _authorship_factor(db, rule, rank))
+
+
+def _authorship_factor(db: sqlite3.Connection, rule: sqlite3.Row, rank: int) -> float:
     row = db.execute(
         "SELECT factor FROM simulation_authorship_factors WHERE version=? AND rank=?",
         (rule["version"], rank),
@@ -23,6 +28,17 @@ def authorship_factor(db: sqlite3.Connection, rule: sqlite3.Row, rank: int) -> f
 
 
 def paper_band(db: sqlite3.Connection, details: dict[str, str], unlisted: float) -> tuple[str, float | None, str, list[str]]:
+    key = (
+        details.get("发表年份", "").strip(),
+        details.get("期刊名称", "").strip(),
+        normalize_issn(details.get("ISSN", "")),
+        unlisted,
+    )
+    status, base, label, matches = memo(db, ("paper_band",) + key, lambda: _paper_band(db, details, unlisted))
+    return status, base, label, list(matches)
+
+
+def _paper_band(db: sqlite3.Connection, details: dict[str, str], unlisted: float) -> tuple[str, float | None, str, list[str]]:
     year = details.get("发表年份", "").strip()
     journal = details.get("期刊名称", "").strip()
     issn = normalize_issn(details.get("ISSN", ""))
@@ -31,9 +47,9 @@ def paper_band(db: sqlite3.Connection, details: dict[str, str], unlisted: float)
         return "待人工匹配", None, label, []
     if not year:
         return "发表日期待核", None, label, []
-    catalogue_year = db.execute(
+    catalogue_year = memo(db, ("catalogue_year", year), lambda: db.execute(
         "SELECT complete FROM simulation_catalogue_years WHERE year=?", (year,)
-    ).fetchone()
+    ).fetchone())
     if not catalogue_year or not catalogue_year["complete"]:
         return "目录待补齐", None, label, []
     match = db.execute(
@@ -53,13 +69,30 @@ def paper_band(db: sqlite3.Connection, details: dict[str, str], unlisted: float)
     return "已计分", entries[0]["points"], f"{label} · 采用 {matches[0]}", matches
 
 
+def _active_output_rows(db: sqlite3.Connection, table: str) -> list[tuple[str, dict[str, Any]]]:
+    def load() -> list[tuple[str, dict[str, Any]]]:
+        rows: list[tuple[str, dict[str, Any]]] = []
+        for record in db.execute(f"SELECT business_key,payload FROM {table} WHERE active=1 ORDER BY id"):
+            try:
+                payload = json.loads(record["payload"]) if isinstance(record["payload"], str) else {}
+            except Exception:
+                continue
+            if isinstance(payload, dict):
+                rows.append((str(record["business_key"]), payload))
+        return rows
+
+    return memo(db, ("active_output_rows", table), load)
+
+
 def research_scores(db: sqlite3.Connection, actor: int, student_id: int, cutoff: str,
                     rule: sqlite3.Row | None, stage_total: float | None) -> dict[str, Any]:
     if rule is None:
         return {"research_scores": [], "research_restricted": [],
                 "research_confirmed_points": None, "research_weighted_total": None,
                 "research_weight": None, "research_cap": None, "research_version": None}
-    student = db.execute("SELECT * FROM students WHERE id=?", (student_id,)).fetchone()
+    student = memo(db, ("student_row_any", student_id), lambda: db.execute(
+        "SELECT * FROM students WHERE id=?", (student_id,)
+    ).fetchone())
     if student is None:
         return {"research_scores": [], "research_restricted": [],
                 "research_confirmed_points": 0, "research_weighted_total": None,
@@ -73,18 +106,18 @@ def research_scores(db: sqlite3.Connection, actor: int, student_id: int, cutoff:
                    for op in ("view", "identity", "analyze")):
             restricted.append(label)
             continue
-        records = db.execute(
-            f"""SELECT business_key,payload FROM {table} WHERE active=1 AND EXISTS
-                (SELECT 1 FROM json_each(payload,'$.participants') p
-                 WHERE json_extract(p.value,'$.student_number')=?) ORDER BY id""", (student["student_number"],)
-        )
+        records = [
+            {"business_key": key, "payload": payload}
+            for key, payload in _active_output_rows(db, table)
+            if any(p.get("student_number") == student["student_number"] for p in payload.get("participants") or [])
+        ]
         seen_keys: set[str] = set()
         for record in records:
             if record["business_key"] in seen_keys:
                 continue
             seen_keys.add(record["business_key"])
-            payload = json.loads(record["payload"])
-            participant = next(p for p in payload["participants"] if p["student_number"] == student["student_number"])
+            payload = record["payload"]
+            participant = next(p for p in payload["participants"] if p.get("student_number") == student["student_number"])
             permitted, linked = current_participant(db, actor, category, "view", participant)
             if not permitted or linked is None:
                 if label not in restricted:
@@ -131,7 +164,7 @@ def research_scores(db: sqlite3.Connection, actor: int, student_id: int, cutoff:
                 else:
                     continue
             personal = None if base is None or status == "共一依据待补" else round(base * factor, 2)
-            scores.append({"key": record["business_key"], "title": payload["title"], "kind": label,
+            scores.append({"key": record["business_key"], "title": payload.get("title", ""), "kind": label,
                            "base": base, "personal": personal, "role": f"第{rank}位 · {role}",
                            "basis": f"{basis} · 署名折算 {factor:g} 倍" if personal is not None else basis,
                            "matches": matches, "status": status})

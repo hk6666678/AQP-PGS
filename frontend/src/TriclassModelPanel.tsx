@@ -239,7 +239,12 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
 
           <div className="sr-card-head">
             <h4>规则 / 自训练小模型 / 大模型 RAG 三方并排比对</h4>
-            <a className="diagnosis-export-btn" href="/api/triclass/export.xlsx" target="_blank" rel="noreferrer">
+            <a
+              className="diagnosis-export-btn"
+              href={`/api/triclass/export.xlsx?algorithm=${algorithm}&train_ratio=${trainRatio}&seed=42`}
+              target="_blank"
+              rel="noreferrer"
+            >
               导出三方比对表（Excel）
             </a>
           </div>

@@ -6,6 +6,7 @@ from aqp.candidate_warning import candidate_warning_portrait
 from aqp.eval_params import DEFAULT_TOP, DEFAULT_WARNING
 from aqp.mentor_groups import relation_allowed
 from aqp.research_scoring import research_scores
+from aqp.store import memo
 from aqp.thesis_review import thesis_portrait
 
 
@@ -57,7 +58,9 @@ def stage_portrait(
     if corrected_thesis_score is not None and record["thesis_weight"] and not thesis["thesis_restricted"]:
         thesis_score = corrected_thesis_score
         thesis_basis = "发布更正"
-    rule = db.execute("SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)).fetchone()
+    rule = memo(db, ("research_rule_row", record["version"]), lambda: db.execute(
+        "SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)
+    ).fetchone())
     research = research_scores(db, actor, student_id, record["cutoff"], rule, None)
     research_weight = record["research_weight"] if "research_weight" in record.keys() else 0
     research_restricted_all = set(research["research_restricted"]) >= {"论文", "专利"}

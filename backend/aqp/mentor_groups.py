@@ -19,7 +19,7 @@ from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
 from aqp.research_outputs import current_participant
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
 
 class DirectoryEntry(BaseModel):
@@ -72,9 +72,13 @@ class RelationUpdate(RelationInput):
 def relation_allowed(
     db: sqlite3.Connection, actor: int, op: str, relation: Any
 ) -> bool:
-    student = db.execute(
+    return memo(db, ("relation_allowed", actor, op, tuple(relation)), lambda: _relation_allowed(db, actor, op, relation))
+
+
+def _relation_allowed(db: sqlite3.Connection, actor: int, op: str, relation: Any) -> bool:
+    student = memo(db, ("active_student_row", relation["student_id"]), lambda: db.execute(
         "SELECT * FROM students WHERE id=? AND active=1", (relation["student_id"],)
-    ).fetchone()
+    ).fetchone())
     if student is None or not student_allowed(db, actor, student["id"]):
         return False
     scopes = [student]
@@ -82,9 +86,9 @@ def relation_allowed(
         ("mentor_directory", "mentor_id"),
         ("research_groups", "group_id"),
     ]:
-        row = db.execute(
+        row = memo(db, ("id_row", table, relation[key]), lambda table=table, key=key: db.execute(
             f"SELECT * FROM {table} WHERE id=?", (relation[key],)
-        ).fetchone()
+        ).fetchone())
         if row is None:
             return False
         scopes.append(row)

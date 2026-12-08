@@ -41,9 +41,15 @@ def register_student_process_insights(
                 raise HTTPException(404, "该生暂无阶段评价数据")
 
             # 1. Timeline events (Item 10)
+            entry_year = None
+            if stu["entry_year"] is not None:
+                try:
+                    entry_year = int(stu["entry_year"])
+                except (TypeError, ValueError):
+                    entry_year = None
             timeline: list[dict[str, Any]] = [
                 {
-                    "date": f"{stu['entry_year']}-09-01",
+                    "date": f"{entry_year}-09-01" if entry_year is not None else "",
                     "type": "入学建档",
                     "title": f"入学 · {stu['college']} / {stu['major']}（{stu['level']}）",
                     "status": "normal",
@@ -57,7 +63,12 @@ def register_student_process_insights(
             ).fetchall()
             failed_courses = 0
             for r in c_rows:
-                pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+                try:
+                    pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+                except Exception:
+                    pl = {}
+                if not isinstance(pl, dict):
+                    pl = {}
                 passed = pl.get("passed")
                 zh_pass = str(pl.get("业务通过结果") or pl.get("是否通过") or "").strip()
                 if passed is False or zh_pass in ("否", "不通过", "不及格") or str(pl.get("status", "")) in ("不通过", "不及格"):
@@ -72,11 +83,12 @@ def register_student_process_insights(
                     )
             if c_rows:
                 c_mean = _course_mean_score(db, student_id)
+                last_term = str(c_rows[-1]["term"] or (f"{entry_year + 1}-01" if entry_year is not None else ""))
                 timeline.append(
                     {
-                        "date": str(c_rows[-1]["term"] or f"{stu['entry_year'] + 1}-01"),
+                        "date": last_term,
                         "type": "课程修读",
-                        "title": f"累计修读 {len(c_rows)} 门课程，均分 {c_mean:.1f}" if c_mean else f"累计修读 {len(c_rows)} 门课程",
+                        "title": f"累计修读 {len(c_rows)} 门课程，均分 {c_mean:.1f}" if c_mean is not None else f"累计修读 {len(c_rows)} 门课程",
                         "status": "warning" if failed_courses else "ok",
                     }
                 )
@@ -128,10 +140,13 @@ def register_student_process_insights(
             peer_rows = db.execute("SELECT id FROM students").fetchall()
             dim_sums: dict[str, list[float]] = {}
             for pr in peer_rows:
-                try:
-                    pp = stage_portrait(db, actor["id"], int(pr["id"]))
-                except PermissionError:
-                    continue
+                if int(pr["id"]) == student_id:
+                    pp = portrait
+                else:
+                    try:
+                        pp = stage_portrait(db, actor["id"], int(pr["id"]))
+                    except PermissionError:
+                        continue
                 if not pp or (target_stage and pp.get("stage") != target_stage):
                     continue
                 for it in pp.get("items", []):

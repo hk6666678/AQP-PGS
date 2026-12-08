@@ -4,74 +4,113 @@ import sqlite3
 from typing import Any
 
 from aqp.candidate_simulation import evaluate_multifeature_student
+from aqp.store import memo
+
+
+def _course_mean_map(db: sqlite3.Connection) -> dict[int, float | None]:
+    def load() -> dict[int, float | None]:
+        scores: dict[int, list[float]] = {}
+        for row in db.execute("SELECT student_id, payload FROM course_records WHERE active=1"):
+            try:
+                payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
+            except Exception:
+                continue
+            raw = payload.get("原始成绩")
+            if raw is None:
+                raw = payload.get("score")
+            if raw is None:
+                raw = payload.get("grade")
+            try:
+                if raw is not None:
+                    val = float(raw)
+                    if 0 <= val <= 100:
+                        scores.setdefault(int(row["student_id"]), []).append(val)
+            except (TypeError, ValueError):
+                continue
+        return {sid: (sum(vals) / len(vals)) if vals else None for sid, vals in scores.items()}
+
+    return memo(db, "course_mean_map", load)
 
 
 def _course_mean_score(db: sqlite3.Connection, student_id: int) -> float | None:
-    rows = db.execute(
-        "SELECT payload FROM course_records WHERE student_id=? AND active=1",
-        (student_id,),
-    ).fetchall()
-    scores: list[float] = []
-    for row in rows:
-        try:
-            payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
-        except Exception:
-            continue
-        raw = payload.get("原始成绩")
-        if raw is None:
-            raw = payload.get("score")
-        if raw is None:
-            raw = payload.get("grade")
-        try:
-            if raw is not None:
-                val = float(raw)
-                if 0 <= val <= 100:
-                    scores.append(val)
-        except (TypeError, ValueError):
-            continue
-    return (sum(scores) / len(scores)) if scores else None
+    return _course_mean_map(db).get(student_id)
+
+
+def _stage_score_map(db: sqlite3.Connection) -> dict[tuple[int, str], tuple[float | None, float | None]]:
+    def load() -> dict[tuple[int, str], tuple[float | None, float | None]]:
+        out: dict[tuple[int, str], tuple[float | None, float | None]] = {}
+        for row in db.execute(
+            "SELECT student_id, cycle, research_score, thesis_score FROM stage_simulation_students"
+        ):
+            r_sc = float(row["research_score"]) if row["research_score"] is not None else None
+            t_sc = float(row["thesis_score"]) if row["thesis_score"] is not None else None
+            out.setdefault((int(row["student_id"]), str(row["cycle"])), (r_sc, t_sc))
+        return out
+
+    return memo(db, "stage_score_map", load)
 
 
 def _stage_scores(db: sqlite3.Connection, student_id: int, cycle: str) -> tuple[float | None, float | None]:
-    row = db.execute(
-        """SELECT research_score, thesis_score FROM stage_simulation_students
-           WHERE student_id=? AND cycle=?""",
-        (student_id, cycle),
-    ).fetchone()
-    if row is None:
-        return None, None
-    r_sc = float(row["research_score"]) if row["research_score"] is not None else None
-    t_sc = float(row["thesis_score"]) if row["thesis_score"] is not None else None
-    return r_sc, t_sc
+    return _stage_score_map(db).get((student_id, cycle), (None, None))
+
+
+def _progress_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    return memo(db, "candidate_progress_rows", lambda: db.execute(
+        "SELECT student_id, cycle, recorded_on, score FROM simulation_candidate_progress"
+    ).fetchall())
+
+
+def _warning_node_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    return memo(db, "warning_node_rows", lambda: db.execute(
+        "SELECT student_id, cycle, node, due_on, known_on FROM simulation_warning_nodes"
+    ).fetchall())
+
+
+def _warning_completion_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    return memo(db, "warning_completion_rows", lambda: db.execute(
+        "SELECT student_id, cycle, node, recorded_on FROM simulation_warning_completions"
+    ).fetchall())
 
 
 def candidate_warning_portrait(
     db: sqlite3.Connection, student_id: int, cycle: str, cutoff: str
 ) -> dict[str, Any]:
-    progress = db.execute(
-        """SELECT recorded_on, score FROM simulation_candidate_progress
-           WHERE student_id=? AND cycle=? AND recorded_on<=?
-           ORDER BY recorded_on DESC LIMIT 1""",
-        (student_id, cycle, cutoff),
-    ).fetchone()
+    progress = None
+    for row in _progress_rows(db):
+        if row["student_id"] != student_id or row["cycle"] != cycle:
+            continue
+        recorded = row["recorded_on"]
+        if recorded is None or recorded > cutoff:
+            continue
+        if progress is None or recorded > progress["recorded_on"]:
+            progress = row
 
-    nodes = [
-        {
+    completion_times: dict[str, list[str]] = {}
+    for row in _warning_completion_rows(db):
+        recorded = row["recorded_on"]
+        if row["student_id"] == student_id and row["cycle"] == cycle and recorded is not None and recorded <= cutoff:
+            completion_times.setdefault(str(row["node"]), []).append(str(recorded))
+
+    grouped: dict[tuple[Any, Any], dict[str, Any]] = {}
+    for row in _warning_node_rows(db):
+        if row["student_id"] != student_id or row["cycle"] != cycle:
+            continue
+        known_on = row["known_on"]
+        if known_on is None or known_on > cutoff:
+            continue
+        key = (row["node"], row["due_on"])
+        if key in grouped:
+            continue
+        times = completion_times.get(str(row["node"]), [])
+        completed_on = min(times) if times else None
+        due_on = row["due_on"]
+        grouped[key] = {
             "node": row["node"],
-            "due_on": row["due_on"],
-            "completed_on": row["completed_on"],
-            "overdue": row["completed_on"] is None and row["due_on"] < cutoff,
+            "due_on": due_on,
+            "completed_on": completed_on,
+            "overdue": completed_on is None and due_on is not None and due_on < cutoff,
         }
-        for row in db.execute(
-            """SELECT n.node, n.due_on, MIN(c.recorded_on) AS completed_on
-               FROM simulation_warning_nodes n LEFT JOIN simulation_warning_completions c
-               ON c.student_id=n.student_id AND c.cycle=n.cycle AND c.node=n.node
-               AND c.recorded_on<=?
-               WHERE n.student_id=? AND n.cycle=? AND n.known_on<=?
-               GROUP BY n.node, n.due_on ORDER BY n.due_on, n.node""",
-            (cutoff, student_id, cycle, cutoff),
-        )
-    ]
+    nodes = sorted(grouped.values(), key=lambda n: (n["due_on"] is not None, n["due_on"] or "", str(n["node"])))
 
     evidence = None
     models: dict[str, bool] = {}

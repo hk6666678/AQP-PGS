@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -229,6 +229,68 @@ def _metrics_3x3(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
     return {"accuracy": round(acc, 3), "confusion_matrix": cm.tolist(), "per_class": per_class}
 
 
+def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: float, seed: int) -> dict[str, Any]:
+    X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
+    y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
+    rng = np.random.default_rng(seed)
+    idx = rng.permutation(len(cohort))
+    split = max(4, min(len(cohort) - 2, int(round(len(cohort) * train_ratio))))
+    tr_idx, te_idx = idx[:split], idx[split:]
+
+    trainer = {
+        "softmax_logistic": _train_softmax,
+        "mlp": _train_mlp3,
+        "decision_tree": _train_tree3,
+    }[algorithm]
+    predict, imp = trainer(X[tr_idx], y[tr_idx], seed)
+
+    if len(te_idx):
+        te_probs = predict(X[te_idx])
+        te_pred = te_probs.argmax(axis=1)
+    else:
+        te_pred = np.zeros(0, dtype=int)
+    all_probs = predict(X)
+    all_pred = all_probs.argmax(axis=1)
+
+    metrics = _metrics_3x3(y[te_idx], te_pred)
+    importance = sorted(
+        [
+            {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
+            for i in range(len(FEATURE_KEYS))
+        ],
+        key=lambda item: float(item["importance"]),
+        reverse=True,
+    )
+    predictions = []
+    for i, row in enumerate(cohort):
+        p_cls = int(all_pred[i])
+        predictions.append(
+            {
+                "student_id": row["student_id"],
+                "student_number": row["student_number"],
+                "name": row["name"],
+                "major": row["major"],
+                "stage": row["stage"],
+                "total": row["total"],
+                "rule_label": row["rule_label"],
+                "model_label": CLASS_LABELS[p_cls],
+                "disagreement": row["rule_label"] != CLASS_LABELS[p_cls],
+                "probs": {
+                    "预警学生": round(float(all_probs[i, 0]), 3),
+                    "一般学生": round(float(all_probs[i, 1]), 3),
+                    "拔尖学生": round(float(all_probs[i, 2]), 3),
+                },
+            }
+        )
+    return {
+        "train_size": len(tr_idx),
+        "test_size": len(te_idx),
+        "metrics": metrics,
+        "feature_importance": importance,
+        "predictions": predictions,
+    }
+
+
 def register_triclass_model(
     app: FastAPI,
     path: Path,
@@ -241,64 +303,15 @@ def register_triclass_model(
             cohort = _extract_cohort(db, actor["id"])
         if len(cohort) < 6:
             raise HTTPException(400, "当前有效样本数不足 6 人，无法划分训练/测试集")
-
-        X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
-        y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
-        rng = np.random.default_rng(body.seed)
-        idx = rng.permutation(len(cohort))
-        split = max(4, min(len(cohort) - 2, int(round(len(cohort) * body.train_ratio))))
-        tr_idx, te_idx = idx[:split], idx[split:]
-
-        trainer = {
-            "softmax_logistic": _train_softmax,
-            "mlp": _train_mlp3,
-            "decision_tree": _train_tree3,
-        }[body.algorithm]
-        predict, imp = trainer(X[tr_idx], y[tr_idx], body.seed)
-
-        te_probs = predict(X[te_idx])
-        te_pred = te_probs.argmax(axis=1)
-        all_probs = predict(X)
-        all_pred = all_probs.argmax(axis=1)
-
-        metrics = _metrics_3x3(y[te_idx], te_pred)
-        importance = sorted(
-            [
-                {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
-                for i in range(len(FEATURE_KEYS))
-            ],
-            key=lambda item: float(item["importance"]),
-            reverse=True,
-        )
-        predictions = []
-        for i, row in enumerate(cohort):
-            p_cls = int(all_pred[i])
-            predictions.append(
-                {
-                    "student_id": row["student_id"],
-                    "student_number": row["student_number"],
-                    "name": row["name"],
-                    "major": row["major"],
-                    "stage": row["stage"],
-                    "total": row["total"],
-                    "rule_label": row["rule_label"],
-                    "model_label": CLASS_LABELS[p_cls],
-                    "disagreement": row["rule_label"] != CLASS_LABELS[p_cls],
-                    "probs": {
-                        "预警学生": round(float(all_probs[i, 0]), 3),
-                        "一般学生": round(float(all_probs[i, 1]), 3),
-                        "拔尖学生": round(float(all_probs[i, 2]), 3),
-                    },
-                }
-            )
+        run = _run_training(cohort, body.algorithm, body.train_ratio, body.seed)
         return {
             "algorithm": body.algorithm,
             "sample_size": len(cohort),
-            "train_size": len(tr_idx),
-            "test_size": len(te_idx),
-            "metrics": metrics,
-            "feature_importance": importance,
-            "predictions": predictions,
+            "train_size": run["train_size"],
+            "test_size": run["test_size"],
+            "metrics": run["metrics"],
+            "feature_importance": run["feature_importance"],
+            "predictions": run["predictions"],
             "notice": f"当前演示库有效样本共 {len(cohort)} 人，指标用于教学与方法演示，正式上线需接入多届真实专家标注。",
         }
 
@@ -337,10 +350,12 @@ def register_triclass_model(
         try:
             parsed = json.loads(raw)
         except Exception:
+            parsed = None
+        if not isinstance(parsed, dict):
             parsed = {"label": target["rule_label"], "confidence": "低（格式回退）", "reason": raw[:240]}
         label = parsed.get("label") if parsed.get("label") in CLASS_LABELS else target["rule_label"]
-        confidence = str(parsed.get("confidence", "中"))
-        reason = str(parsed.get("reason", ""))
+        confidence = str(parsed.get("confidence", "中"))[:20]
+        reason = str(parsed.get("reason", ""))[:500]
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
@@ -379,18 +394,27 @@ def register_triclass_model(
                 sid = int(r["student_id"])
                 if sid not in allowed_ids:
                     continue
+                try:
+                    rag_refs = json.loads(r["rag_refs_json"] or "[]")
+                except Exception:
+                    rag_refs = []
                 items[sid] = {
                     "student_id": sid,
                     "rule_label": r["rule_label"],
                     "llm_label": r["llm_label"],
                     "confidence": r["confidence"],
                     "reason": r["reason"],
-                    "rag_refs": json.loads(r["rag_refs_json"] or "[]"),
+                    "rag_refs": rag_refs if isinstance(rag_refs, list) else [],
                 }
             return {"items": items}
 
     @app.get("/api/triclass/export.xlsx")
-    def export_triclass_excel(request: Request) -> Response:
+    def export_triclass_excel(
+        request: Request,
+        algorithm: str = Query(default="softmax_logistic", pattern="^(softmax_logistic|mlp|decision_tree)$"),
+        train_ratio: float = Query(default=0.7, ge=0.5, le=0.85),
+        seed: int = Query(default=42, ge=1, le=9999),
+    ) -> Response:
         with connection(path) as db:
             actor, _ = current(db, request)
             cohort = _extract_cohort(db, actor["id"])
@@ -398,13 +422,13 @@ def register_triclass_model(
                 int(r["student_id"]): dict(r)
                 for r in db.execute("SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results")
             }
-        X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
-        y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
-        predict, _ = _train_softmax(X, y, 42)
-        preds = predict(X).argmax(axis=1) if len(cohort) else []
+        model_labels: dict[int, str] = {}
+        if cohort:
+            run = _run_training(cohort, algorithm, train_ratio, seed)
+            model_labels = {int(p["student_id"]): str(p["model_label"]) for p in run["predictions"]}
         rows = []
-        for i, c in enumerate(cohort):
-            m_label = CLASS_LABELS[int(preds[i])] if len(preds) else "—"
+        for c in cohort:
+            m_label = model_labels.get(c["student_id"], "—")
             llm = llm_rows.get(c["student_id"])
             l_label = llm["llm_label"] if llm else "未运行"
             diff = "存在分歧" if (m_label != c["rule_label"] or (llm and l_label != c["rule_label"])) else "一致"

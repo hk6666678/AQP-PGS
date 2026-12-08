@@ -42,23 +42,27 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
 
   async function loadJournals(q = query) {
     const res = await fetch(`/api/journal-knowledge?q=${encodeURIComponent(q)}`);
-    if (res.ok) {
-      const data = await res.json();
-      setJournals(data.items ?? []);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Error(typeof data.detail === "string" ? data.detail : "期刊列表加载失败，请刷新重试");
     }
+    const data = await res.json();
+    setJournals(data.items ?? []);
   }
 
   async function loadPapers() {
     const res = await fetch("/api/journal-knowledge/citations/papers");
-    if (res.ok) {
-      const data = await res.json();
-      setPapers(data.items ?? []);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Error(typeof data.detail === "string" ? data.detail : "论文引用列表加载失败，请刷新重试");
     }
+    const data = await res.json();
+    setPapers(data.items ?? []);
   }
 
   useEffect(() => {
-    void loadJournals("");
-    void loadPapers();
+    void loadJournals("").catch((err) => setError(err instanceof Error ? err.message : "期刊列表加载失败，请刷新重试"));
+    void loadPapers().catch((err) => setError(err instanceof Error ? err.message : "论文引用列表加载失败，请刷新重试"));
   }, []);
 
   async function saveJournal(e: FormEvent<HTMLFormElement>) {
@@ -68,28 +72,55 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
     setError("");
     setNotice("");
     const impRaw = String(fd.get("impact_factor") ?? "").trim();
-    const res = await fetch("/api/journal-knowledge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify({
-        name: String(fd.get("name") ?? "").trim(),
-        issn: String(fd.get("issn") ?? "").trim(),
-        discipline: String(fd.get("discipline") ?? "").trim() || "管理科学与工程 / 交叉学科",
-        cas_quartile: String(fd.get("cas_quartile") ?? "").trim(),
-        ccf_rank: String(fd.get("ccf_rank") ?? "").trim(),
-        impact_factor: impRaw ? Number(impRaw) : null,
-        importance_points: Number(fd.get("importance_points") ?? 50),
-        catalogue: String(fd.get("catalogue") ?? "").trim(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(typeof data.detail === "string" ? data.detail : "保存失败");
-      return;
+    try {
+      const res = await fetch("/api/journal-knowledge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          name: String(fd.get("name") ?? "").trim(),
+          issn: String(fd.get("issn") ?? "").trim(),
+          discipline: String(fd.get("discipline") ?? "").trim() || "管理科学与工程 / 交叉学科",
+          cas_quartile: String(fd.get("cas_quartile") ?? "").trim(),
+          ccf_rank: String(fd.get("ccf_rank") ?? "").trim(),
+          impact_factor: impRaw ? Number(impRaw) : null,
+          importance_points: Number(fd.get("importance_points") ?? 50),
+          catalogue: String(fd.get("catalogue") ?? "").trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.detail === "string" ? data.detail : "保存失败，请稍后重试");
+        return;
+      }
+      setNotice(`已保存期刊「${data.name}」`);
+      form.reset();
+      await loadJournals();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败，请稍后重试");
     }
-    setNotice(`已保存期刊「${data.name}」`);
-    form.reset();
-    await loadJournals();
+  }
+
+  async function removeJournal(journal: JournalItem) {
+    const confirmed = window.confirm(
+      `确认删除期刊条目「${journal.name}」？删除后不可恢复。`,
+    );
+    if (!confirmed) return;
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/journal-knowledge/${journal.id}`, {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw Error(typeof data.detail === "string" ? data.detail : "删除失败，请稍后重试");
+      }
+      setNotice(`已删除期刊条目「${journal.name}」`);
+      await loadJournals();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败，请稍后重试");
+    }
   }
 
   async function fetchCitation(paper: PaperCitationItem) {
@@ -152,7 +183,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
             className="iw-upload-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void loadJournals(query);
+              void loadJournals(query).catch((err) => setError(err instanceof Error ? err.message : "期刊列表加载失败，请刷新重试"));
             }}
           >
             <input
@@ -190,6 +221,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                   <th>中科院 / 权威分级</th>
                   <th className="num">参考 IF</th>
                   <th className="num">档位与分值</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -205,6 +237,11 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                       <td className="sr-num num">
                         <span className={tier.tone} style={{ marginRight: 6 }}>{tier.code}</span>
                         <strong>{j.importance_points}</strong>
+                      </td>
+                      <td>
+                        <button type="button" className="sr-clear-filter" onClick={() => void removeJournal(j)}>
+                          删除
+                        </button>
                       </td>
                     </tr>
                   );

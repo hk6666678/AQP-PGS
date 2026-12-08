@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from aqp import model_connection
 from aqp.authorization import allowed, student_allowed
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
 PARSER = "thesis-review-v1-exact-page-quote"
 EXPERT_NOTICE = "模拟口径；正式评定由专家确认"
@@ -19,6 +19,12 @@ DEFAULT_STAGE_VERSION = "stage-demo-v2"
 
 
 def rubric_for(
+    db: sqlite3.Connection, stage_version: str
+) -> tuple[str | None, list[sqlite3.Row]]:
+    return memo(db, ("rubric_for", stage_version), lambda: _rubric_for(db, stage_version))
+
+
+def _rubric_for(
     db: sqlite3.Connection, stage_version: str
 ) -> tuple[str | None, list[sqlite3.Row]]:
     rows = db.execute(
@@ -478,10 +484,10 @@ def _paper_access_allowed(
     for covered_id in covered_ids:
         if type(covered_id) is not int:
             return False
-        cov = db.execute(
+        cov = memo(db, ("thesis_student_row", covered_id), lambda covered_id=covered_id: db.execute(
             "SELECT id,college,major FROM students WHERE id=? AND active=1",
             (covered_id,),
-        ).fetchone()
+        ).fetchone())
         if (
             cov is None
             or not student_allowed(db, actor, covered_id)
@@ -590,9 +596,9 @@ def thesis_portrait(
         "thesis_expert_notice": EXPERT_NOTICE,
     }
 
-    student = db.execute(
+    student = memo(db, ("thesis_student_row", student_id), lambda: db.execute(
         "SELECT id,college,major FROM students WHERE id=? AND active=1", (student_id,)
-    ).fetchone()
+    ).fetchone())
     latest_paper = _latest_eligible_paper(db, student_id, cutoff)
     accessible = student is not None and _paper_access_allowed(db, actor, student, latest_paper)
     if weight == 0:

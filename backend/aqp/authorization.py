@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from aqp.accounts import PASSWORDS, require_admin
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
 Category = Literal[
     "talent_evaluation",
@@ -74,7 +74,11 @@ def student_allowed(
     Other roles retain their existing grant boundary. Callers must separately
     check category/operation grants; this predicate never grants access itself.
     """
-    user = db.execute("SELECT roles FROM users WHERE id=?", (user_id,)).fetchone()
+    return memo(db, ("student_allowed", user_id, student_id), lambda: _student_allowed(db, user_id, student_id))
+
+
+def _student_allowed(db: sqlite3.Connection, user_id: int, student_id: int | None) -> bool:
+    user = memo(db, ("user_roles_row", user_id), lambda: db.execute("SELECT roles FROM users WHERE id=?", (user_id,)).fetchone())
     if user is None:
         return False
     if "mentor" not in json.loads(user["roles"]):
@@ -93,6 +97,10 @@ def student_allowed(
 def school_operation_allowed(
     db: sqlite3.Connection, user_id: int, operation: str
 ) -> bool:
+    return memo(db, ("school_operation_allowed", user_id, operation), lambda: _school_operation_allowed(db, user_id, operation))
+
+
+def _school_operation_allowed(db: sqlite3.Connection, user_id: int, operation: str) -> bool:
     row = db.execute(
         "SELECT roles,active,school_view,school_full FROM users WHERE id=?", (user_id,)
     ).fetchone()
@@ -108,6 +116,10 @@ def school_operation_allowed(
 
 def has_category_grant(db: sqlite3.Connection, user_id: int, category: str, operation: str) -> bool:
     """Whether this operation is granted anywhere, independent of stored records."""
+    return memo(db, ("has_category_grant", user_id, category, operation), lambda: _has_category_grant(db, user_id, category, operation))
+
+
+def _has_category_grant(db: sqlite3.Connection, user_id: int, category: str, operation: str) -> bool:
     return school_operation_allowed(db, user_id, operation) or db.execute(
         "SELECT 1 FROM grants WHERE user_id=? AND category=? AND operation=? LIMIT 1",
         (user_id, category, operation),
@@ -115,6 +127,17 @@ def has_category_grant(db: sqlite3.Connection, user_id: int, category: str, oper
 
 
 def allowed(
+    db: sqlite3.Connection,
+    user_id: int,
+    category: str,
+    operation: str,
+    college: str,
+    major: str,
+) -> bool:
+    return memo(db, ("allowed", user_id, category, operation, college, major), lambda: _allowed(db, user_id, category, operation, college, major))
+
+
+def _allowed(
     db: sqlite3.Connection,
     user_id: int,
     category: str,

@@ -2,9 +2,59 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, TypeVar
+
+T = TypeVar("T")
+
+
+_WRITE_VERBS = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER"})
+
+
+class MemoConnection(sqlite3.Connection):
+    """Connection carrying a per-request memo of repeated read-only lookups.
+
+    Any data write invalidates the memo so a same-connection read-after-write
+    always observes fresh state.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.aqp_memo: dict[Any, Any] = {}
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        cursor = super().execute(sql, parameters)
+        self._invalidate_if_write(sql)
+        return cursor
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        cursor = super().executemany(sql, parameters)
+        self._invalidate_if_write(sql)
+        return cursor
+
+    def executescript(self, sql_script: str, /) -> sqlite3.Cursor:
+        cursor = super().executescript(sql_script)
+        self.aqp_memo.clear()
+        return cursor
+
+    def _invalidate_if_write(self, sql: str) -> None:
+        if not self.aqp_memo:
+            return
+        head = sql.lstrip().split(maxsplit=1)[0].upper() if sql.strip() else ""
+        if head in _WRITE_VERBS:
+            self.aqp_memo.clear()
+
+
+def memo(db: sqlite3.Connection, key: Any, loader: Callable[[], T]) -> T:
+    """Cache loader() under key for the lifetime of this connection."""
+    cache = getattr(db, "aqp_memo", None)
+    if cache is None:
+        return loader()
+    if key not in cache:
+        cache[key] = loader()
+    return cache[key]  # type: ignore[no-any-return]
 
 
 def database_path() -> Path:
@@ -13,7 +63,7 @@ def database_path() -> Path:
 
 @contextmanager
 def connection(path: Path) -> Iterator[sqlite3.Connection]:
-    db = sqlite3.connect(path, timeout=10)
+    db = sqlite3.connect(path, timeout=10, factory=MemoConnection)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     try:

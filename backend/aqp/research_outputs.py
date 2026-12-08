@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
 
 def title_similarity(topic: str, paper: str) -> int | None:
@@ -38,6 +38,21 @@ def current_participant(
     participant: dict[str, Any],
 ) -> tuple[bool, sqlite3.Row | None]:
     """The shared current-view boundary for output listings and relation facts."""
+    key = (
+        "current_participant", actor, category, operation,
+        participant.get("student_number"), participant.get("college"),
+        participant.get("major"), participant.get("name"),
+    )
+    return memo(db, key, lambda: _current_participant(db, actor, category, operation, participant))
+
+
+def _current_participant(
+    db: sqlite3.Connection,
+    actor: int,
+    category: str,
+    operation: str,
+    participant: dict[str, Any],
+) -> tuple[bool, sqlite3.Row | None]:
     student = db.execute(
         "SELECT id,college,major,name FROM students WHERE student_number=? AND active=1",
         (participant["student_number"],),

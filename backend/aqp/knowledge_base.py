@@ -35,6 +35,23 @@ def _tokenize(text: str) -> set[str]:
     return tokens
 
 
+# Chunks are immutable after insert (no update API), so tokens can be reused across
+# requests; the content in the key guards against any out-of-band row reuse.
+_TOKEN_CACHE: dict[tuple[int, str, str], set[str]] = {}
+_TOKEN_CACHE_LIMIT = 20000
+
+
+def _chunk_tokens(chunk_id: int, content: str, doc_title: str) -> set[str]:
+    key = (chunk_id, content, doc_title)
+    tokens = _TOKEN_CACHE.get(key)
+    if tokens is None:
+        tokens = _tokenize(f"{content} {doc_title}")
+        if len(_TOKEN_CACHE) >= _TOKEN_CACHE_LIMIT:
+            _TOKEN_CACHE.clear()
+        _TOKEN_CACHE[key] = tokens
+    return tokens
+
+
 def _chunk_text(text: str, max_len: int = 380) -> list[str]:
     paras = [p.strip() for p in re.split(r"\n{2,}|\r\n\r\n", text) if p.strip()]
     chunks: list[str] = []
@@ -59,7 +76,7 @@ def _chunk_text(text: str, max_len: int = 380) -> list[str]:
 
 
 def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> list[dict[str, Any]]:
-    q_tokens = _tokenize(query)
+    q_tokens = _tokenize(query[:2000])
     if not q_tokens:
         return []
     rows = db.execute(
@@ -69,7 +86,7 @@ def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> 
     ).fetchall()
     scored: list[dict[str, Any]] = []
     for r in rows:
-        c_tokens = _tokenize(str(r["content"]) + " " + str(r["doc_title"]))
+        c_tokens = _chunk_tokens(int(r["id"]), str(r["content"]), str(r["doc_title"]))
         overlap = len(q_tokens & c_tokens)
         if overlap == 0:
             continue
@@ -93,7 +110,10 @@ def retrieve_rag_context(db: sqlite3.Connection, query: str, top_k: int = 4) -> 
 def _extract_upload_text(filename: str, raw: bytes) -> str:
     lower = (filename or "").lower()
     if lower.endswith(".docx"):
-        doc = Document(io.BytesIO(raw))
+        try:
+            doc = Document(io.BytesIO(raw))
+        except Exception:
+            raise HTTPException(400, "无法解析上传的 .docx 文件，请确认文件未损坏")
         return "\n\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
     return raw.decode("utf-8-sig", errors="replace")
 
@@ -129,10 +149,21 @@ def register_knowledge_base(
         text = content.strip()
         if file is not None and file.filename:
             file_name = file.filename
-            raw = await file.read()
+            raw = await file.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise HTTPException(400, "上传文件过大（上限 2 MB）")
             text = _extract_upload_text(file_name, raw).strip()
+        clean_title = title.strip()
+        if not clean_title:
+            raise HTTPException(400, "知识文档标题不能为空")
+        if len(clean_title) > 200:
+            raise HTTPException(400, "知识文档标题过长（上限 200 字）")
+        if len(category.strip()) > 100 or len(source.strip()) > 100:
+            raise HTTPException(400, "分类或来源过长（上限 100 字）")
         if not text:
             raise HTTPException(400, "请粘贴知识文档正文或上传 .txt / .md / .docx 文件")
+        if len(text) > 200_000:
+            raise HTTPException(400, "知识文档正文过长（上限 20 万字符）")
         chunks = _chunk_text(text)
         now = int(time.time())
         with connection(path) as db:
@@ -142,7 +173,7 @@ def register_knowledge_base(
                 cur = db.execute(
                     """INSERT INTO knowledge_documents (title, category, source, file_name, chunk_count, created_by, created_at)
                        VALUES (?,?,?,?,?,?,?)""",
-                    (title.strip(), category.strip(), source.strip(), file_name, len(chunks), actor["id"], now),
+                    (clean_title, category.strip(), source.strip(), file_name, len(chunks), actor["id"], now),
                 )
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "同名知识文档已存在，请更换标题或先删除旧文档")
@@ -154,7 +185,7 @@ def register_knowledge_base(
                 )
             audit(db, actor["id"], "knowledge.create", str(doc_id), details={"chunks": len(chunks)})
             db.commit()
-            return {"id": doc_id, "title": title.strip(), "chunk_count": len(chunks)}
+            return {"id": doc_id, "title": clean_title, "chunk_count": len(chunks)}
 
     @app.delete("/api/knowledge/documents/{doc_id}", status_code=204)
     def delete_document(doc_id: int, request: Request) -> None:
