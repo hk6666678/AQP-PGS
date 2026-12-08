@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 test("cultivation factors runs directly and displays statistical results", async ({ page }) => {
+  // 页面挂载时会按首条学生数据自动预填并直接运行一次；
+  // 记录全部请求，断言手工触发的最后一次分析携带表单筛选值。
+  const requests: Record<string, string>[] = [];
   await page.route("**/api/cultivation/factors?*", (route) => {
-    expect(Object.fromEntries(new URL(route.request().url()).searchParams)).toEqual({
-      college: "合成试用学院", major: "合成专业", entry_year: "2024",
-    });
+    requests.push(Object.fromEntries(new URL(route.request().url()).searchParams));
     return route.fulfill({ json: {
       sample_size: 10, excluded: 2,
       factors: [{ factor: "选题成绩", coefficient: 0.3, interval: [0.1, 0.5], p_value: 0.02 }],
@@ -20,5 +21,8 @@ test("cultivation factors runs directly and displays statistical results", async
   await page.getByLabel("入学年份", { exact: true }).fill("2024");
   await page.getByRole("button", { name: "分析影响因素" }).click();
   await expect(page.getByText("完整样本 10 人 · 排除 2 人")).toBeVisible();
+  expect(requests.at(-1)).toEqual({
+    college: "合成试用学院", major: "合成专业", entry_year: "2024",
+  });
   await expect(page.getByRole("row", { name: /选题成绩 0.300 0.100 至 0.500/ })).toBeVisible();
 });

@@ -175,12 +175,20 @@ def register_journal_knowledge(
 
     @app.post("/api/journal-knowledge/import")
     async def import_journals(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-        raw = await file.read()
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            require_admin(actor)
+            actor_id = actor["id"]
+        raw = await file.read(10 * 1024 * 1024 + 1)
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(413, "文件超过10MB")
         lower = (file.filename or "").lower()
         rows: list[dict[str, str]] = []
         if lower.endswith(".csv"):
             for r in csv.DictReader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))):
                 rows.append({str(k).strip(): str(v or "").strip() for k, v in r.items() if k})
+                if len(rows) > 20000:
+                    raise HTTPException(422, "数据行数超过20000")
         elif lower.endswith(".xlsx"):
             wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
             ws = wb.active
@@ -189,14 +197,14 @@ def register_journal_knowledge(
                 header = [str(c or "").strip() for c in next(it, [])]
                 for vals in it:
                     rows.append({header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]})
+                    if len(rows) > 20000:
+                        raise HTTPException(422, "数据行数超过20000")
         else:
             raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
 
         upserted = 0
         now = int(time.time())
         with connection(path) as db:
-            actor, _ = current(db, request)
-            require_admin(actor)
             for r in rows:
                 name = r.get("期刊名称") or r.get("期刊") or r.get("name") or ""
                 if not name:
@@ -226,7 +234,7 @@ def register_journal_knowledge(
                     (name, issn, disc, cas, ccf, imp, pts, cat, now),
                 )
                 upserted += 1
-            audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
+            audit(db, actor_id, "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
             db.commit()
         return {"total": len(rows), "upserted": upserted}
 

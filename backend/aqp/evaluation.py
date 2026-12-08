@@ -533,6 +533,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         )
         now = int(time.time())
         with connection(path) as db:
+            # 模型生成耗时数秒至数十秒，期间授权可能被撤销：
+            # 交付前复核，未通过则丢弃输出且不写缓存。
+            authorized_stage(db, actor["id"], student_id)
             db.execute(
                 """INSERT INTO stage_explanations (student_id, cycle, context_hash, model, explanation, created_at)
                    VALUES (?,?,?,?,?,?)

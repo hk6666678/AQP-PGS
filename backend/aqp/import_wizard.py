@@ -27,6 +27,8 @@ def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
             cleaned = {str(k).strip(): str(v or "").strip() for k, v in row.items() if k is not None}
             if any(cleaned.values()):
                 rows.append(cleaned)
+                if len(rows) > 20000:
+                    raise HTTPException(422, "数据行数超过20000")
         return rows
     if lower.endswith(".xlsx"):
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -42,6 +44,8 @@ def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
             item = {header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]}
             if any(item.values()):
                 rows.append(item)
+                if len(rows) > 20000:
+                    raise HTTPException(422, "数据行数超过20000")
         return rows
     raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
 
@@ -51,6 +55,14 @@ def _pick(row: dict[str, str], *keys: str) -> str:
         if row.get(k):
             return row[k]
     return ""
+
+
+async def read_limited(file: UploadFile, limit: int = 10 * 1024 * 1024) -> bytes:
+    """鉴权后按上限读取上传体，防止未过滤的上传耗尽内存。"""
+    raw = await file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, "文件超过10MB")
+    return raw
 
 
 def completeness_report(db: sqlite3.Connection) -> dict[str, Any]:
@@ -140,7 +152,10 @@ def register_import_wizard(
     async def import_students_idempotent(
         request: Request, file: UploadFile = File(...)
     ) -> dict[str, Any]:
-        raw = await file.read()
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            require_admin(actor)
+        raw = await read_limited(file)
         rows = _read_tabular(file.filename or "upload.xlsx", raw)
         inserted = 0
         skipped_duplicate = 0
@@ -197,7 +212,10 @@ def register_import_wizard(
     async def import_mentors_idempotent(
         request: Request, file: UploadFile = File(...)
     ) -> dict[str, Any]:
-        raw = await file.read()
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            require_admin(actor)
+        raw = await read_limited(file)
         rows = _read_tabular(file.filename or "upload.xlsx", raw)
         inserted = 0
         skipped_duplicate = 0

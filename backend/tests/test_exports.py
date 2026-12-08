@@ -247,6 +247,7 @@ def test_original_checks_current_student_scope_after_correction(client):  # noqa
             "expected_version": 1,
             "data": {"所属学院": "合成新学院"},
             "reason": "合成范围更正",
+            "identity_confirmed": True,
         },
     )
     assert proposal.status_code == 200, proposal.text

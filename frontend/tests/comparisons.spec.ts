@@ -12,7 +12,7 @@ test('synthetic expert label and comparison history',async({page})=>{
  const students=await(await page.request.get('/api/students')).json();const student=students.items.find((s:{student_number:string})=>s.student_number==='COMPARE-SYN-14');expect(student).toBeTruthy();
  await page.getByRole('button',{name:'学位论文上传',exact:true}).click();await page.getByLabel('研究生',{exact:true}).selectOption(String(student.id));await page.getByLabel('标题',{exact:true}).fill('合成论文闭环');await page.getByLabel('论文PDF').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic damaged PDF')});await page.getByLabel('已核对 PDF 涉及的全部学生').check();await page.getByRole('button',{name:'上传新版本并排队'}).click();await expect(page.getByText('文件损坏或不可用',{exact:false})).toBeVisible();
  const papers=(await(await page.request.get('/api/papers')).json()).items;const paper=papers.find((p:{student_id:number})=>p.student_id===student.id);
- await page.getByRole('button',{name:'学位论文质量',exact:true}).click();await page.getByLabel('比较论文',{exact:true}).selectOption(String(paper.id));await expect(page.getByText('待评',{exact:false}).first()).toBeVisible();
+ await page.getByRole('button',{name:'学位论文质量',exact:true}).click();await page.getByText('进阶工具：同类论文结构比较与优秀论文候选人工标注',{exact:true}).click();await page.getByLabel('比较论文',{exact:true}).selectOption(String(paper.id));await expect(page.getByText('待评',{exact:false}).first()).toBeVisible();
  await page.getByText('样本标签 · 待评',{exact:true}).click();await page.getByLabel('样本标签',{exact:true}).selectOption('优秀');await page.getByLabel('业务确认人').fill('合成专家14');await page.getByLabel('确认依据').fill('合成确认书14');await page.getByRole('button',{name:'保存标签新版本'}).click();await expect(page.getByText('合成确认书14',{exact:false})).toBeVisible();
  await page.getByRole('button',{name:'生成同类比较'}).click();await expect(page.getByText('信息不足或缺少同类对照组，不自动跨学科比较。',{exact:false})).toBeVisible();
  await page.getByText('比较版本与导出',{exact:true}).click();await page.getByRole('button',{name:'检查历史比较是否过时'}).click();
@@ -43,6 +43,7 @@ test("a late history response cannot replace another paper's comparison", async 
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await page.getByRole("button", { name: "学位论文质量", exact: true }).click();
+  await page.getByText("进阶工具：同类论文结构比较与优秀论文候选人工标注", { exact: true }).click();
   const picker = page.getByLabel("比较论文", { exact: true });
   const generate = page.getByRole("button", { name: "生成同类比较" });
   await picker.selectOption("1");

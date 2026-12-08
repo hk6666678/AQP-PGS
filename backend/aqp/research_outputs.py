@@ -805,6 +805,9 @@ def register_research_outputs(
 
         from openpyxl import load_workbook
 
+        # 未认证请求不得触发解析开销：先校验会话与 CSRF，再读取上传体。
+        with connection(path) as db:
+            current(db, request)
         raw = await file.read(8_000_001)
         if len(raw) > 8_000_000 or not source_department.strip():
             raise HTTPException(422, "文件过大或来源部门为空")

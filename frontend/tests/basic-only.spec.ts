@@ -56,6 +56,7 @@ test("only a basic archive exists across six modules", async ({ page }) => {
     await expect(page.locator(".summary-pair dd").first()).toHaveText("0 项");
   }
   await nav("学位论文质量");
+  await page.getByText("进阶工具：同类论文结构比较与优秀论文候选人工标注", { exact: true }).click();
   await expect(page.getByText("当前授权范围内暂无学位论文。")).toBeVisible();
   await expect(page.getByRole("button",{name:"生成同类比较"})).toBeDisabled();
 
@@ -66,9 +67,7 @@ test("only a basic archive exists across six modules", async ({ page }) => {
 
   await nav("拔尖人才评价");
   await page.getByLabel("学生研究编号",{exact:true}).selectOption({index:1});
-  await nav("保存新评分快照");
-  const score=page.locator("#evaluation-evidence");
-  await expect(score.getByRole("heading",{name:/数据不完整，未形成总分/})).toBeVisible();
-  await expect(score.locator(".score-lead")).toContainText(name);
-  await expect(score.getByRole("region",{name:"评分缺项"})).toContainText("课程通过比例");
+  // 评分快照界面已下线；空数据学生在现行阶段画像页得到明确空态提示。
+  await expect(page.getByRole("heading",{name:"阶段评分与个人画像"})).toBeVisible();
+  await expect(page.getByText("该档案暂无阶段试算材料")).toBeVisible();
 });

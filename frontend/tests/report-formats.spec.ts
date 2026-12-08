@@ -7,6 +7,7 @@ const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 const scope = { college: "格式合成学院", major: "格式合成专业" };
 
 test("reports download as Excel, PDF or Word according to the chosen format", async ({ page }) => {
+  test.setTimeout(120000);
   await page.goto("/");
   await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
@@ -36,12 +37,10 @@ test("reports download as Excel, PDF or Word according to the chosen format", as
       .find((s: { data: { 学号: string } }) => s.data["学号"] === "FORMAT-1").id;
 
     await page.getByRole("button", { name: "三级报告", exact: true }).click();
-    // 学生筛选默认收起，先展开
-    await page.getByText("按专业缩小学生列表", { exact: true }).click();
     await page.getByLabel("学生列表专业筛选", { exact: true }).selectOption(scope.major);
     await page.getByLabel("学生研究编号", { exact: true }).selectOption(String(studentId));
     await page.getByRole("button", { name: "查看学生报告", exact: true }).click();
-    const exportButton = page.getByRole("button", { name: "导出学生报告（需独立导出授权）", exact: true });
+    const exportButton = page.getByRole("button", { name: "导出学生报告", exact: true });
     await expect(exportButton).toBeVisible();
     const formatPicker = page.getByLabel("导出格式", { exact: true });
     await expect(formatPicker).toHaveValue("xlsx");

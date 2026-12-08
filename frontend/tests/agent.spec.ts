@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
 
 test("the agent home explains why sending is unavailable", async ({ page }) => {
   await page.getByRole("button", { name: "登录平台" }).click();
+  await page.getByRole("button", { name: "Agent 智能问答" }).click();
   await expect(page.getByRole("img", { name: "同济大学校标" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "今天想了解什么培养问题？" })).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Agent 未启用");
@@ -26,6 +27,7 @@ test("enabled agent shows separate questions and source links", async ({ page })
     },
   }}));
   await page.getByRole("button", { name: "登录平台" }).click();
+  await page.getByRole("button", { name: "Agent 智能问答" }).click();
   await page.getByRole("button", { name: "目前系统多少学生？", exact: true }).click();
   await expect(page.getByLabel("问题", { exact: true })).toHaveValue("目前系统多少学生？");
   for (const question of ["看看课程通过情况", "再查科研成果"]) {

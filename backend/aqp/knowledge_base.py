@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 from docx import Document
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -115,7 +116,13 @@ def _extract_upload_text(filename: str, raw: bytes) -> str:
     lower = (filename or "").lower()
     if lower.endswith(".docx"):
         try:
+            with ZipFile(io.BytesIO(raw)) as archive:
+                entries = archive.infolist()
+                if len(entries) > 256 or sum(info.file_size for info in entries) > 20_000_000:
+                    raise HTTPException(400, "docx 解压后内容过大")
             doc = Document(io.BytesIO(raw))
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(400, "无法解析上传的 .docx 文件，请确认文件未损坏")
         return "\n\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
@@ -152,6 +159,9 @@ def register_knowledge_base(
         content: str = Form(""),
         file: UploadFile | None = File(None),
     ) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            require_admin(actor)
         file_name = ""
         text = content.strip()
         if file is not None and file.filename:

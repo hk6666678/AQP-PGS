@@ -50,6 +50,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         for host in os.environ.get("AQP_ALLOWED_HOSTS", "").split(",")
         if host.strip()
     ]
+    # TLS 终止反代下 request.base_url 为 http，浏览器 Origin 为 https：
+    # 通过 AQP_ALLOWED_ORIGINS 声明对外 Origin，缺省仍与 base_url 严格比对。
+    allowed_origins = {
+        origin.strip().rstrip("/")
+        for origin in os.environ.get("AQP_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    }
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver", *extra_hosts],
@@ -63,6 +70,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         if (
             request.method not in {"GET", "HEAD", "OPTIONS"}
             and origin
+            and origin.rstrip("/") not in allowed_origins
             and origin != str(request.base_url).rstrip("/")
         ):
             return Response("跨来源请求已拒绝", status_code=403)

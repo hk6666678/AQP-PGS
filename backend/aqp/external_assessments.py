@@ -365,13 +365,20 @@ def register_external_assessments(
     def preview(request: Request, file: UploadFile) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
+            data = file.file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                raise HTTPException(413, "文件超过10MB")
             try:
-                book = load_workbook(file.file, read_only=True, data_only=False)
+                book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
                 sheet = (
                     book["考核记录"] if "考核记录" in book.sheetnames else book.active
                 )
                 assert sheet is not None
-                values = list(sheet.values)
+                values: list[tuple[Any, ...]] = []
+                for row in sheet.values:
+                    values.append(row)
+                    if len(values) > 20000:
+                        raise HTTPException(422, "数据行数超过20000")
                 headers, column_mapping = map_headers(values[0] if values else (), {
                     "考核类别": "category", "论文版本编号": "paper_version_id", "批次": "batch",
                     "匿名编号": "anonymous_code", "评分模板版本": "template_version",
@@ -379,6 +386,8 @@ def register_external_assessments(
                 })
                 if list(headers) != list(AssessmentInput.model_fields):
                     raise ValueError("表头不匹配，请下载标准模板")
+            except HTTPException:
+                raise
             except Exception as exc:
                 raise HTTPException(422, "无法读取标准Excel模板") from exc
             rows, errors = [], []

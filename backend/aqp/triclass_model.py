@@ -470,6 +470,15 @@ def register_triclass_model(
         now = int(time.time())
         with connection(path) as db:
             actor, _ = current(db, request)
+            # 交付前复核归属：模型生成期间授权可能被撤销，
+            # 且响应默认脱敏为研究编号，不回传真实姓名。
+            if not any(
+                c["student_id"] == student_id for c in _extract_cohort(db, actor["id"])
+            ):
+                raise HTTPException(403, "该学生已不在当前授权范围")
+            student_row = db.execute(
+                "SELECT research_id FROM students WHERE id=?", (student_id,)
+            ).fetchone()
             db.execute(
                 """INSERT INTO triclass_llm_results
                    (student_id, rule_label, llm_label, confidence, reason, rag_refs_json, updated_at)
@@ -484,7 +493,7 @@ def register_triclass_model(
             db.commit()
         return {
             "student_id": student_id,
-            "name": target["name"],
+            "name": student_row["research_id"] if student_row else "",
             "rule_label": target["rule_label"],
             "llm_label": label,
             "confidence": confidence,

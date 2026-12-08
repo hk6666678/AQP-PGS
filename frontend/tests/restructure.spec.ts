@@ -30,6 +30,7 @@ test('restructured research analysis: outputs tabs, rules page, comparison hando
   await page.getByLabel('研究生',{exact:true}).selectOption(String(student.id));await page.getByLabel('标题',{exact:true}).fill('重组合成论文');await page.getByLabel('论文PDF').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic damaged PDF')});await page.getByLabel('已核对 PDF 涉及的全部学生').check();await page.getByRole('button',{name:'上传新版本并排队'}).click();await expect(page.getByText('文件损坏或不可用',{exact:false})).toBeVisible();
   const papers=(await(await page.request.get('/api/papers')).json()).items;const paper=papers.find((p:{student_id:number})=>p.student_id===student.id);expect(paper).toBeTruthy();
   await page.getByRole('button',{name:'学位论文质量',exact:true}).click();
+  await page.getByText('进阶工具：同类论文结构比较与优秀论文候选人工标注',{exact:true}).click();
   await page.getByLabel('比较论文',{exact:true}).selectOption(String(paper.id));
   await page.getByRole('button',{name:'生成同类比较'}).click();
   await expect(page.getByText('信息不足或缺少同类对照组，不自动跨学科比较。',{exact:false})).toBeVisible();

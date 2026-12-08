@@ -187,12 +187,14 @@ def register_records(
         if not permit(db, aid, c, p, "maintain"):
             raise HTTPException(403, "更正目标范围未授权")
         changed_identity = any(old.get(k) != p.get(k) for k in ("学号", "姓名"))
-        if changed_identity and (
+        # 学院/专业决定全平台授权可见面，迁移归属与身份变更同级把关。
+        changed_scope = any(old.get(k) != p.get(k) for k in ("所属学院", "专业"))
+        if (changed_identity or changed_scope) and (
             not identity
             or not permit(db, aid, c, old, "identity")
             or not permit(db, aid, c, p, "identity")
         ):
-            raise HTTPException(409, "身份字段须人工确认并填写核实依据")
+            raise HTTPException(409, "身份或归属字段须人工确认并填写核实依据")
         if c != "basic" and old.get("学号") != p.get("学号"):
             raise HTTPException(
                 409, "禁止移动正式业务记录的学生归属；请核实后作废并重新导入"

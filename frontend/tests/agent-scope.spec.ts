@@ -13,6 +13,7 @@ test("agent answers and evidence respect the student's program and stage permiss
     await p.getByLabel("学号 / 工号 / 管理员账号", {exact:true}).fill(username);
     await p.getByLabel("密码", {exact:true}).fill(password);
     await p.getByRole("button", {name:"登录平台"}).click();
+    await p.getByRole("button", {name:"Agent 智能问答"}).click();
     await expect(p.getByLabel("问题", {exact:true})).toBeVisible();
   }
   await login(page, "synthetic-admin");
@@ -183,7 +184,7 @@ test("agent answers and evidence respect the student's program and stage permiss
         await click(p,"科研成果导入");
         for (const output of outputs) {
           await p.getByRole("tab",{name:output.tab,exact:true}).click();
-          await expect(p.getByRole("cell",{name:new RegExp(output.title)})).toBeVisible();
+          await expect(p.getByText(new RegExp(output.title)).first()).toBeVisible();
         }
         await click(p,"Agent 智能问答");
       }

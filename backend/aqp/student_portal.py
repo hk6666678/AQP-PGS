@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from aqp.analysis import outcome, reminder
 from aqp.authorization import mentor_student_allowed
 from aqp.research_outputs import participant_identity_matches
-from aqp.store import connection
+from aqp.store import audit, connection
 
 OUTPUT_CATEGORY_TABLE = [
     ("research_papers", "research"),
@@ -292,8 +292,10 @@ def register_student_portal(
     def submit_feedback(body: FeedbackMessage, request: Request):
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
+            user, _ = current(db, request)
             student = own_student(db, request)
             cursor = db.execute("INSERT INTO student_feedback(student_id,message) VALUES (?,?)", (student["id"], body.message.strip()))
+            audit(db, user["id"], "student_feedback.submit", str(student["id"]))
             return {"id": cursor.lastrowid}
 
     def handler(db: sqlite3.Connection, request: Request) -> tuple[sqlite3.Row, bool]:
@@ -320,4 +322,5 @@ def register_student_portal(
             if not row or not (admin or mentor_student_allowed(db, actor, row["student_id"])):
                 raise HTTPException(404, "反馈不存在")
             db.execute("UPDATE student_feedback SET reply=?,handled_by=? WHERE id=?", (body.reply.strip(), actor["id"], feedback_id))
+            audit(db, actor["id"], "student_feedback.handle", str(feedback_id))
             return {"id": feedback_id}
