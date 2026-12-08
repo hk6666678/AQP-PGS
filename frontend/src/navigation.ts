@@ -75,12 +75,7 @@ export function buildPrimaryNavGroups(roles: Role[]): NavGroup[] {
   if (studentNav) {
     groups.push({
       label: "我的培养",
-      items: [
-        ["student_portal", "我的培养档案"],
-        ...((admin || roles.includes("mentor")) && !mentorNav
-          ? [["feedback", "处理培养事实反馈"]]
-          : []),
-      ],
+      items: [["student_portal", "我的培养档案"]],
     });
   }
   if (mentorNav) {

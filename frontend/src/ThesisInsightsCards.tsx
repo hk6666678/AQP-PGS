@@ -88,23 +88,13 @@ export function MentorGroupBlindAbilityCard() {
           </thead>
           <tbody>
             {items.map((g) => (
-              <tr
-                key={g.group_id}
-                role="button"
-                tabIndex={0}
-                aria-expanded={expanded === g.group_id}
-                onClick={() => setExpanded(expanded === g.group_id ? null : g.group_id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setExpanded(expanded === g.group_id ? null : g.group_id);
-                  }
-                }}
-                style={{ cursor: "pointer" }}
-              >
+              <tr key={g.group_id}>
                 <td className="sr-num"><strong>#{g.rank}</strong></td>
                 <td>
-                  <strong>{g.group_name}</strong>
+                  <button type="button" aria-expanded={expanded === g.group_id}
+                    onClick={() => setExpanded(expanded === g.group_id ? null : g.group_id)}>
+                    {g.group_name}
+                  </button>
                   <div className="sr-muted-note">{g.college} · {g.major}</div>
                 </td>
                 <td className="sr-num">{g.student_count} / {g.reviewed_count}</td>

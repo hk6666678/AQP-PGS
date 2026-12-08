@@ -35,6 +35,32 @@ from aqp.stage_scoring import stage_portrait
 from aqp.store import audit, connection
 
 
+def _review_context_for(
+    db: sqlite3.Connection, actor_id: int, student_id: int, result: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    from aqp.knowledge_base import retrieve_rag_context
+    from aqp.stage_review_facts import build_review_facts
+
+    snapshot = comparison_snapshot(result)
+    facts, context_hash = build_review_facts(db, actor_id, student_id, result, snapshot)
+
+    rag_query = f"{result['stage']} {score_tier(result['total']) or ''} {snapshot['comparison']['status']} 导师指导 预警 拔尖"
+    rag_hits = retrieve_rag_context(db, rag_query, top_k=3)
+    facts["rag_knowledge"] = [
+        {
+            "ref": f"K{idx + 1}",
+            "title": h["doc_title"],
+            "category": h["category"],
+            "content": h["content"],
+        }
+        for idx, h in enumerate(rag_hits)
+    ]
+    context_hash = hashlib.sha256(
+        (context_hash + json.dumps(facts["rag_knowledge"], ensure_ascii=False, sort_keys=True)).encode()
+    ).hexdigest()
+    return facts, context_hash
+
+
 class StagePublication(BaseModel):
     mode: Literal["formal", "simulation"] = "formal"
     reason: str = ""
@@ -463,31 +489,13 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
     @app.post("/api/students/{student_id}/stage-evaluation/explanation")
     def explain_stage_review(student_id: int, request: Request, force: bool = False) -> dict[str, Any]:
         from aqp.model_connection import config_from
-        from aqp.stage_review_facts import build_review_facts
 
         with connection(path) as db:
             actor, _ = current(db, request)
             result, _ = authorized_stage(db, actor["id"], student_id)
             if result is None:
                 raise HTTPException(404, "暂无阶段试算")
-            snapshot = comparison_snapshot(result)
-            facts, context_hash = build_review_facts(db, actor["id"], student_id, result, snapshot)
-            from aqp.knowledge_base import retrieve_rag_context
-
-            rag_query = f"{result['stage']} {score_tier(result['total']) or ''} {snapshot['comparison']['status']} 导师指导 预警 拔尖"
-            rag_hits = retrieve_rag_context(db, rag_query, top_k=3)
-            facts["rag_knowledge"] = [
-                {
-                    "ref": f"K{idx + 1}",
-                    "title": h["doc_title"],
-                    "category": h["category"],
-                    "content": h["content"],
-                }
-                for idx, h in enumerate(rag_hits)
-            ]
-            context_hash = hashlib.sha256(
-                (context_hash + json.dumps(facts["rag_knowledge"], ensure_ascii=False, sort_keys=True)).encode()
-            ).hexdigest()
+            facts, context_hash = _review_context_for(db, actor["id"], student_id, result)
             cfg, _ = config_from(db)
             model_name = cfg.model or "default"
             evidence_index = _build_evidence_index(facts)
@@ -535,7 +543,11 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         with connection(path) as db:
             # 模型生成耗时数秒至数十秒，期间授权可能被撤销：
             # 交付前复核，未通过则丢弃输出且不写缓存。
-            authorized_stage(db, actor["id"], student_id)
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            latest, _ = authorized_stage(db, actor["id"], student_id)
+            if latest is None or _review_context_for(db, actor["id"], student_id, latest)[1] != context_hash:
+                raise HTTPException(409, "评审依据已变化，请重新生成")
             db.execute(
                 """INSERT INTO stage_explanations (student_id, cycle, context_hash, model, explanation, created_at)
                    VALUES (?,?,?,?,?,?)
@@ -570,6 +582,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 "SELECT student_number, name, college, major, level, entry_year FROM students WHERE id=?",
                 (student_id,),
             ).fetchone()
+            if not allowed(db, actor["id"], "talent_evaluation", "export", stu["college"], stu["major"]):
+                deny(db, actor["id"], str(student_id), "缺少阶段评价导出授权")
+            _, context_hash = _review_context_for(db, actor["id"], student_id, result)
             mg = _student_mentor_group(db, student_id, result["cycle"])
             history = (
                 []
@@ -578,8 +593,8 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             )
             exp_row = db.execute(
                 """SELECT explanation, model, created_at FROM stage_explanations
-                   WHERE student_id=? AND cycle=? ORDER BY created_at DESC LIMIT 1""",
-                (student_id, result["cycle"]),
+                   WHERE student_id=? AND cycle=? AND context_hash=? ORDER BY created_at DESC LIMIT 1""",
+                (student_id, result["cycle"], context_hash),
             ).fetchone()
             snapshot = comparison_snapshot(result)
             report_no = f"AQP-REV-{student_id}-{result['cycle']}-{review_context(snapshot)[:8].upper()}"

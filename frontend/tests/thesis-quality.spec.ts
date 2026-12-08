@@ -78,7 +78,16 @@ test("thesis workbench names the thesis owner, splits scored and reference roles
     });
     expect(upload.status()).toBe(200);
 
+    await page.route("**/api/thesis-insights/mentor-groups", route => route.fulfill({
+      json: { items: [{ group_id: 19, group_name: "合成键盘测试组", rank: 1, college, major,
+        student_count: 1, reviewed_count: 0, ability_index: 80, students: [] }] },
+    }));
     await page.getByRole("button", { name: "学位论文质量", exact: true }).click();
+    const groupRow = page.getByRole("row").filter({ hasText: "合成键盘测试组" });
+    const expand = groupRow.getByRole("button", { name: "合成键盘测试组" });
+    await expand.press("Enter");
+    await expect(expand).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(/合成键盘测试组 · 组内学生分布/)).toBeVisible();
     const owner = page
       .getByRole("combobox", { name: "待评学位论文", exact: true })
       .locator("option")

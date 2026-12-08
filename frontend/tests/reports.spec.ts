@@ -186,6 +186,11 @@ test("three-level reports with charts drilldown and authorized export", async ({
   ).toBeVisible();
   await expect(page.getByText("成果去重1项，参与学生1人").first()).toBeVisible();
   await expect(page.getByText(/毕业：没有可核查且已到预计毕业日期的授权记录/)).toBeVisible();
+  await page.setViewportSize({ width: 550, height: 1200 });
+  const charts = page.locator(".report-charts");
+  await expect(charts).toBeVisible();
+  expect(await charts.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
+  await page.setViewportSize({ width: 1280, height: 1000 });
   const groupDownload = page.waitForEvent("download");
   await page
     .getByRole("button", { name: "导出课题组报告（需独立导出授权）" })
@@ -213,17 +218,6 @@ test("three-level reports with charts drilldown and authorized export", async ({
       has: page.getByRole("heading", { name: "学生发展报告" }),
     })
     .screenshot({ path: "../artifacts/full08-student-report.png" });
-  await page.setViewportSize({ width: 550, height: 1200 });
-  if ((await page.locator(".report-charts").count()) > 0) {
-    const columns = await page
-      .locator(".report-charts")
-      .first()
-      .evaluate(
-        (el) => getComputedStyle(el).gridTemplateColumns.split(" ").length,
-      );
-    expect(columns).toBe(1);
-  }
-  await page.setViewportSize({ width: 1280, height: 1000 });
   await page.locator(".content").evaluate((el) => el.scrollTo(0, 0));
   await page.screenshot({
     path: "../artifacts/full08-reports.png",

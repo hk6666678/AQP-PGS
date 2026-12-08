@@ -191,8 +191,19 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await expect(title).toHaveCount(0);
     // 评分证据迟到响应防护的界面已随「移除高级工具」下线，
     // 以接口层回归保留撤权语义：撤权后按当前授权计算的仪表盘不再包含被撤范围的学生。
+    // An evaluation snapshot also requires access to its patent evidence.
+    // Restore that grant before testing the independent evaluation revocation.
+    const afterPatentRevocation = await (await page.request.get(url)).json();
+    const restored = await page.request.put(url, { headers, data: {
+      expected_version: afterPatentRevocation.version, request_id: crypto.randomUUID(),
+      grants: current.grants,
+    } });
+    expect(restored.ok()).toBeTruthy();
     const beforeDash = await restricted.request.get("/api/evaluation-snapshots/dashboard");
     expect(beforeDash.ok()).toBeTruthy();
+    expect((await beforeDash.json()).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ research_id: secondStudent!.research_id }),
+    ]));
     const scoreGrants = await (await page.request.get(url)).json();
     const revokedScore = await page.request.put(url, { headers, data: {
       expected_version: scoreGrants.version,

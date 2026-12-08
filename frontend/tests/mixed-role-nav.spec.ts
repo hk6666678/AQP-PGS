@@ -26,6 +26,14 @@ test("mixed student+mentor account keeps both workspaces", async ({
   });
   expect(created.ok(), await created.text()).toBeTruthy();
 
+  await page.getByRole("button", { name: "多表向导式导入" }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "account-conflict.csv", mimeType: "text/csv",
+    buffer: Buffer.from("学号,姓名,学院,专业,层次,入学年份\nsynthetic-dual,合成学生,合成学院,合成专业,硕士,2025"),
+  });
+  await page.getByRole("button", { name: "上传并防重导入" }).click();
+  await expect(page.getByText("账号同步存在冲突，请在审计查询中核对账号同步记录。")).toBeVisible();
+
   const dualContext = await browser.newContext();
   const dual = await dualContext.newPage();
   await dual.goto(page.url());

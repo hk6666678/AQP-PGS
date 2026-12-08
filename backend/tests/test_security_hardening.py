@@ -227,3 +227,50 @@ def test_scope_change_requires_identity_confirmation(demo_db) -> None:
         },
     )
     assert confirmed.status_code == 200, confirmed.text
+
+
+def test_stage_explanation_requires_current_evaluation_facts(demo_db, monkeypatch):
+    database, _, students = demo_db
+    demo, headers = _demo_login(database)
+    sid = students[0]
+
+    def update_score(*_args):
+        with connection(database) as db:
+            db.execute(
+                "UPDATE stage_simulation_students SET progress_score=10 WHERE student_id=?",
+                (sid,),
+            )
+        return "review based on the previous score"
+
+    monkeypatch.setattr("aqp.evaluation.invoke_model", update_score)
+    response = demo.post(f"/api/students/{sid}/stage-evaluation/explanation?force=true", headers=headers)
+    assert response.status_code == 409
+    with connection(database) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM stage_explanations WHERE explanation=?",
+            ("review based on the previous score",),
+        ).fetchone()[0] == 0
+
+
+def test_dossier_uses_only_current_review(demo_db, monkeypatch):
+    from io import BytesIO
+
+    from docx import Document
+
+    database, _, students = demo_db
+    demo, headers = _demo_login(database)
+    sid = students[0]
+    url = f"/api/students/{sid}/stage-evaluation"
+    marker = "review of original evaluation"
+    monkeypatch.setattr("aqp.evaluation.invoke_model", lambda *_args: marker)
+    assert demo.post(f"{url}/explanation?force=true", headers=headers).status_code == 200
+
+    def document_text():
+        response = demo.get(f"{url}/dossier")
+        assert response.status_code == 200
+        return "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+
+    assert marker in document_text()
+    with connection(database) as db:
+        db.execute("UPDATE stage_simulation_students SET progress_score=10 WHERE student_id=?", (sid,))
+    assert marker not in document_text()

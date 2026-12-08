@@ -30,6 +30,7 @@ type UploadResult = {
   skipped_duplicate: number;
   invalid: number;
   duplicates: string[];
+  account_sync: { conflicts: string[] };
 };
 
 const STEPS = [
@@ -129,6 +130,10 @@ export function ImportWizardPanel({
       </div>
 
       {error && <p role="alert">{error}</p>}
+
+      {((step === 1 ? studentResult : step === 2 ? mentorResult : null)?.account_sync.conflicts.length ?? 0) > 0 && (
+        <p role="status">账号同步存在冲突，请在审计查询中核对账号同步记录。</p>
+      )}
 
       {step === 1 && (
         <div className="iw-pane">

@@ -238,7 +238,7 @@ def register_comparisons(
                 "SELECT c.id, c.target_id, c.year, c.created_at, p.level, p.discipline, p.student_id "
                 "FROM paper_comparisons c JOIN paper_versions p ON p.id=c.target_id "
                 "ORDER BY c.id DESC"
-            ):
+            ).fetchall():
                 try:
                     paper(db, actor["id"], row["target_id"], ("view", "analyze"))
                 except HTTPException:

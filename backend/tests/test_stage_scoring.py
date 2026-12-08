@@ -109,6 +109,7 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
                         (admin, category, operation),
                     )
         assert client.get(url.format(1)).status_code == 200
+        assert client.get(f"{url.format(1)}/dossier").status_code == 403
         assert client.post(review_url, json=body, headers=headers).status_code == 403
 
 
@@ -152,6 +153,14 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -
             select.select_option("1")
             portrait = page.get_by_role("region", name="阶段评分与个人画像")
             expect(portrait).to_be_visible()
+            from docx import Document
+
+            with page.expect_download() as download:
+                portrait.get_by_role("link", name="导出评审意见书（Word）").click()
+            assert download.value.suggested_filename.startswith("专家评审意见书_")
+            output = tmp_path / "review.docx"
+            download.value.save_as(output)
+            assert any("研究生阶段专家评审意见书" in p.text for p in Document(output).paragraphs)
             review = portrait.get_by_role("region", name="专家复核")
             review.get_by_label("复核理由").fill("浏览器模拟复核依据")
             review.get_by_role("button", name="保存专家复核").click()

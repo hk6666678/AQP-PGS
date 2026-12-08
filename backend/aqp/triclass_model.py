@@ -47,17 +47,21 @@ class LlmClassifyRequest(BaseModel):
     custom_prompt: str = Field(default="", max_length=1200)
 
 
-def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False) -> list[dict[str, Any]]:
+def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False, student_id: int | None = None) -> list[dict[str, Any]]:
     top_thr, warn_thr = thresholds(db)
+    student_filter = " AND id=?" if student_id is not None else ""
+    group_filter = " WHERE r.student_id=?" if student_id is not None else ""
+    params = (student_id,) if student_id is not None else ()
     students = db.execute(
-        "SELECT id, student_number, name, college, major, level, entry_year FROM students ORDER BY id"
+        "SELECT id, student_number, name, college, major, level, entry_year FROM students WHERE active=1"
+        + student_filter + " ORDER BY id", params
     ).fetchall()
     group_by_student: dict[int, str] = {}
     for gr in db.execute(
         """SELECT r.student_id, g.name AS group_name
            FROM mentor_group_relations r
-           JOIN research_groups g ON g.id = r.group_id
-           ORDER BY r.start_date DESC, r.id DESC"""
+           JOIN research_groups g ON g.id = r.group_id"""
+        + group_filter + " ORDER BY r.start_date DESC, r.id DESC", params
     ).fetchall():
         sid_g = int(gr["student_id"])
         if sid_g not in group_by_student:
@@ -66,6 +70,12 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
     for s in students:
         sid = int(s["id"])
         if not student_allowed(db, actor_id, sid):
+            continue
+        if not all(
+            allowed(db, actor_id, category, op, s["college"], s["major"])
+            for category in ("basic", "mentor_groups", "talent_evaluation")
+            for op in ("view", "identity", "analyze")
+        ):
             continue
         if exporting and not allowed(db, actor_id, "talent_evaluation", "export", s["college"], s["major"]):
             continue
@@ -80,7 +90,11 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
         prog_sc = float(items_by_name["课程成绩与培养进展"]) if items_by_name.get("课程成绩与培养进展") is not None else 75.0
         res_sc = float(items_by_name["科研成果"]) if items_by_name.get("科研成果") is not None else 70.0
         thesis_sc = float(items_by_name["学位论文"]) if items_by_name.get("学位论文") is not None else prog_sc
-        c_mean = _course_mean_score(db, sid)
+        can_analyze_courses = all(
+            allowed(db, actor_id, "courses", op, s["college"], s["major"])
+            for op in ("view", "analyze")
+        )
+        c_mean = _course_mean_score(db, sid) if can_analyze_courses else None
         course_sc = float(c_mean) if c_mean is not None else prog_sc
         total = p.get("total")
         if total is None:
@@ -430,10 +444,10 @@ def register_triclass_model(
     def llm_rag_classify(student_id: int, body: LlmClassifyRequest, request: Request) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
-            cohort = _extract_cohort(db, actor["id"])
-            target = next((c for c in cohort if c["student_id"] == student_id), None)
-            if target is None:
+            cohort = _extract_cohort(db, actor["id"], student_id=student_id)
+            if not cohort:
                 raise HTTPException(404, "未找到该学生的阶段评价记录")
+            target = cohort[0]
             rag_hits = retrieve_rag_context(
                 db, f"{target['stage']} {target['rule_label']} 预警 拔尖 一般 评价标准", top_k=3
             )
@@ -469,13 +483,15 @@ def register_triclass_model(
         reason = str(parsed.get("reason", ""))[:500]
         now = int(time.time())
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             # 交付前复核归属：模型生成期间授权可能被撤销，
             # 且响应默认脱敏为研究编号，不回传真实姓名。
-            if not any(
-                c["student_id"] == student_id for c in _extract_cohort(db, actor["id"])
-            ):
+            latest = _extract_cohort(db, actor["id"], student_id=student_id)
+            if not latest:
                 raise HTTPException(403, "该学生已不在当前授权范围")
+            if latest[0] != target:
+                raise HTTPException(409, "评价依据已变化，请重新分类")
             student_row = db.execute(
                 "SELECT research_id FROM students WHERE id=?", (student_id,)
             ).fetchone()
