@@ -293,7 +293,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     try {
       await action();
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
       setFacts(null);
       setHistory([]);
     } finally {

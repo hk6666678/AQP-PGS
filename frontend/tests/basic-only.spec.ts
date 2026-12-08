@@ -8,10 +8,10 @@ test("only a basic archive exists across six modules", async ({ page }) => {
   const major = "空档验收专业";
   const nav = (label: string) => page.getByRole("button", { name: label, exact: true }).click();
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await nav("登录平台");
-  await expect(page.getByRole("heading", { name: "Agent 智能问答" })).toBeVisible();
+  await page.getByRole("button", { name: "Agent 智能问答" }).click(); await expect(page.getByRole("heading", { name: "Agent 智能问答" })).toBeVisible();
   const session = await (await page.request.get("/api/me")).json();
   const categories = ["basic","courses","topic","midterm","research_papers","patents","awards","conferences","papers","mentor_groups","talent_evaluation"];
   const grants = categories.flatMap(category =>

@@ -43,7 +43,7 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
         setSelected(row);
       }
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
   function choose(row: Row) {

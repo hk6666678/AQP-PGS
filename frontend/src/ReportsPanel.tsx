@@ -552,7 +552,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     try {
       await action();
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
   // Excel keeps every field and its evidence; PDF and Word are laid out for reading.

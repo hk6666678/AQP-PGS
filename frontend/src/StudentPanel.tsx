@@ -162,7 +162,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     }
   }, [fetcher]);
   useEffect(() => {
-    void refreshFilters(true).catch((err) => setError(String(err)));
+    void refreshFilters(true).catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, [refreshFilters]);
   async function act(action: () => Promise<void>) {
     setError("");

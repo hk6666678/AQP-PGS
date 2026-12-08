@@ -117,10 +117,14 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   useEffect(() => {
     void runTrain("softmax_logistic", 0.7);
     void (async () => {
-      const res = await fetch("/api/triclass/llm-results");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.items) setLlmMap(data.items as Record<number, LlmResult>);
+      try {
+        const res = await fetch("/api/triclass/llm-results");
+        if (res.ok) {
+          const data = await res.json();
+          if (data.items) setLlmMap(data.items as Record<number, LlmResult>);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "大模型识别记录加载失败");
       }
     })();
   }, []);

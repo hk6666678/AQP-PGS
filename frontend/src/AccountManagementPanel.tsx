@@ -286,7 +286,17 @@ export function AccountManagementPanel({
                     <button
                       className="secondary"
                       disabled={busy}
-                      onClick={() => void update(user, user.roles, !user.active)}
+                      onClick={() => {
+                        if (
+                          user.active &&
+                          !window.confirm(
+                            `确认停用账号 ${user.username}？停用后该账号将无法登录。`,
+                          )
+                        ) {
+                          return;
+                        }
+                        void update(user, user.roles, !user.active);
+                      }}
                     >
                       {user.active ? "停用" : "启用"}
                     </button>

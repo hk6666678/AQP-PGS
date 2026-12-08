@@ -11,7 +11,7 @@ test("cultivation factors runs directly and displays statistical results", async
     }});
   });
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await page.getByRole("button", { name: "培养影响因素", exact: true }).click();

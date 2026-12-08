@@ -25,15 +25,22 @@ export function StudentProcessInsightsCard({ mode }: { mode: "process" | "attrib
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentId, setStudentId] = useState<number>(0);
   const [data, setData] = useState<ProcessInsight | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     void (async () => {
-      const res = await fetch("/api/students?limit=200&offset=0");
-      if (res.ok) {
+      try {
+        const res = await fetch("/api/students?limit=200&offset=0");
+        if (!res.ok) {
+          setError("学生名单加载失败，请刷新页面重试。");
+          return;
+        }
         const json = await res.json();
         const list = (json.items ?? []) as StudentOption[];
         setStudents(list);
         if (list[0]) setStudentId(list[0].id);
+      } catch {
+        setError("学生名单加载失败，请检查网络后重试。");
       }
     })();
   }, []);
@@ -77,6 +84,12 @@ export function StudentProcessInsightsCard({ mode }: { mode: "process" | "attrib
           ))}
         </select>
       </div>
+
+      {error && (
+        <p role="alert" className="sr-muted-note" style={{ color: "#a33" }}>
+          {error}
+        </p>
+      )}
 
       {data && mode === "process" && (
         <div>

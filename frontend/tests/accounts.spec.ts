@@ -8,7 +8,7 @@ test("personal account lifecycle through the browser", async ({
     page.getByRole("heading", { name: "登录工作平台" }),
   ).toBeVisible();
   await page.screenshot({ path: "test-results/login.png", fullPage: true });
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page
     .getByLabel("密码", { exact: true })
     .fill("Synthetic-password-123!");
@@ -47,7 +47,7 @@ test("personal account lifecycle through the browser", async ({
   const memberContext = await browser.newContext();
   const member = await memberContext.newPage();
   await member.goto(page.url());
-  await member.getByLabel("用户名", { exact: true }).fill("synthetic-member");
+  await member.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-member");
   await member
     .getByLabel("密码", { exact: true })
     .fill("Synthetic-member-password!");
@@ -58,6 +58,7 @@ test("personal account lifecycle through the browser", async ({
   await expect(
     member.getByRole("button", { name: "个人账号管理" }),
   ).toHaveCount(0);
+  page.on("dialog", (dialog) => void dialog.accept());
   await row.getByRole("button", { name: "停用" }).click();
   await expect(row.getByText("已停用", { exact: true })).toBeVisible();
   await member.reload();

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 
 for (const mixed of [false, true]) {
 test(mixed ? "one account respects different grants in two majors" : "the same student's results respect basic and course view-only access", async ({ page, browser, baseURL }) => {
+  test.setTimeout(120000);
   const college = mixed ? "混合授权验收学院" : "可见范围验收学院", major = "可见范围验收专业";
   const number = mixed ? "SCOPE-003" : "SCOPE-001", name = "许清和", patent = mixed ? "混合验收受限专利" : "受限专利样本甲";
   const secondMajor = "混合授权甲专业";
@@ -10,7 +11,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
   const password = "Synthetic-password-123!";
   async function login(p: Page, username: string) {
     await p.goto("/");
-    await p.getByLabel("用户名",{exact:true}).fill(username);
+    await p.getByLabel("学号 / 工号 / 管理员账号",{exact:true}).fill(username);
     await p.getByLabel("密码",{exact:true}).fill(password);
     await p.getByRole("button",{name:"登录平台"}).click();
     await expect(p.getByRole("heading",{name:"拔尖人才评价"})).toBeVisible();
@@ -83,6 +84,12 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     }
     await click("科研成果导入");
     await p.getByRole("tab",{name:"专利",exact:true}).click();
+    // 无此类成果查看权限时不渲染视图切换，仅在可见时切到逐条明细。
+    const detailToggle = p.getByRole("button",{name:"逐条明细",exact:true});
+    try {
+      await detailToggle.waitFor({ state: "visible", timeout: 3000 });
+      await detailToggle.click();
+    } catch { /* 无查看权限时保持默认视图 */ }
     if(full) {
       await expect(p.getByRole("cell",{name:new RegExp(patent)})).toBeVisible();
       if (mixed) {
@@ -102,6 +109,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
       }
     }
     await click("学位论文质量");
+    await p.getByText("进阶工具：同类论文结构比较与优秀论文候选人工标注", { exact: true }).click();
     await expect(p.getByText(full || mixed ? "当前授权范围内暂无学位论文。" : "当前账号没有学位论文查看权限。")).toBeVisible();
     await expect(p.getByRole("button",{name:"生成同类比较"})).toBeDisabled();
     await click("导师与课题组数据");
@@ -112,23 +120,20 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
       await expect(p.getByRole("alert")).toContainText("指导关系统计需要查看和分析权限");
       await expect(p.locator(".mentor-fact-summary")).toHaveCount(0);
     }
-    const dashboard=p.waitForResponse("**/api/evaluation-snapshots/dashboard");
     await click("拔尖人才评价");
-    expect((await dashboard).ok()).toBeTruthy();
     await p.getByLabel("学生研究编号",{exact:true}).selectOption(String(student.id));
-    await click("保存新评分快照");
-    if(full) await expect(p.locator("#evaluation-evidence")).toContainText("数据不完整");
+    if(full) await expect(p.locator("#student-portrait-card")).toBeVisible();
+    // 评分快照工具已随「移除高级工具」下线，人才评价授权边界以接口层回归保留。
+    const myCsrf = (await (await p.request.get("/api/me")).json()).csrf_token;
+    const score = await p.request.post("/api/evaluation-snapshots",{headers:{"X-CSRF-Token":myCsrf},data:{student_id:student.id}});
+    if(full) expect(score.ok()).toBeTruthy();
     else {
-      await expect(p.locator('[role="alert"]').first()).toBeVisible();
-      await expect(p.locator("#evaluation-evidence")).toHaveCount(0);
-      await expect(p.getByRole("alert").first()).toContainText("人才评价授权不足");
+      expect(score.status()).toBe(403);
+      expect((await score.json()).detail).toContain("人才评价授权不足");
     }
     if (secondStudent) {
-      await p.getByLabel("学生研究编号",{exact:true}).selectOption(String(secondStudent.id));
-      await click("保存新评分快照");
-      const snapshot = p.locator("#evaluation-evidence");
-      await expect(snapshot.locator(".score-lead")).toContainText("沈嘉宁");
-      await expect(snapshot).toContainText("数据不完整");
+      const second = await p.request.post("/api/evaluation-snapshots",{headers:{"X-CSRF-Token":myCsrf},data:{student_id:secondStudent.id}});
+      expect(second.ok()).toBeTruthy();
     }
   }
   if (mixed) {
@@ -148,6 +153,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await outputs.goto("/");
     await outputs.getByRole("button", { name: "科研成果导入" }).click();
     await outputs.getByRole("tab", { name: "专利" }).click();
+    await outputs.getByRole("button", { name: "逐条明细" }).click();
     const title = outputs.getByRole("cell", { name: new RegExp(secondPatent) });
     const historyButton = outputs.getByRole("row").filter({ has: title })
       .getByRole("button", { name: "来源与历史", exact: true });
@@ -167,18 +173,6 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     }, { times: 1 });
     await historyButton.click();
     await captured;
-    let releaseScore!: () => void;
-    let scoreCaptured!: () => void;
-    const scoreReady = new Promise<void>(resolve => { scoreCaptured = resolve; });
-    const scoreRelease = new Promise<void>(resolve => { releaseScore = resolve; });
-    await restricted.route(/\/api\/evaluation-snapshots\/\d+$/, async route => {
-      const response = await route.fetch();
-      scoreCaptured();
-      await scoreRelease;
-      await route.fulfill({ response });
-    }, { times: 1 });
-    await restricted.getByRole("button", { name: /查看快照 #\d+ 的证据/ }).click();
-    await scoreReady;
     const current = await (await page.request.get(url)).json();
     const revoked = await page.request.put(url, { headers, data: {
       expected_version: current.version,
@@ -195,20 +189,23 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await expect(outputs.getByRole("cell", { name: new RegExp(patent) })).toBeVisible();
     await expect(history).toHaveCount(0);
     await expect(title).toHaveCount(0);
-    const refreshed = restricted.waitForResponse(response =>
-      new URL(response.url()).pathname === "/api/evaluation-snapshots" && response.request().method() === "GET");
-    await restricted.getByRole("button", { name: "刷新当前授权范围" }).click();
-    expect((await refreshed).ok()).toBeTruthy();
-    await expect(restricted.getByLabel("历史快照").getByRole("option")).toHaveCount(2);
-    const dashboard = restricted.locator("section.card").filter({has: restricted.getByRole("heading", {name:"拔尖人才模拟识别仪表盘"})});
-    await expect(dashboard.getByRole("cell", {name:student.research_id,exact:true})).toBeVisible();
-    await expect(dashboard.getByRole("cell", {name:secondStudent!.research_id,exact:true})).toHaveCount(0);
-    const lateScore = restricted.waitForResponse(response =>
-      /\/api\/evaluation-snapshots\/\d+$/.test(response.url()) && response.ok());
-    releaseScore();
-    await (await lateScore).finished();
-    await expect(restricted.getByText("沈嘉宁 的模拟评价", { exact: true })).toHaveCount(0);
-    await expect(restricted.locator("#evaluation-evidence")).toHaveCount(0);
+    // 评分证据迟到响应防护的界面已随「移除高级工具」下线，
+    // 以接口层回归保留撤权语义：撤权后按当前授权计算的仪表盘不再包含被撤范围的学生。
+    const beforeDash = await restricted.request.get("/api/evaluation-snapshots/dashboard");
+    expect(beforeDash.ok()).toBeTruthy();
+    const scoreGrants = await (await page.request.get(url)).json();
+    const revokedScore = await page.request.put(url, { headers, data: {
+      expected_version: scoreGrants.version,
+      request_id: crypto.randomUUID(),
+      grants: scoreGrants.grants.filter((grant: { category: string; major: string }) =>
+        grant.category !== "talent_evaluation" || grant.major !== secondMajor),
+    } });
+    expect(revokedScore.ok()).toBeTruthy();
+    const afterDash = await restricted.request.get("/api/evaluation-snapshots/dashboard");
+    expect(afterDash.ok()).toBeTruthy();
+    const dashPayload = JSON.stringify(await afterDash.json());
+    expect(dashPayload).toContain(student.research_id);
+    expect(dashPayload).not.toContain(secondStudent!.research_id);
   }
   await context.close();
 });

@@ -12,6 +12,7 @@ import {
   HOME_PAGE,
   homeFor,
   isMentorNav,
+  isStaffNav,
   MENTOR_HOME,
   resolveTitle,
 } from "./navigation";
@@ -106,9 +107,9 @@ function App() {
   const [portraitTarget, setPortraitTarget] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem("aqp-nav-expanded") ?? "[]");
+      return JSON.parse(localStorage.getItem("aqp-nav-expanded") ?? '["后台管理"]');
     } catch {
-      return [];
+      return ["后台管理"];
     }
   });
   const contentRef = useRef<HTMLElement>(null);
@@ -227,6 +228,7 @@ function App() {
   const admin = session.user.roles.includes("platform_admin");
   const studentNav = session.user.roles.includes("student");
   const mentorNav = isMentorNav(session.user.roles);
+  const staffNav = isStaffNav(session.user.roles);
   const navGroups = buildPrimaryNavGroups(session.user.roles);
   const secondaryGroups = buildSecondaryNavGroups(admin);
 
@@ -269,7 +271,7 @@ function App() {
               ))}
             </div>
           ))}
-          {!studentNav && !mentorNav && (
+          {staffNav && (
             <details
               className="nav-group nav-group--secondary"
               open={expandedGroups.includes("后台管理")}
@@ -417,14 +419,7 @@ function App() {
             <CoursePanel csrf={session.csrf_token} />
           ) : page === "students" ? (
             <StudentPanel csrf={session.csrf_token} fetcher={request} />
-          ) : studentNav ? (
-            <>
-              <StudentSelfPortal />
-              <FeedbackPanel student csrf={session.csrf_token} />
-            </>
-          ) : !admin ? (
-            <AgentPanel csrf={session.csrf_token} />
-          ) : (
+          ) : page === "accounts" && admin ? (
             <AccountManagementPanel
               session={session}
               admin={admin}
@@ -432,6 +427,13 @@ function App() {
               onNotice={setNotice}
               onSelfReset={() => setSession(null)}
             />
+          ) : studentNav ? (
+            <>
+              <StudentSelfPortal />
+              <FeedbackPanel student csrf={session.csrf_token} />
+            </>
+          ) : (
+            <AgentPanel csrf={session.csrf_token} />
           )}
         </Suspense>
       </main>

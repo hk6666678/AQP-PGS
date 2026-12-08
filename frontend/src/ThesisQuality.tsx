@@ -135,23 +135,31 @@ function ThesisBlindReviewWorkbench({
   useEffect(() => {
     if (!paperId) return;
     setError("");
+    let current = true;
     void (async () => {
       try {
         const res = await fetch(`/api/papers/${paperId}/thesis-review`);
+        if (!current) return;
         if (!res.ok) {
           setHistory([]);
           setSelectedReviewId(null);
           return;
         }
         const data = await res.json();
+        if (!current) return;
         const items = (data.items ?? []) as ThesisReviewRecord[];
         setHistory(items);
         setSelectedReviewId(items[0]?.id ?? null);
       } catch {
-        setHistory([]);
-        setSelectedReviewId(null);
+        if (current) {
+          setHistory([]);
+          setSelectedReviewId(null);
+        }
       }
     })();
+    return () => {
+      current = false;
+    };
   }, [paperId]);
 
   const currentPaper = papers.find((p) => p.id === paperId) ?? null;

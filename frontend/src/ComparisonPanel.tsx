@@ -55,7 +55,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
     void call("/api/papers").then((data) => {
       setCanViewPapers(data.can_view !== false);
       setPapers(data.items);
-    }).catch((err) => setError(String(err)));
+    }).catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
 
   useEffect(() => {
@@ -105,7 +105,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
           setResult(comparison);
           onCreated?.(comparison.id);
         } catch (err) {
-          setError(String(err));
+          setError(err instanceof Error ? err.message : String(err));
         } finally {
           setBusy(false);
         }
@@ -132,7 +132,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
             setClassification(next);
             setClassificationRuns((runs) => ({ ...runs, [next.model_version]: next }));
           } catch (err) {
-            setError(String(err));
+            setError(err instanceof Error ? err.message : String(err));
           } finally {
             setBusy(false);
           }
@@ -166,7 +166,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
             try {
               setTextResult(await call(`/api/papers/${id}/text-comparison?${new URLSearchParams({ other_id: other })}`));
             } catch (err) {
-              setError(String(err));
+              setError(err instanceof Error ? err.message : String(err));
             } finally {
               setBusy(false);
             }
@@ -223,7 +223,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
                 const refreshed = await call("/api/paper-comparisons/" + result.id);
                 if (request === historyRequest.current) setResult(refreshed);
               } catch (err) {
-                if (request === historyRequest.current) setError(String(err));
+                if (request === historyRequest.current) setError(err instanceof Error ? err.message : String(err));
               }
             }}>检查历史比较是否过时</button>
             <a href={"/api/paper-comparisons/" + result.id + "/export"}>下载比较 Excel</a>

@@ -1,12 +1,12 @@
 import { test, expect } from "@playwright/test";
 test("all navigation states and independent scroll", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page
     .getByLabel("密码", { exact: true })
     .fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
-  await expect(page.getByRole("heading", { name: "Agent 智能问答" })).toBeVisible();
+  await page.getByRole("button", { name: "Agent 智能问答" }).click(); await expect(page.getByRole("heading", { name: "Agent 智能问答" })).toBeVisible();
   await page.screenshot({ path: "../artifacts/ui-polish/overview.png" });
   const nav = page.getByRole("navigation");
   await expect(nav).toBeVisible();
@@ -69,7 +69,7 @@ test("all navigation states and independent scroll", async ({ page }) => {
 test("mobile login error feedback", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-nonexistent-visual");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-nonexistent-visual");
   await page.getByLabel("密码", { exact: true }).fill("Incorrect-synthetic-password!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await expect(page.locator(".error")).toBeVisible();

@@ -48,7 +48,7 @@ export async function request<T>(
       message =
         typeof error.detail === "string"
           ? error.detail
-          : "请检查输入格式及密码长度";
+          : "提交内容未通过校验，请检查输入";
     } catch {
       /* Non-JSON failures use the default message. */
     }

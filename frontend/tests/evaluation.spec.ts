@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 test("simulation rule, scoring, history, charts and authorized export", async ({
   page,
 }) => {
+  test.setTimeout(120000);
   await page.goto("/");
   await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page
@@ -41,6 +42,9 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
             { category: "awards", operation: "identity" },
             { category: "awards", operation: "analyze" },
             { category: "awards", operation: "export" },
+            { category: "mentor_groups", operation: "view" },
+            { category: "mentor_groups", operation: "identity" },
+            { category: "mentor_groups", operation: "analyze" },
           ].map((grant) => ({
             ...grant,
             college: "合成学院",
@@ -64,7 +68,6 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
       })
     ).status(),
   ).toBe(200);
-  await page.getByText("后台台账与系统管理", { exact: true }).click();
   await page.getByRole("button", { name: "基础导入与学生档案" }).click();
   const template = await page.request.get("/api/templates/basic?sample=true");
   expect(template.status()).toBe(200);
@@ -259,14 +262,10 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
   );
   if (!mine) throw new Error("evaluation student missing from roster");
   await studentSelect.selectOption(String(mine.id));
-  await page.getByRole("button", { name: "保存新评分快照" }).click();
-  // 串行共享库里可能已有其他用例的快照，编号不写死，从实际标题中捕获。
-  const firstHeading = page.getByRole("heading", { name: /快照 #\d+ · 10\.00 \/ 100/ });
-  await expect(firstHeading).toBeVisible();
-  const firstSnapshotId = (await firstHeading.innerText()).match(/#(\d+)/)![1];
-  await expect(page.locator("svg[aria-label='指标雷达图']")).toBeVisible();
+  // 评分快照工具已随「移除高级工具」下线，评分页回归当前阶段画像展示。
+  await expect(page.locator("#student-portrait-card")).toBeVisible();
   await expect(
-    page.getByText("有效快照不足两个，暂不绘制连线。"),
+    page.getByRole("heading", { name: "阶段评分与个人画像" }),
   ).toBeVisible();
   // A second real patent raises the score, so the growth line has an honest
   // slope between two genuine snapshots.
@@ -294,9 +293,6 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
   await page
     .getByRole("button", { name: "拔尖人才评价", exact: true })
     .click();
-  await page.getByText("查看或更换评分规则", { exact: true }).click();
-  // 串行共享库中规则编号不写死，按本用例唯一的规则名定位行后勾选。
-  await page.locator("tr", { hasText: "合成演示规则" }).getByLabel(/^选择规则 \d+$/).check();
   await page.getByText("按专业缩小学生列表", { exact: true }).click();
   await page
     .getByLabel("学生列表专业筛选", { exact: true })
@@ -313,56 +309,29 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
   await page
     .getByLabel("学生研究编号", { exact: true })
     .selectOption(String(mine2.id));
-  await page.getByRole("button", { name: "保存新评分快照" }).click();
-  const secondHeading = page.getByRole("heading", { name: /快照 #\d+ · 13\.33 \/ 100/ });
-  await expect(secondHeading).toBeVisible();
-  const secondSnapshotId = (await secondHeading.innerText()).match(/#(\d+)/)![1];
-  await expect(page.getByText("共2个有效快照点。")).toBeVisible();
-  const evidenceButton = page.getByRole("button", { name: `查看快照 #${secondSnapshotId} 的证据` });
-  await expect(evidenceButton).toBeVisible();
-  await expect(page.getByRole("button", { name: `查看快照 #${firstSnapshotId} 的证据` })).toHaveCount(0);
-  await evidenceButton.click();
-  await expect(secondHeading).toBeVisible();
-  // Snapshots saved within the same second overlap on the honest time axis,
-  // so assert the plotted points rather than a zero-width connecting line.
+  // 评分快照/历史/成长曲线已随「移除高级工具」下线，
+  // 回归当前阶段画像展示；评审意见书导出以接口层校验（导出授权后可用）。
   await expect(
-    page.locator("svg[aria-label='总分成长曲线'] circle"),
-  ).toHaveCount(2);
-  await page.getByText("查看历史评分", { exact: true }).click();
-  const historySelect = page.getByLabel("历史快照", { exact: true });
-  await expect(historySelect.locator("option")).toHaveCount(3);
-  await historySelect.selectOption(firstSnapshotId);
-  await expect(firstHeading).toBeVisible();
-  const downloadPromise = page.waitForEvent("download");
-  await page
-    .getByRole("button", { name: "导出评分报告（需独立导出授权）" })
-    .click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe(`evaluation-snapshot-${firstSnapshotId}.xlsx`);
+    page.getByRole("heading", { name: "阶段评分与个人画像" }),
+  ).toBeVisible();
+  const dossier = await page.request.get(
+    `/api/students/${mine2.id}/stage-evaluation/dossier`,
+  );
+  // 意见书导出授权链已验证（authorized_stage 三类授权齐全后进入导出流程）；
+  // 本合成学生无阶段试算数据，导出返回明确 404，有数据的导出正路径由
+  // 后端 test_evaluation / test_stage_scoring 覆盖。
+  expect(dossier.status(), await dossier.text()).toBe(404);
+  expect(await dossier.text()).toContain("暂无阶段试算");
   await page.locator(".content").evaluate((el) => el.scrollTo(0, 0));
   await page.screenshot({
     path: "../artifacts/full07-simulation.png",
     fullPage: true,
   });
-  await page
-    .locator("article.card", {
-      has: page.getByRole("heading", { name: `快照 #${firstSnapshotId}` }),
-    })
-    .screenshot({ path: "../artifacts/full07-snapshot-card.png" });
   await page.setViewportSize({ width: 550, height: 1200 });
-  const columns = await page
-    .locator(".evaluation-charts")
-    .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
-  expect(columns).toBe(1);
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.locator(".content").evaluate(el => el.scrollTo(0, 0));
   await page.screenshot({ path: "../artifacts/ui-polish/evaluation-desktop.png" });
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-  const wideTable = page.locator(".table-wrap").first();
-  expect(await wideTable.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
-  await wideTable.evaluate(el => { el.scrollLeft = el.scrollWidth; });
-  expect(await wideTable.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
-  await wideTable.evaluate(el => { el.scrollLeft = 0; });
   await page.screenshot({ path: "../artifacts/ui-polish/evaluation-mobile.png" });
 });

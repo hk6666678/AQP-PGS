@@ -8,7 +8,7 @@ test("thesis workbench names the thesis owner, splits scored and reference roles
   page,
 }) => {
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await expect(page.getByRole("heading", { name: "拔尖人才评价", exact: true })).toBeVisible();

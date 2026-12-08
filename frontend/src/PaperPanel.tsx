@@ -1,5 +1,5 @@
 import { EvidenceDetails, evidenceLabel } from "./EvidenceDetails";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 type Paper = {id:number;version:number;student_id?:number;title?:string;level:string;discipline:string;year:string;status:string;failure_code?:string;features:Record<string,number>|null};
 type StudentOption = { id: number; name?: string; research_id: string; data: Record<string, string> };
 export function PaperPanel({csrf}:{csrf:string}) {
@@ -11,8 +11,9 @@ export function PaperPanel({csrf}:{csrf:string}) {
  const [busy, setBusy] = useState(false);
  const selected = students.find((student) => String(student.id) === studentId);
  const studentLabel = (student: StudentOption) => [student.name, student.research_id, student.data["专业"]].filter(Boolean).join(" · ");
- async function call(url:string,options:RequestInit={}) {const r=await fetch(url,options);if(!r.ok) {const e=await r.json();throw new Error(typeof e.detail==='string'?e.detail:'请检查输入');}return r.json();}
- async function refresh(){try{setItems((await call('/api/papers')).items);}catch(e){setError(String(e));}}
+ async function call(url:string,options:RequestInit={}) {const r=await fetch(url,options);if(!r.ok) {const e=await r.json().catch(()=>({}));throw new Error(typeof e.detail==='string'?e.detail:'请求未通过校验，请检查输入内容');}return r.json();}
+ const refreshSeq = useRef(0);
+ async function refresh(){const seq=++refreshSeq.current;try{const data=await call('/api/papers');if(seq===refreshSeq.current)setItems(data.items);}catch(e){if(seq===refreshSeq.current)setError(e instanceof Error ? e.message : "列表刷新失败，请稍后重试");}}
  useEffect(() => {
    void refresh();
    const timer = window.setInterval(() => void refresh(), 2500);
@@ -60,7 +61,7 @@ export function PaperPanel({csrf}:{csrf:string}) {
      setConfirmed(false);
      await refresh();
    } catch (e) {
-     setError(String(e));
+     setError(e instanceof Error ? e.message : "上传失败，请稍后重试");
      await refresh();
    } finally {
      setBusy(false);
@@ -117,7 +118,7 @@ export function PaperPanel({csrf}:{csrf:string}) {
          <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "论文评阅历史", `/api/papers/${paper.id}/thesis-review`)}>论文评阅历史</button>
        </>}
        <a href={`/api/papers/${paper.id}/download`}>下载原件</a>
-       {paper.status === "failed" && <button onClick={() => void call(`/api/papers/${paper.id}/retry`, { method: "POST", headers: { "X-CSRF-Token": csrf } }).then(refresh).catch((error) => setError(String(error)))}>重试解析</button>}
+       {paper.status === "failed" && <button onClick={() => void call(`/api/papers/${paper.id}/retry`, { method: "POST", headers: { "X-CSRF-Token": csrf } }).then(refresh).catch((error) => setError(error instanceof Error ? error.message : String(error)))}>重试解析</button>}
      </div>
      {evidence?.paperId === paper.id && <details open className="task-details">
        <summary>{evidence.label}</summary>

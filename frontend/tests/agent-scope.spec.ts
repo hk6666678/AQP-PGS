@@ -10,7 +10,7 @@ test("agent answers and evidence respect the student's program and stage permiss
   const number = "990001", name = "陈清禾", title = "合成选题水文测量";
   async function login(p: Page, username: string) {
     await p.goto("/");
-    await p.getByLabel("用户名", {exact:true}).fill(username);
+    await p.getByLabel("学号 / 工号 / 管理员账号", {exact:true}).fill(username);
     await p.getByLabel("密码", {exact:true}).fill(password);
     await p.getByRole("button", {name:"登录平台"}).click();
     await expect(p.getByLabel("问题", {exact:true})).toBeVisible();

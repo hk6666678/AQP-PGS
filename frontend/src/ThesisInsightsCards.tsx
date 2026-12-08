@@ -35,18 +35,33 @@ type ComprehensiveResult = {
 export function MentorGroupBlindAbilityCard() {
   const [items, setItems] = useState<GroupAbility[]>([]);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     void (async () => {
-      const res = await fetch("/api/thesis-insights/mentor-groups");
-      if (res.ok) {
+      try {
+        const res = await fetch("/api/thesis-insights/mentor-groups");
+        if (!res.ok) {
+          setError("导师组能力数据加载失败，请稍后重试。");
+          return;
+        }
         const data = await res.json();
         setItems(data.items ?? []);
+      } catch {
+        setError("导师组能力数据加载失败，请检查网络后重试。");
       }
     })();
   }, []);
 
-  if (!items.length) return null;
+  if (!items.length) {
+    return error ? (
+      <section className="card" style={{ marginTop: 14 }}>
+        <p role="alert" className="sr-muted-note" style={{ color: "#a33" }}>
+          {error}
+        </p>
+      </section>
+    ) : null;
+  }
 
   return (
     <section className="card" style={{ marginTop: 14 }} aria-label="盲审反推导师组学术能力与学生发展潜力">
@@ -73,7 +88,20 @@ export function MentorGroupBlindAbilityCard() {
           </thead>
           <tbody>
             {items.map((g) => (
-              <tr key={g.group_id} onClick={() => setExpanded(expanded === g.group_id ? null : g.group_id)} style={{ cursor: "pointer" }}>
+              <tr
+                key={g.group_id}
+                role="button"
+                tabIndex={0}
+                aria-expanded={expanded === g.group_id}
+                onClick={() => setExpanded(expanded === g.group_id ? null : g.group_id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setExpanded(expanded === g.group_id ? null : g.group_id);
+                  }
+                }}
+                style={{ cursor: "pointer" }}
+              >
                 <td className="sr-num"><strong>#{g.rank}</strong></td>
                 <td>
                   <strong>{g.group_name}</strong>

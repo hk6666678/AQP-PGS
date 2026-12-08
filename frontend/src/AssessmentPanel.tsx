@@ -75,7 +75,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
     setTemplates((await call("/api/external-assessments/templates")).items);
   }
   useEffect(() => {
-    void load().catch((e) => setError(String(e)));
+    void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
   return (
     <section className="assessment-panel">
@@ -117,7 +117,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                 }),
               );
             } catch (err) {
-              setError(String(err));
+              setError(err instanceof Error ? err.message : String(err));
             } finally {
               setBusy(false);
             }
@@ -153,7 +153,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
               aria-label="筛选考核记录"
               style={{ minWidth: 200, margin: 0 }}
             />
-            <button type="button" className="secondary" onClick={() => void load().catch((e) => setError(String(e)))}>
+            <button type="button" className="secondary" onClick={() => void load().catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
               刷新
             </button>
           </div>
@@ -342,7 +342,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
               terms, source: String(data.get("source")), classify: "true", ...(showQuotes ? { quotes: "true" } : {}),
             })}`));
           } catch (err) {
-            setError(String(err));
+            setError(err instanceof Error ? err.message : String(err));
           } finally {
             setKeywordBusy(false);
           }
@@ -470,7 +470,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                 setNotice("批次已确认");
                 await load();
               } catch (err) {
-                setError(String(err));
+                setError(err instanceof Error ? err.message : String(err));
               } finally {
                 setBusy(false);
               }
@@ -509,7 +509,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
               setNotice("模板草稿已保存");
               await load();
             } catch (err) {
-              setError(String(err));
+              setError(err instanceof Error ? err.message : String(err));
             }
           }}
         >
@@ -588,7 +588,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                           setNotice("模板已启用");
                           await load();
                         } catch (err) {
-                          setError(String(err));
+                          setError(err instanceof Error ? err.message : String(err));
                         }
                       }}
                     >

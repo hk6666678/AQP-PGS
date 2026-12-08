@@ -34,7 +34,7 @@ export function FeedbackPanel({ student, csrf }: { student: boolean; csrf: strin
         if (!response.ok) throw Error("保存反馈失败，请刷新后重试");
         target.reset();
         refresh(n => n + 1);
-      } catch (e) { setError(String(e)); } finally { setBusy(false); }
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
     }}>
       <label>{student ? "事实异议或补充说明" : "处理回复"}<textarea name="text" required maxLength={2000} /></label>
       <button disabled={busy}>{student ? "提交反馈" : "回复并标记已处理"}</button>
@@ -43,6 +43,11 @@ export function FeedbackPanel({ student, csrf }: { student: boolean; csrf: strin
   return <section className="card"><h2>培养事实反馈</h2>
     {error && <p role="alert">{error}</p>}
     {student && form()}
+    {items.length === 0 && (
+      <p className="sr-muted-note">
+        {student ? "暂无反馈记录，可在上方提交事实异议或补充说明。" : "暂无待处理反馈。"}
+      </p>
+    )}
     {items.map(item => <article key={item.id}><strong>{item.name} {item.reply ? "已处理" : "待处理"}</strong>
       <p>{item.message}</p>{item.reply && <p>回复：{item.reply}</p>}
       {!student && !item.reply && form(item.id)}

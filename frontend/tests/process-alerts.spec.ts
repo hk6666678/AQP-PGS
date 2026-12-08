@@ -38,7 +38,7 @@ test("cultivation analysis contains current control limits and reminders", async
   await page.route("**/api/analyses/11", (route) => route.fulfill({ json: topic }));
   await page.route("**/api/analyses/13", (route) => route.fulfill({ json: midterm }));
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await expect(page.getByRole("button", { name: "培养预警", exact: true })).toHaveCount(0);

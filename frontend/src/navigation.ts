@@ -55,6 +55,10 @@ export function isMentorNav(roles: Role[]): boolean {
   );
 }
 
+export function isStaffNav(roles: Role[]): boolean {
+  return !isMentorNav(roles) && roles.some((role) => role !== "student");
+}
+
 export function homeFor(roles: Role[]): { page: string; label: string } {
   if (roles.includes("student")) return STUDENT_HOME;
   if (isMentorNav(roles)) return MENTOR_HOME;
@@ -67,60 +71,63 @@ export function buildPrimaryNavGroups(roles: Role[]): NavGroup[] {
   const admin = roles.includes("platform_admin");
   const studentNav = roles.includes("student");
   const mentorNav = isMentorNav(roles);
+  const groups: NavGroup[] = [];
   if (studentNav) {
-    return [
-      {
-        label: "我的培养",
-        items: [
-          ["student_portal", "我的培养档案"],
-          ...(admin || roles.includes("mentor") ? [["feedback", "处理培养事实反馈"]] : []),
-        ],
-      },
-    ];
+    groups.push({
+      label: "我的培养",
+      items: [
+        ["student_portal", "我的培养档案"],
+        ...((admin || roles.includes("mentor")) && !mentorNav
+          ? [["feedback", "处理培养事实反馈"]]
+          : []),
+      ],
+    });
   }
   if (mentorNav) {
-    return [
+    groups.push({
+      label: "培养评价与监测",
+      items: [
+        ["evaluation", MENTOR_HOME.label],
+        ["feedback", "培养事实反馈"],
+        ["thesis_quality", "学位论文质量"],
+        ["reports", MENTOR_TITLES.reports],
+        ["analysis", MENTOR_TITLES.analysis],
+      ],
+    });
+    return groups;
+  }
+  if (isStaffNav(roles)) {
+    groups.push(
       {
-        label: "培养评价与监测",
+        label: "培养评价",
         items: [
-          ["evaluation", MENTOR_HOME.label],
-          ["feedback", "培养事实反馈"],
+          ["evaluation", "拔尖人才评价"],
+          ...(!admin && roles.includes("mentor") ? [["feedback", "培养事实反馈"]] : []),
+          ["reports", "三级报告"],
           ["thesis_quality", "学位论文质量"],
-          ["reports", MENTOR_TITLES.reports],
-          ["analysis", MENTOR_TITLES.analysis],
         ],
       },
-    ];
+      {
+        label: "专题分析",
+        items: [
+          ["analysis", "培养过程分析"],
+          ["factors", "培养影响因素"],
+          ["triclass", "三分类模型与三方比对"],
+          ["overview", "Agent 智能问答"],
+        ],
+      },
+      {
+        label: "数据与知识底座",
+        items: [
+          ["import_wizard", "多表向导式导入"],
+          ...(admin ? [["eval_params", "评价参数设置"]] : []),
+          ["knowledge_base", "评价知识库（RAG）"],
+          ["journal_knowledge", "期刊知识库与引用量"],
+        ],
+      },
+    );
   }
-  return [
-    {
-      label: "培养评价",
-      items: [
-        ["evaluation", "拔尖人才评价"],
-        ...(!admin && roles.includes("mentor") ? [["feedback", "培养事实反馈"]] : []),
-        ["reports", "三级报告"],
-        ["thesis_quality", "学位论文质量"],
-      ],
-    },
-    {
-      label: "专题分析",
-      items: [
-        ["analysis", "培养过程分析"],
-        ["factors", "培养影响因素"],
-        ["triclass", "三分类模型与三方比对"],
-        ["overview", "Agent 智能问答"],
-      ],
-    },
-    {
-      label: "数据与知识底座",
-      items: [
-        ["import_wizard", "多表向导式导入"],
-        ...(admin ? [["eval_params", "评价参数设置"]] : []),
-        ["knowledge_base", "评价知识库（RAG）"],
-        ["journal_knowledge", "期刊知识库与引用量"],
-      ],
-    },
-  ];
+  return groups;
 }
 
 export function buildSecondaryNavGroups(admin: boolean): NavGroup[] {

@@ -228,7 +228,7 @@ function EvaluationRules({ csrf }: { csrf: string }) {
     try {
       await action();
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
   async function load() {
@@ -470,7 +470,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
     setRules(await request("/api/candidate-rules"));
   }
   useEffect(() => {
-    void load().catch((e) => setError(String(e)));
+    void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
   return (
     <article className="card">
@@ -501,7 +501,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
             await load();
             setError("");
           } catch (err) {
-            setError(String(err));
+            setError(err instanceof Error ? err.message : String(err));
           }
         }}
       >
@@ -635,7 +635,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
                   await load();
                   setError("");
                 } catch (err) {
-                  setError(String(err));
+                  setError(err instanceof Error ? err.message : String(err));
                 }
               }}
             >

@@ -66,7 +66,7 @@ function ConsistencyChecks() {
       }
       setResult(value as Result);
     } catch (err) {
-      setError(String(err));
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
