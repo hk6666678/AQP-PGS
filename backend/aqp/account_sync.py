@@ -49,11 +49,12 @@ def sync_person_accounts(
     students_created = 0
     mentors_created = 0
     conflicts: list[str] = []
-    for row in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
+    for row in db.execute(
+        """SELECT id, student_number FROM students s WHERE active=1
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.student_id=s.id) ORDER BY id"""
+    ):
         number = str(row["student_number"] or "").strip()
-        if not number or db.execute(
-            "SELECT 1 FROM users WHERE student_id=?", (row["id"],)
-        ).fetchone():
+        if not number:
             continue
         user_id = _create_account(
             db,
@@ -66,7 +67,11 @@ def sync_person_accounts(
             conflicts.append(number)
             continue
         students_created += 1
-    for row in db.execute("SELECT * FROM mentor_directory ORDER BY id"):
+    for row in db.execute(
+        """SELECT id, mentor_number, user_id FROM mentor_directory m
+           WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=m.user_id AND u.mentor_id=m.id)
+           ORDER BY id"""
+    ):
         number = str(row["mentor_number"] or "").strip()
         user = db.execute(
             "SELECT * FROM users WHERE mentor_id=?", (row["id"],)

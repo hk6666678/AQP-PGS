@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-type StudentOption = { id: number; name: string; student_number: string; major: string };
+type StudentOption = { id: number; research_id: string; name?: string; student_number?: string; data: { 专业?: string } };
 
 type ProcessInsight = {
   student: { id: number; name: string; student_number: string; college: string; major: string; level: string; entry_year: number };
@@ -49,12 +49,15 @@ export function StudentProcessInsightsCard({ mode }: { mode: "process" | "attrib
     if (!studentId) return;
     const controller = new AbortController();
     setData(null);
+    setError("");
     void (async () => {
       try {
         const res = await fetch(`/api/process-insights/students/${studentId}`, { signal: controller.signal });
-        if (res.ok && !controller.signal.aborted) setData(await res.json());
+        if (!res.ok) throw Error();
+        const insight = await res.json();
+        if (!controller.signal.aborted) setData(insight);
       } catch {
-        // ignore abort
+        if (!controller.signal.aborted) setError("学生培养详情加载失败，请重新选择或刷新页面。");
       }
     })();
     return () => controller.abort();
@@ -79,7 +82,7 @@ export function StudentProcessInsightsCard({ mode }: { mode: "process" | "attrib
         >
           {students.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}（{s.student_number}）· {s.major}
+              {s.name && s.student_number ? `${s.name}（${s.student_number}）` : s.research_id}{s.data?.专业 && ` · ${s.data.专业}`}
             </option>
           ))}
         </select>

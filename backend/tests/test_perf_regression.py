@@ -78,3 +78,16 @@ def test_rag_retrieval_tokenizes_each_chunk_once(demo_db, monkeypatch: MonkeyPat
         warm_calls = counter["calls"]
     assert cold_calls == chunk_count + len(queries)
     assert warm_calls == len(queries)
+
+
+def test_sync_of_bound_accounts_uses_two_indexed_scans(demo_db):
+    from aqp.account_sync import sync_person_accounts
+
+    database, _, _ = demo_db
+    with connection(database) as db:
+        sync_person_accounts(db)
+        sql = []
+        db.set_trace_callback(sql.append)
+        result = sync_person_accounts(db)
+        assert result == {"students_created": 0, "mentors_created": 0, "conflicts": []}
+        assert len(sql) <= 2

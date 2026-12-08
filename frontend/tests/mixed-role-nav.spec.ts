@@ -59,5 +59,9 @@ test("mixed student+mentor account keeps both workspaces", async ({
     dual.getByRole("heading", { level: 1, name: "我的培养档案" }),
   ).toBeVisible();
 
+  await dual.route("**/api/feedback", route => route.fulfill({ status: 503 }));
+  await dual.getByRole("button", { name: "培养事实反馈" }).click();
+  await expect(dual.getByRole("alert")).toContainText("反馈加载失败");
+  await expect(dual.getByText("暂无待处理反馈。")).toHaveCount(0);
   await dualContext.close();
 });

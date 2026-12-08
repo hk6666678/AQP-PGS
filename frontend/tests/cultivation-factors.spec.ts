@@ -11,6 +11,15 @@ test("cultivation factors runs directly and displays statistical results", async
       factors: [{ factor: "选题成绩", coefficient: 0.3, interval: [0.1, 0.5], p_value: 0.02 }],
     }});
   });
+  let releaseRoster!: () => void;
+  const rosterGate = new Promise<void>(resolve => { releaseRoster = resolve; });
+  await page.route("**/api/students?include_filters=true&limit=1", async route => {
+    await rosterGate;
+    await route.fulfill({ json: {
+      items: [{ data: { 所属学院: "合成学院", 专业: "另一个专业", 入学年份: "2025" } }],
+      filters: { majors: ["另一个专业"] },
+    } });
+  });
   await page.goto("/");
   await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
@@ -19,6 +28,8 @@ test("cultivation factors runs directly and displays statistical results", async
   await page.getByLabel("学院", { exact: true }).selectOption("合成试用学院");
   await page.getByLabel("专业", { exact: true }).fill("合成专业");
   await page.getByLabel("入学年份", { exact: true }).fill("2024");
+  releaseRoster();
+  await expect(page.locator("#factors-major-list option")).toHaveAttribute("value", "另一个专业");
   await page.getByRole("button", { name: "分析影响因素" }).click();
   await expect(page.getByText("完整样本 10 人 · 排除 2 人")).toBeVisible();
   expect(requests.at(-1)).toEqual({

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StudentProcessInsightsCard } from "./StudentProcessInsightsCard";
 import { CollegeSelect } from "./CollegeSelect";
 
@@ -62,6 +62,7 @@ function MidtermScatter({ points, pearson }: { points: { midterm: number; qualit
 }
 
 export function CultivationFactors() {
+  const edited = useRef(false);
   const [college, setCollege] = useState("");
   const [major, setMajor] = useState("");
   const [entryYear, setEntryYear] = useState("2023");
@@ -111,7 +112,7 @@ export function CultivationFactors() {
         const majors: string[] = data.filters?.majors ?? [];
         setMajorOptions(majors);
         const first = data.items?.[0]?.data;
-        if (first?.所属学院 && first?.专业 && first?.入学年份) {
+        if (!edited.current && first?.所属学院 && first?.专业 && first?.入学年份) {
           const c = String(first.所属学院);
           const m = String(first.专业);
           const y = String(first.入学年份);
@@ -130,7 +131,7 @@ export function CultivationFactors() {
     <section className="card cockpit-stage-enter">
       <h3>培养影响因素与关联分析</h3>
       <p className="evaluation-subtitle">默认自动加载首批授权届别，查看同届学生的选题、中期成绩与综合评价及论文盲审质量之间的定量关联。</p>
-      <form onSubmit={(event) => {
+      <form onChange={() => { edited.current = true; }} onSubmit={(event) => {
         event.preventDefault();
         void runAnalysis(college, major, entryYear);
       }}>

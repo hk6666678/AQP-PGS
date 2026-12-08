@@ -37,12 +37,18 @@ test("cultivation analysis contains current control limits and reminders", async
   await page.route("**/api/analyses/10", (route) => route.fulfill({ json: courses }));
   await page.route("**/api/analyses/11", (route) => route.fulfill({ json: topic }));
   await page.route("**/api/analyses/13", (route) => route.fulfill({ json: midterm }));
+  await page.route("**/api/students?limit=200&offset=0", route => route.fulfill({
+    json: { items: [{ id: 123, research_id: "R-PROCESS-123", data: { 专业: "合成专业" } }] },
+  }));
+  await page.route("**/api/process-insights/students/123", route => route.fulfill({ status: 503 }));
   await page.goto("/");
   await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await expect(page.getByRole("button", { name: "培养预警", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "培养过程分析", exact: true }).click();
+  await expect(page.getByLabel("选择研究生").locator("option:checked")).toHaveText("R-PROCESS-123 · 合成专业");
+  await expect(page.getByText("学生培养详情加载失败，请重新选择或刷新页面。")).toBeVisible();
   await expect(page.getByRole("button", { name: "查看培养过程" })).toBeVisible();
   await page.getByText("培养预警汇总", { exact: true }).click();
   await expect(page.getByText("课程控制图越界 1 人，可计算 1 人。")).toBeVisible();
