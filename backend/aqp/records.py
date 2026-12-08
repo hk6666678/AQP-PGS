@@ -287,10 +287,19 @@ def register_records(
         operation: str,
     ) -> None:
         if c == "basic":
-            source = db.execute(
+            rev = db.execute(
                 "SELECT source_row_id FROM student_revisions WHERE student_id=? ORDER BY version DESC LIMIT 1",
                 (r["id"],),
-            ).fetchone()[0]
+            ).fetchone()
+            source = rev[0] if rev is not None else None
+            if source is None:
+                fallback = db.execute(
+                    "SELECT id FROM import_rows WHERE student_id=? ORDER BY id LIMIT 1",
+                    (r["id"],),
+                ).fetchone()
+                source = fallback[0] if fallback is not None else None
+            if source is None:
+                raise HTTPException(422, "该学生缺少来源导入记录，无法更正")
         else:
             source = r["source_row_id"]
         version = r["version"] + 1

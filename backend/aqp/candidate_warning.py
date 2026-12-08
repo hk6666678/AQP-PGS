@@ -33,14 +33,11 @@ def _course_mean_score(db: sqlite3.Connection, student_id: int) -> float | None:
 
 
 def _stage_scores(db: sqlite3.Connection, student_id: int, cycle: str) -> tuple[float | None, float | None]:
-    try:
-        row = db.execute(
-            """SELECT research_score, thesis_score FROM stage_simulation_records
-               WHERE student_id=? AND cycle=? LIMIT 1""",
-            (student_id, cycle),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return None, None
+    row = db.execute(
+        """SELECT research_score, thesis_score FROM stage_simulation_students
+           WHERE student_id=? AND cycle=?""",
+        (student_id, cycle),
+    ).fetchone()
     if row is None:
         return None, None
     r_sc = float(row["research_score"]) if row["research_score"] is not None else None

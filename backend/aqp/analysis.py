@@ -484,7 +484,7 @@ def register_analysis(
             actor, _ = current(db, request)
             require(db, actor["id"], scope, "view")
             _, _, rules, version, _ = sources(db, scope, actor["id"], ["view"])
-            audit(db, actor["id"], "pass_rule.list", scope.model_dump_json())
+            audit(db, actor["id"], "pass_rule.list", "pass-rules", details=scope.model_dump())
             return {"items": rules, "rule_version": version}
 
     @app.post("/api/training-requirements")

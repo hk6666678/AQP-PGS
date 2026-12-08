@@ -537,6 +537,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   const [collegeReport, setCollegeReport] = useState<CollegeReport>();
   const [students, setStudents] = useState<{ id: number; research_id: string; name?: string; student_number?: string }[]>([]);
   const studentRequest = useRef(0);
+  const reportRequest = useRef(0);
   const [studentMajor, setStudentMajor] = useState("");
   const [majorFilters, setMajorFilters] = useState<{ majors: string[]; levels: string[] }>({ majors: [], levels: [] });
   const [mentors, setMentors] = useState<DirectoryRow[]>([]);
@@ -600,6 +601,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     (name) => !tongjiMajorNames.has(name),
   );
   async function loadStudentById(id: number) {
+    const requestId = ++reportRequest.current;
     setActiveStudentId(id);
     setStageBrief(null);
     const [reportRes, stageRes] = await Promise.all([
@@ -607,11 +609,13 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
       fetch(`/api/students/${id}/stage-evaluation`).catch(() => null),
     ]);
     const report: StudentReport = await reportRes.json();
+    if (requestId !== reportRequest.current) return;
     setStudentReport(report);
     if (!college && report.student.college) setCollege(report.student.college);
     if (!major && report.student.major) setMajor(report.student.major);
     if (stageRes && stageRes.ok) {
       const stageData = await stageRes.json();
+      if (requestId !== reportRequest.current) return;
       if (stageData) setStageBrief({ total: stageData.total, stage: stageData.stage, warning_triggered: stageData.warning_triggered });
     }
   }

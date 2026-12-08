@@ -69,13 +69,22 @@ def _course_summary(db: sqlite3.Connection, student_id: int) -> dict[str, Any]:
         payload = json.loads(row["payload"])
         score = _safe_float(payload.get("原始成绩"))
         name = str(payload.get("课程名称") or payload.get("课程编号") or "未命名课程")
-        status = str(payload.get("是否通过") or "")
+        # An explicit business outcome wins over the score fallback, mirroring analysis.outcome().
+        status = str(payload.get("业务通过结果") or payload.get("是否通过") or "")
         if score is not None:
             scores.append(score)
-        if status == "不通过" or (score is not None and score < 60):
+        if status == "不通过":
+            is_failed = True
+        elif status == "通过":
+            is_failed = False
+        elif score is not None:
+            is_failed = score < 60
+        else:
+            continue
+        if is_failed:
             failed += 1
             failed_courses.append(f"{name}({score:g}分)" if score is not None else name)
-        elif status == "通过" or (score is not None and score >= 60):
+        else:
             passed += 1
     return {
         "total": len(rows),

@@ -18,6 +18,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.accounts import require_admin
+from aqp.research_outputs import current_participant
 from aqp.store import audit, connection
 
 
@@ -218,7 +219,8 @@ def register_journal_knowledge(
     @app.get("/api/journal-knowledge/citations/papers")
     def list_papers_for_citations(request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            current(db, request)
+            actor, _ = current(db, request)
+            is_platform_admin = "platform_admin" in json.loads(actor["roles"])
             rows = db.execute(
                 """SELECT o.id, o.business_key, o.payload,
                           (SELECT count FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_count,
@@ -229,6 +231,11 @@ def register_journal_knowledge(
             items = []
             for r in rows:
                 p = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+                if not is_platform_admin and not any(
+                    current_participant(db, actor["id"], "research_papers", "view", participant)[0]
+                    for participant in p.get("participants") or []
+                ):
+                    continue
                 items.append(
                     {
                         "id": int(r["id"]),

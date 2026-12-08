@@ -354,7 +354,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             except PermissionError:
                 deny(db, actor["id"], "institute-profile", "阶段评价查看或导出授权不足" if exporting else "阶段评价查看授权不足")
             audit(db, actor["id"], "evaluation.institute_export" if exporting else "evaluation.institute_trial",
-                  "institute-profile", scope)
+                  "institute-profile", details={"scope": scope})
             db.commit()
             return result
 
@@ -386,10 +386,10 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             result, can_write = authorized_stage(db, actor["id"], student_id)
             if result is not None:
                 snapshot = comparison_snapshot(result)
-                restricted = result["thesis_restricted"]
+                restricted = result["thesis_restricted"] or bool(result["research_restricted"])
                 pub = publication_block(
                     db, student_id, result["cycle"],
-                    restricted=restricted or bool(result["research_restricted"]),
+                    restricted=restricted,
                 )
                 current_pub = pub["publication_current"]
                 if current_pub is not None and (
@@ -410,7 +410,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     review_history=[] if restricted else review_history(db, student_id, result["cycle"]),
                     **pub,
                 )
-            audit(db, actor["id"], "evaluation.stage_trial", str(student_id), mode)
+            audit(db, actor["id"], "evaluation.stage_trial", str(student_id), details={"mode": mode})
             db.commit()
             return result
 
@@ -434,7 +434,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 body.corrected_progress_score,
                 body.corrected_thesis_score,
             )
-            audit(db, actor["id"], "evaluation.stage_publish", str(student_id), body.mode)
+            audit(db, actor["id"], "evaluation.stage_publish", str(student_id), details={"mode": body.mode})
             return pub
 
     @app.post("/api/students/{student_id}/stage-evaluation/reviews", status_code=201)
@@ -445,7 +445,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             result, can_write = authorized_stage(db, actor["id"], student_id)
             if result is None:
                 raise HTTPException(404, "暂无阶段试算")
-            if not can_write or result["thesis_restricted"]:
+            if not can_write or result["thesis_restricted"] or result["research_restricted"]:
                 deny(db, actor["id"], str(student_id), "专家复核授权不足")
             snapshot = comparison_snapshot(result)
             if body.context != review_context(snapshot):
@@ -567,7 +567,11 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 (student_id,),
             ).fetchone()
             mg = _student_mentor_group(db, student_id, result["cycle"])
-            history = review_history(db, student_id, result["cycle"])
+            history = (
+                []
+                if result["thesis_restricted"] or result["research_restricted"]
+                else review_history(db, student_id, result["cycle"])
+            )
             exp_row = db.execute(
                 """SELECT explanation, model, created_at FROM stage_explanations
                    WHERE student_id=? AND cycle=? ORDER BY created_at DESC LIMIT 1""",
@@ -975,7 +979,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 ),
             )
             audit(
-                db, actor["id"], "evaluation.score", str(cursor.lastrowid), "simulation"
+                db, actor["id"], "evaluation.score", str(cursor.lastrowid), details={"mode": "simulation"}
             )
             db.commit()
             return {"id": cursor.lastrowid, **result, "signals": simulation_signals(values), "stale": False}
@@ -1371,7 +1375,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 actor["id"],
                 "evaluation.activate",
                 str(ident),
-                json.dumps(body.model_dump(), ensure_ascii=False),
+                details=body.model_dump(),
             )
             db.commit()
             return {

@@ -14,9 +14,23 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 
+from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.knowledge_base import retrieve_rag_context
+from aqp.mentor_groups import relation_allowed
 from aqp.model_connection import invoke_model
-from aqp.store import connection
+from aqp.store import audit, connection
+
+REVIEW_OPERATIONS = (("papers", "view"), ("papers", "analyze"), ("basic", "identity"))
+
+
+def _review_scope_allowed(db: sqlite3.Connection, actor: int, student_id: int) -> bool:
+    student = db.execute(
+        "SELECT * FROM students WHERE id=? AND active=1", (student_id,)
+    ).fetchone()
+    return student is not None and student_allowed(db, actor, student_id) and all(
+        allowed(db, actor, category, operation, student["college"], student["major"])
+        for category, operation in REVIEW_OPERATIONS
+    )
 
 
 def _search_related_literature(title: str, top_k: int = 3) -> list[dict[str, Any]]:
@@ -51,7 +65,15 @@ def register_thesis_insights(
     @app.get("/api/thesis-insights/mentor-groups")
     def mentor_group_blind_ability(request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            current(db, request)
+            actor, _ = current(db, request)
+            if not all(
+                has_category_grant(db, actor["id"], category, operation)
+                for category in ("basic", "mentor_groups", "talent_evaluation")
+                for operation in ("view", "identity", "analyze")
+            ):
+                audit(db, actor["id"], "thesis_insights.mentor_groups", "mentor-groups", "denied")
+                db.commit()
+                raise HTTPException(403, "导师组盲审能力查看授权不足")
             groups = {
                 int(r["id"]): dict(r)
                 for r in db.execute("SELECT id, group_number, name, college, major FROM research_groups")
@@ -84,7 +106,8 @@ def register_thesis_insights(
                     student_blind[sid] = float(r["overall_score"])
 
             rel_rows = db.execute(
-                """SELECT r.group_id, s.id AS student_id, s.name, s.student_number, s.level
+                """SELECT r.group_id, r.mentor_id, s.id AS student_id,
+                          s.name, s.student_number, s.level, s.college, s.major
                    FROM mentor_group_relations r
                    JOIN students s ON s.id = r.student_id"""
             ).fetchall()
@@ -94,19 +117,32 @@ def register_thesis_insights(
                 gid, sid = int(row["group_id"]), int(row["student_id"])
                 if (gid, sid) in seen_pair:
                     continue
+                if not all(
+                    relation_allowed(db, actor["id"], op, row)
+                    for op in ("view", "identity", "analyze")
+                ):
+                    continue
                 seen_pair.add((gid, sid))
+                show_identity = allowed(
+                    db, actor["id"], "basic", "identity", row["college"], row["major"]
+                )
+                show_blind = allowed(
+                    db, actor["id"], "blind_reviews", "view", row["college"], row["major"]
+                )
                 group_students[gid].append(
                     {
                         "student_id": sid,
-                        "name": row["name"],
-                        "student_number": row["student_number"],
+                        "name": row["name"] if show_identity else "",
+                        "student_number": row["student_number"] if show_identity else "",
                         "level": row["level"],
-                        "blind_score": student_blind.get(sid),
+                        "blind_score": student_blind.get(sid) if show_blind else None,
                     }
                 )
 
             ranked = []
             for gid, g in groups.items():
+                if not allowed(db, actor["id"], "mentor_groups", "view", g["college"], g["major"]):
+                    continue
                 stus = group_students.get(gid, [])
                 scores = [s["blind_score"] for s in stus if s["blind_score"] is not None]
                 mean_blind = round(sum(scores) / len(scores), 1) if scores else None
@@ -138,6 +174,8 @@ def register_thesis_insights(
             ranked.sort(key=lambda item: float(item["ability_index"]), reverse=True)
             for idx, item in enumerate(ranked, 1):
                 item["rank"] = idx
+            audit(db, actor["id"], "thesis_insights.mentor_groups", "mentor-groups")
+            db.commit()
             return {"items": ranked, "total": len(ranked)}
 
     @app.post("/api/thesis-insights/comprehensive-review/{version_id}")
@@ -156,9 +194,26 @@ def register_thesis_insights(
             sid = int(pv["student_id"])
             title = str(pv["title"] or "")
 
+            def deny_review(reason: str) -> HTTPException:
+                audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
+                db.commit()
+                return HTTPException(403, reason)
+
+            if not _review_scope_allowed(db, actor["id"], sid):
+                raise deny_review("论文综合评审授权不足")
+            student = db.execute(
+                "SELECT college, major FROM students WHERE id=? AND active=1", (sid,)
+            ).fetchone()
+            blind_scope = student is not None and allowed(
+                db, actor["id"], "blind_reviews", "analyze", student["college"], student["major"]
+            )
+
             from aqp.stage_scoring import stage_portrait
-            p_data = stage_portrait(db, actor["id"], sid) or {}
-            all_research = p_data.get("research_scores", [])
+            try:
+                p_data = stage_portrait(db, actor["id"], sid)
+            except PermissionError:
+                raise deny_review("论文综合评审授权不足") from None
+            all_research = (p_data or {}).get("research_scores", [])
             student_papers = [
                 {"title": r.get("title", ""), "kind": r.get("kind", ""), "role": r.get("role", ""), "points": r.get("personal")}
                 for r in all_research
@@ -170,11 +225,15 @@ def register_thesis_insights(
                 if "专利" in str(r.get("kind", ""))
             ]
 
-            # Latest succeeded standard blind review
+            # Latest succeeded standard blind review, only within blind-review authority.
             blind_summary = None
-            for rev in db.execute(
-                "SELECT overall_score, summary, result FROM paper_thesis_reviews WHERE version_id=? AND status='succeeded' ORDER BY id DESC",
-                (version_id,),
+            for rev in (
+                db.execute(
+                    "SELECT overall_score, summary, result FROM paper_thesis_reviews WHERE version_id=? AND status='succeeded' ORDER BY id DESC",
+                    (version_id,),
+                ).fetchall()
+                if blind_scope
+                else []
             ):
                 try:
                     res_obj = json.loads(rev["result"]) if isinstance(rev["result"], str) else {}
@@ -188,6 +247,13 @@ def register_thesis_insights(
 
             rag_hits = retrieve_rag_context(db, f"{pv['level'] or ''} 学位论文 科学问题 创新点 撰写质量 盲审", top_k=3)
 
+        # Recheck authorization before any external dispatch (OpenAlex or model).
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            if not _review_scope_allowed(db, actor["id"], sid):
+                audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
+                db.commit()
+                raise HTTPException(403, "论文综合评审授权已变更，未发送外部请求")
         related_lit = _search_related_literature(title, top_k=3)
         prompt = (
             "你是高校学位评定委员会资深评审专家。请综合该生的学位论文题名与盲审概况、在读期间已发表论文与专利成果、OpenAlex 同主题高引文献以及知识库 RAG 评审标准，"
@@ -226,6 +292,21 @@ def register_thesis_insights(
                 "summary": raw[:360],
                 "dimensions": [],
             }
+        # Recheck before delivering model output; a revoked scope never sees results.
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            if not _review_scope_allowed(db, actor["id"], sid):
+                audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
+                db.commit()
+                raise HTTPException(403, "论文综合评审授权已变更，结果未返回")
+            audit(
+                db,
+                actor["id"],
+                "thesis_insights.review",
+                f"version:{version_id}",
+                details={"openalex_hits": len(related_lit), "blind_review": bool(blind_summary)},
+            )
+            db.commit()
         return {
             "version_id": version_id,
             "title": title,
