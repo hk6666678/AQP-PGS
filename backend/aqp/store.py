@@ -83,9 +83,16 @@ def migrate(path: Path) -> None:
             if not db.execute(
                 "SELECT 1 FROM migrations WHERE version=?", (script.name,)
             ).fetchone():
-                for statement in script.read_text(encoding="utf-8").split(";"):
-                    if statement.strip():
-                        db.execute(statement)
+                buf = ""
+                for line in script.read_text(encoding="utf-8").splitlines(keepends=True):
+                    buf += line
+                    if sqlite3.complete_statement(buf):
+                        stmt = buf.strip()
+                        if stmt:
+                            db.execute(stmt)
+                        buf = ""
+                if buf.strip():
+                    db.execute(buf.strip())
                 db.execute("INSERT INTO migrations VALUES (?)", (script.name,))
             db.commit()
 

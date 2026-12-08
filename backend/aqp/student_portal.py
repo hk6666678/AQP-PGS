@@ -140,7 +140,14 @@ def build_portal(db: sqlite3.Connection, student: sqlite3.Row) -> dict[str, Any]
     outputs: dict[str, list[dict[str, Any]]] = {}
     for category, table in OUTPUT_CATEGORY_TABLE:
         items = []
-        for output in db.execute(f"SELECT * FROM {table}_outputs WHERE active=1 ORDER BY id"):
+        for output in db.execute(
+            f"SELECT o.* FROM {table}_outputs o "
+            "WHERE o.active=1 AND o.id IN ("
+            "  SELECT DISTINCT output_id FROM research_output_participants "
+            "  WHERE table_name=? AND student_number=? AND active=1"
+            ") ORDER BY o.id",
+            (table, student["student_number"]),
+        ):
             output_payload = json.loads(output["payload"])
             matches = [
                 p

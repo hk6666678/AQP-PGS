@@ -74,7 +74,12 @@ def register_reports(app: FastAPI, path: Path, current: Callable[..., Any], snap
             items: list[dict[str, Any]] = []
             hidden = False
             for output in db.execute(
-                f"SELECT * FROM {table}_outputs WHERE active=1 ORDER BY id"
+                f"SELECT o.* FROM {table}_outputs o "
+                "WHERE o.active=1 AND o.id IN ("
+                "  SELECT DISTINCT output_id FROM research_output_participants "
+                "  WHERE table_name=? AND student_number=? AND active=1"
+                ") ORDER BY o.id",
+                (table, student["student_number"]),
             ):
                 payload = json.loads(output["payload"])
                 matches = [
@@ -384,9 +389,20 @@ def register_reports(app: FastAPI, path: Path, current: Callable[..., Any], snap
             distinct: set[int] = set()
             participation = 0
             hidden = False
-            for output in db.execute(
-                f"SELECT * FROM {table}_outputs WHERE active=1 ORDER BY id"
-            ):
+            cohort_numbers = [s["student_number"] for s in students]
+            if not cohort_numbers:
+                output_rows = []
+            else:
+                placeholders = ",".join("?" for _ in cohort_numbers)
+                output_rows = db.execute(
+                    f"SELECT o.* FROM {table}_outputs o "
+                    "WHERE o.active=1 AND o.id IN ("
+                    "  SELECT DISTINCT output_id FROM research_output_participants "
+                    f"  WHERE table_name=? AND active=1 AND student_number IN ({placeholders})"
+                    ") ORDER BY o.id",
+                    (table, *cohort_numbers),
+                ).fetchall()
+            for output in output_rows:
                 payload = json.loads(output["payload"])
                 matched = [
                     p
