@@ -118,6 +118,10 @@ def sync_person_accounts(
                 "conflicts": conflicts,
             },
         )
+    if actor is not None:
+        roles = db.execute("SELECT roles FROM users WHERE id=?", (actor,)).fetchone()
+        if "platform_admin" not in json.loads(roles["roles"]):
+            return {"requires_admin_review": bool(conflicts)}
     return {
         "students_created": students_created,
         "mentors_created": mentors_created,

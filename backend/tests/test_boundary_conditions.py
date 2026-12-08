@@ -313,3 +313,13 @@ def test_security_headers_and_configurable_trusted_hosts(tmp_path: Path, monkeyp
     extended = TestClient(create_app(tmp_path / "hosts2.sqlite3"))
     response = extended.get("/api/me", headers={"Host": "review.example.edu"})
     assert response.status_code == 401
+
+@pytest.mark.parametrize("endpoint", ["import-wizard/students", "import-wizard/mentors", "journal-knowledge/import"])
+def test_invalid_workbook_returns_input_error(client, endpoint):
+    headers = login_admin(client)
+    response = client.post(
+        f"/api/{endpoint}", headers=headers,
+        files={"file": ("notes.xlsx", b"ordinary text", "application/octet-stream")},
+    )
+    assert response.status_code == 422
+    assert "Excel" in response.json()["detail"]

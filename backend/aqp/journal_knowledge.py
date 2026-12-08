@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.accounts import require_admin
 from aqp.research_outputs import current_participant
 from aqp.store import audit, connection
+from aqp.tabular import excel_rows
 
 
 class JournalPayload(BaseModel):
@@ -178,7 +178,6 @@ def register_journal_knowledge(
         with connection(path) as db:
             actor, _ = current(db, request)
             require_admin(actor)
-            actor_id = actor["id"]
         raw = await file.read(10 * 1024 * 1024 + 1)
         if len(raw) > 10 * 1024 * 1024:
             raise HTTPException(413, "文件超过10MB")
@@ -190,10 +189,7 @@ def register_journal_knowledge(
                 if len(rows) > 20000:
                     raise HTTPException(422, "数据行数超过20000")
         elif lower.endswith(".xlsx"):
-            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-            ws = wb.active
-            if ws:
-                it = ws.iter_rows(values_only=True)
+            with excel_rows(raw) as it:
                 header = [str(c or "").strip() for c in next(it, [])]
                 for vals in it:
                     rows.append({header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]})
@@ -205,6 +201,9 @@ def register_journal_knowledge(
         upserted = 0
         now = int(time.time())
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            require_admin(actor)
             for r in rows:
                 name = r.get("期刊名称") or r.get("期刊") or r.get("name") or ""
                 if not name:
@@ -234,7 +233,7 @@ def register_journal_knowledge(
                     (name, issn, disc, cas, ccf, imp, pts, cat, now),
                 )
                 upserted += 1
-            audit(db, actor_id, "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
+            audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
             db.commit()
         return {"total": len(rows), "upserted": upserted}
 

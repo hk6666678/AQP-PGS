@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from openpyxl import load_workbook
 
 from aqp.account_sync import sync_person_accounts
 from aqp.accounts import require_admin
 from aqp.store import audit, connection
+from aqp.tabular import excel_rows
 
 
 def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
@@ -31,21 +31,14 @@ def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
                     raise HTTPException(422, "数据行数超过20000")
         return rows
     if lower.endswith(".xlsx"):
-        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        ws = wb.active
-        if ws is None:
-            return []
-        it = ws.iter_rows(values_only=True)
-        try:
-            header = [str(c or "").strip() for c in next(it)]
-        except StopIteration:
-            return []
-        for vals in it:
-            item = {header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]}
-            if any(item.values()):
-                rows.append(item)
-                if len(rows) > 20000:
-                    raise HTTPException(422, "数据行数超过20000")
+        with excel_rows(raw) as it:
+            header = [str(c or "").strip() for c in next(it, ())]
+            for vals in it:
+                item = {header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]}
+                if any(item.values()):
+                    rows.append(item)
+                    if len(rows) > 20000:
+                        raise HTTPException(422, "数据行数超过20000")
         return rows
     raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
 
@@ -162,6 +155,7 @@ def register_import_wizard(
         invalid = 0
         duplicates: list[str] = []
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
             existing = {
@@ -222,6 +216,7 @@ def register_import_wizard(
         invalid = 0
         duplicates: list[str] = []
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
             existing = {

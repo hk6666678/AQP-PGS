@@ -494,3 +494,16 @@ def test_account_sync_conflicts_are_surfaced(client: TestClient, tmp_path: Path)
     sync = response.json()["account_sync"]
     assert sync["conflicts"] == [conflicting]
     assert sync["students_created"] == 0
+
+
+def test_scoped_sync_returns_only_review_status(tmp_path):
+    from aqp.account_sync import sync_person_accounts
+    from aqp.accounts import create_user
+    from aqp.store import migrate
+
+    database = tmp_path / DATABASE_NAME
+    migrate(database)
+    seed_people(database)
+    with connection(database) as db:
+        member = create_user(db, STUDENT_A_NUMBER, "Synthetic-member-123!", ["college_data_admin"])
+        assert sync_person_accounts(db, member) == {"requires_admin_review": True}
