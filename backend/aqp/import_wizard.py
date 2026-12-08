@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 
@@ -143,7 +143,7 @@ def register_import_wizard(
 
     @app.post("/api/import-wizard/students")
     async def import_students_idempotent(
-        request: Request, file: UploadFile = File(...)
+        request: Request, file: Annotated[UploadFile, File()]
     ) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
@@ -204,7 +204,7 @@ def register_import_wizard(
 
     @app.post("/api/import-wizard/mentors")
     async def import_mentors_idempotent(
-        request: Request, file: UploadFile = File(...)
+        request: Request, file: Annotated[UploadFile, File()]
     ) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)

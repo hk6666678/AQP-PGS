@@ -66,6 +66,9 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     async def protect(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > 25 * 1024 * 1024:
+            return Response("请求体过大，已拒绝接收", status_code=413)
         origin = request.headers.get("origin")
         if (
             request.method not in {"GET", "HEAD", "OPTIONS"}

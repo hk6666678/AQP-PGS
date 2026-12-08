@@ -4,14 +4,18 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import sqlite3
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -71,8 +75,8 @@ def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, An
                     "matched_title": str(top.get("title") or title),
                     "external_id": str(top.get("id") or ""),
                 }
-    except Exception:
-        pass
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
+        logger.debug("OpenAlex citation lookup failed: %s", exc)
 
     # 2. Fallback to Crossref
     try:
@@ -92,8 +96,8 @@ def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, An
                     "matched_title": str((top.get("title") or [title])[0]),
                     "external_id": str(top.get("DOI") or ""),
                 }
-    except Exception:
-        pass
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
+        logger.debug("OpenAlex citation lookup failed: %s", exc)
 
     raise HTTPException(502, "未能从 OpenAlex / Crossref 检索到该论文的引用数据，请检查网络或论文标题/DOI")
 
@@ -174,7 +178,7 @@ def register_journal_knowledge(
             db.commit()
 
     @app.post("/api/journal-knowledge/import")
-    async def import_journals(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    async def import_journals(request: Request, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
             require_admin(actor)

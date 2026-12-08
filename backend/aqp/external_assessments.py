@@ -364,6 +364,7 @@ def register_external_assessments(
     @app.post("/api/external-assessments/import/preview")
     def preview(request: Request, file: UploadFile) -> dict[str, Any]:
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             data = file.file.read(10 * 1024 * 1024 + 1)
             if len(data) > 10 * 1024 * 1024:

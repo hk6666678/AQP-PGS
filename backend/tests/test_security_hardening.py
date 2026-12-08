@@ -54,6 +54,12 @@ def test_upload_size_and_row_limits_rejected(client: TestClient) -> None:  # noq
         files={"file": ("rows.csv", many_rows.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 422
+    oversized = client.post(
+        "/api/import-wizard/students",
+        headers={**headers, "Content-Length": str(26 * 1024 * 1024)},
+        content=b"",
+    )
+    assert oversized.status_code == 413
 
 
 def test_allowed_origins_env_permits_reverse_proxy(

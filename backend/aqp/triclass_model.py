@@ -351,7 +351,7 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
     y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
     rng = np.random.default_rng(seed)
     idx = rng.permutation(len(cohort))
-    split = max(4, min(len(cohort) - 2, int(round(len(cohort) * train_ratio))))
+    split = max(4, min(len(cohort) - 2, round(len(cohort) * train_ratio)))
     tr_idx, te_idx = idx[:split], idx[split:]
 
     trainer = {
@@ -474,7 +474,7 @@ def register_triclass_model(
         raw = invoke_model(path, "review", prompt)
         try:
             parsed = json.loads(raw)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             parsed = None
         if not isinstance(parsed, dict):
             parsed = {"label": target["rule_label"], "confidence": "低（格式回退）", "reason": raw[:240]}
@@ -532,7 +532,7 @@ def register_triclass_model(
                     continue
                 try:
                     rag_refs = json.loads(r["rag_refs_json"] or "[]")
-                except Exception:
+                except (json.JSONDecodeError, TypeError, ValueError):
                     rag_refs = []
                 items[sid] = {
                     "student_id": sid,
