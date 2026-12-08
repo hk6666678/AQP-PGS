@@ -391,7 +391,7 @@ def register_mentor_groups(
         actor: int,
         body: RelationInput,
         relation_id: int | None = None,
-    ) -> dict[str, int]:
+    ) -> dict[str, object]:
         data = body.model_dump(exclude={"reason", "expected_version"})
         if not relation_allowed(db, actor, "maintain", data):
             raise HTTPException(403, "缺少目录或学生当前范围的维护权限")
@@ -437,7 +437,7 @@ def register_mentor_groups(
             "INSERT INTO mentor_group_history(relation_id,version,payload,actor_id,reason) VALUES (?,?,?,?,?)",
             (relation_id, version, json.dumps(data), actor, body.reason),
         )
-        sync_person_accounts(db, actor)
+        sync_result = sync_person_accounts(db, actor)
         audit(
             db,
             actor,
@@ -445,10 +445,10 @@ def register_mentor_groups(
             str(relation_id),
             details={"version": version, "reason": body.reason},
         )
-        return {"id": relation_id, "version": version}
+        return {"id": relation_id, "version": version, "account_sync": sync_result}
 
     @app.post("/api/mentor-groups/relations")
-    def create_relation(body: RelationInput, request: Request) -> dict[str, int]:
+    def create_relation(body: RelationInput, request: Request) -> dict[str, object]:
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
@@ -457,7 +457,7 @@ def register_mentor_groups(
     @app.put("/api/mentor-groups/relations/{relation_id}")
     def update_relation(
         relation_id: int, body: RelationUpdate, request: Request
-    ) -> dict[str, int]:
+    ) -> dict[str, object]:
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
@@ -827,7 +827,7 @@ def register_mentor_groups(
             db.execute(
                 "UPDATE mentor_group_imports SET confirmed=1 WHERE id=?", (preview_id,)
             )
-            sync_person_accounts(db, actor["id"])
+            sync_result = sync_person_accounts(db, actor["id"])
             audit(
                 db,
                 actor["id"],
@@ -840,7 +840,7 @@ def register_mentor_groups(
                     "items": imported,
                 },
             )
-            return {"items": imported, "source_department": source_department}
+            return {"items": imported, "source_department": source_department, "account_sync": sync_result}
 
     @app.post("/api/mentor-groups/previews/{preview_id}/confirm")
     async def confirm_import(preview_id: int, request: Request) -> dict[str, Any]:

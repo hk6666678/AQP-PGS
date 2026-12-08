@@ -553,8 +553,9 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
     def export_stage_dossier(student_id: int, request: Request) -> Response:
         import io
         from datetime import datetime
-        from docx import Document
         from urllib.parse import quote
+
+        from docx import Document
 
         with connection(path) as db:
             actor, _ = current(db, request)

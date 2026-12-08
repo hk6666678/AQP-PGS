@@ -8,7 +8,6 @@ Baselines (demo archive, 30 students, 405 knowledge chunks), measured with
 The budgets below keep per-student point reads (a handful of indexed lookups per
 record) while failing loudly on any reintroduced per-student full loops.
 """
-from pathlib import Path
 
 import aqp.knowledge_base as kb
 from aqp.knowledge_base import retrieve_rag_context

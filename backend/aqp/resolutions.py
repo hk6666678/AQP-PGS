@@ -248,7 +248,7 @@ def register_resolutions(
             return view(db, aid, r["batch_id"])
 
     @app.post("/api/resolutions/rows/{row_id}/confirm")
-    def confirm(row_id: int, body: Confirmation, request: Request) -> ResolutionBatch:
+    def confirm(row_id: int, body: Confirmation, request: Request) -> dict[str, object]:
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
@@ -262,7 +262,8 @@ def register_resolutions(
             if not v or v["version"] != body.version:
                 raise HTTPException(409, "请先校验最新修订")
             if v["confirmed_at"]:
-                return view(db, aid, r["batch_id"])
+                already: dict[str, object] = {**view(db, aid, r["batch_id"])}
+                return already
             if c != "basic":
                 table = "course_records" if c == "courses" else "milestone_records"
                 if db.execute(
@@ -328,9 +329,9 @@ def register_resolutions(
 
             reconcile_courses(db, aid)
             reconcile_milestones(db, aid)
-            sync_person_accounts(db, aid)
+            sync_result = sync_person_accounts(db, aid)
             audit(db, aid, "import.resolve.confirm", str(row_id))
-            return view(db, aid, r["batch_id"])
+            return {**view(db, aid, r["batch_id"]), "account_sync": sync_result}
 
     @app.get("/api/resolutions/{batch_id}/errors.xlsx")
     def report(batch_id: int, request: Request) -> Response:

@@ -294,3 +294,22 @@ def test_process_insights_zero_mean_missing_fields_and_bad_dates(demo_db):
     assert response.json()["timeline"][0]["date"] == ""
     events = [e for e in response.json()["timeline"] if e["type"] == "课程修读"]
     assert events and events[0]["date"] == ""
+
+
+def test_security_headers_and_configurable_trusted_hosts(tmp_path: Path, monkeypatch) -> None:
+    from aqp.app import create_app
+
+    browser = TestClient(create_app(tmp_path / "hosts.sqlite3"))
+    rejected = browser.get("/api/me", headers={"Host": "review.example.edu"})
+    assert rejected.status_code == 400
+    ok = browser.get("/api/me")
+    assert ok.status_code == 401
+    assert ok.headers["X-Content-Type-Options"] == "nosniff"
+    assert ok.headers["X-Frame-Options"] == "DENY"
+    assert ok.headers["Referrer-Policy"] == "no-referrer"
+    assert ok.headers["Cache-Control"] == "no-store"
+
+    monkeypatch.setenv("AQP_ALLOWED_HOSTS", "review.example.edu")
+    extended = TestClient(create_app(tmp_path / "hosts2.sqlite3"))
+    response = extended.get("/api/me", headers={"Host": "review.example.edu"})
+    assert response.status_code == 401

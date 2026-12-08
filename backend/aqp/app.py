@@ -1,4 +1,5 @@
 import hashlib
+import os
 import secrets
 import sqlite3
 import time
@@ -10,7 +11,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from aqp.accounts import USERNAME_PATTERN, DUMMY_HASH, PASSWORDS, public_user, validate_password
+from aqp.accounts import (
+    DUMMY_HASH,
+    PASSWORDS,
+    USERNAME_PATTERN,
+    public_user,
+    validate_password,
+)
 from aqp.store import audit, connection, database_path, migrate
 
 
@@ -37,8 +44,15 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         db.execute("BEGIN IMMEDIATE")
         sync_person_accounts(db)
     app = FastAPI(title="AQP-PGS", docs_url=None, redoc_url=None)
+    # 默认仅回环地址；反代部署时通过 AQP_ALLOWED_HOSTS 显式声明对外主机名。
+    extra_hosts = [
+        host.strip()
+        for host in os.environ.get("AQP_ALLOWED_HOSTS", "").split(",")
+        if host.strip()
+    ]
     app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "testserver", *extra_hosts],
     )
 
     @app.middleware("http")
@@ -56,6 +70,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     def current(db: sqlite3.Connection, request: Request) -> tuple[sqlite3.Row, str]:
@@ -229,9 +244,9 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     from aqp.import_wizard import register_import_wizard
     from aqp.journal_knowledge import register_journal_knowledge
     from aqp.knowledge_base import register_knowledge_base
-    from aqp.triclass_model import register_triclass_model
-    from aqp.thesis_insights import register_thesis_insights
     from aqp.student_process_insights import register_student_process_insights
+    from aqp.thesis_insights import register_thesis_insights
+    from aqp.triclass_model import register_triclass_model
 
     register_data_quality(app, path, current)
     register_import_wizard(app, path, current)

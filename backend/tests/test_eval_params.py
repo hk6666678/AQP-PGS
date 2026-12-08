@@ -4,11 +4,10 @@ from copy import deepcopy
 from pathlib import Path
 from zipfile import ZipFile
 
-from fastapi.testclient import TestClient
-
 from aqp.accounts import create_user
 from aqp.app import create_app
 from aqp.store import connection, migrate
+from fastapi.testclient import TestClient
 
 
 def test_evaluation_params_update_both_portraits(tmp_path: Path) -> None:

@@ -38,7 +38,7 @@ cd ..
 ```powershell
 uv sync --locked --python 3.12
 .venv\Scripts\python -m pytest
-.venv\Scripts\python -m mypy
+.venv\Scripts\python -X utf8 -m mypy
 .venv\Scripts\ruff check backend
 cd frontend
 npm ci

@@ -20,6 +20,7 @@ def test_first_start_with_demo(tmp_path, monkeypatch):
             env=env,
             input=(password + "\n") * 2,
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=False,
         )

@@ -7,7 +7,14 @@ from typing import Literal, get_args
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from aqp.accounts import USERNAME_PATTERN, PASSWORDS, ROLES, create_user, public_user, require_admin
+from aqp.accounts import (
+    PASSWORDS,
+    ROLES,
+    USERNAME_PATTERN,
+    create_user,
+    public_user,
+    require_admin,
+)
 from aqp.authorization import Category, Operation, grants_for
 from aqp.store import audit, connection
 

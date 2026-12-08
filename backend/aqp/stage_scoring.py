@@ -95,10 +95,7 @@ def stage_portrait(
     ):
         if weight == 0:
             status = "本阶段不适用"
-        elif name == "学位论文" and thesis["thesis_restricted"]:
-            status = "授权不足"
-            complete = False
-        elif name == "科研成果" and research_restricted_all:
+        elif name == "学位论文" and thesis["thesis_restricted"] or name == "科研成果" and research_restricted_all:
             status = "授权不足"
             complete = False
         elif score is None:

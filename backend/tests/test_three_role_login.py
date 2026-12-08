@@ -446,6 +446,7 @@ def test_legacy_mentor_grants_keep_audited_manual_grants(client: TestClient, tmp
 def test_concurrent_startup_and_invalid_identifier(tmp_path: Path) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
+
     from aqp.store import migrate
 
     database = tmp_path / "startup.sqlite3"
@@ -468,3 +469,28 @@ def test_concurrent_startup_and_invalid_identifier(tmp_path: Path) -> None:
     assert login(browser, STUDENT_A_NUMBER, "100001")[0]["must_change_password"]
     response = browser.post("/api/login", json={"username": "bad number", "password": "unused"})
     assert response.status_code == 422
+
+
+def test_account_sync_conflicts_are_surfaced(client: TestClient, tmp_path: Path) -> None:
+    from aqp.accounts import PASSWORDS
+
+    conflicting = "2024888001"
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute(
+            "INSERT INTO users(username,password_hash,roles,created_at) VALUES (?,?,?,?)",
+            (conflicting, PASSWORDS.hash("Synthetic-password-123!"), json.dumps(["college_analyst"]), 0),
+        )
+        db.commit()
+    _, headers = login(client, "trial-admin", "Synthetic-password-123!")
+    csv_bytes = (
+        f"学号,姓名,学院,专业,层次,入学年份\n{conflicting},冲突同学,{COLLEGE},{MAJOR},硕士,2025\n"
+    ).encode()
+    response = client.post(
+        "/api/import-wizard/students",
+        headers=headers,
+        files={"file": ("students.csv", csv_bytes, "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    sync = response.json()["account_sync"]
+    assert sync["conflicts"] == [conflicting]
+    assert sync["students_created"] == 0

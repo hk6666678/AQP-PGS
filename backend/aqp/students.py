@@ -69,12 +69,18 @@ SAFE_FIELDS = {
 
 
 def scope(
-    db: sqlite3.Connection, actor: int, op: str, payload: dict[str, object]
+    db: sqlite3.Connection,
+    actor: int,
+    op: str,
+    payload: dict[str, object],
+    student_id: int | None = None,
 ) -> bool:
-    student = db.execute(
-        "SELECT id FROM students WHERE student_number=?", (payload.get("学号", ""),)
-    ).fetchone()
-    if not student_allowed(db, actor, student["id"] if student else None):
+    if student_id is None:
+        student = db.execute(
+            "SELECT id FROM students WHERE student_number=?", (payload.get("学号", ""),)
+        ).fetchone()
+        student_id = student["id"] if student else None
+    if not student_allowed(db, actor, student_id):
         return False
     if op == "maintain" and (not payload.get("所属学院") or not payload.get("专业")):
         return compatible_scope(db, actor, "basic", payload)
@@ -89,11 +95,14 @@ def scope(
 
 
 def masked(
-    db: sqlite3.Connection, actor: int, payload: dict[str, object]
+    db: sqlite3.Connection,
+    actor: int,
+    payload: dict[str, object],
+    student_id: int | None = None,
 ) -> dict[str, object]:
     return (
         payload
-        if scope(db, actor, "identity", payload)
+        if scope(db, actor, "identity", payload, student_id)
         else {k: v for k, v in payload.items() if k in SAFE_FIELDS}
     )
 
@@ -387,24 +396,24 @@ def register_students(
             from aqp.courses import reconcile_courses
 
             reconcile_courses(db, actor["id"])
-            sync_person_accounts(db, actor["id"])
+            account_sync = sync_person_accounts(db, actor["id"])
             db.execute("UPDATE import_batches SET confirmed=1 WHERE id=?", (batch_id,))
             audit(db, actor["id"], "import.confirm", str(batch_id))
-            return batch_view(db, actor["id"], batch_id)
+            return {**batch_view(db, actor["id"], batch_id), "account_sync": account_sync}
 
     def student_view(
         db: sqlite3.Connection, actor: int, row: sqlite3.Row
     ) -> dict[str, object]:
         payload = json.loads(row["payload"])
-        if not scope(db, actor, "view", payload):
+        if not scope(db, actor, "view", payload, row["id"]):
             raise HTTPException(404, "档案不存在或无权查看")
         result: dict[str, object] = {
             "id": row["id"],
             "research_id": row["research_id"],
             "version": row["version"],
-            "data": masked(db, actor, payload),
+            "data": masked(db, actor, payload, row["id"]),
         }
-        if scope(db, actor, "identity", payload):
+        if scope(db, actor, "identity", payload, row["id"]):
             result.update(student_number=row["student_number"], name=row["name"])
         return result
 
@@ -437,11 +446,28 @@ def register_students(
         if exporting:
             require_any(db, actor, "export")
         items = []
+        total = 0
         majors: set[str] = set()
         years: set[int] = set()
         levels: set[str] = set()
         keyword = q.strip().casefold()
-        for row in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
+        clauses = ["active=1"]
+        params: list[object] = []
+        # include_filters 时筛选值要取自全部可见行，不能下推过滤条件。
+        if not include_filters:
+            for column, value in (
+                ("major", major),
+                ("college", college),
+                ("level", level),
+                ("entry_year", entry_year),
+            ):
+                if value is not None and value != "":
+                    clauses.append(f"{column}=?")
+                    params.append(value)
+        window_stop = None if limit is None else offset + limit
+        for row in db.execute(
+            f"SELECT * FROM students WHERE {' AND '.join(clauses)} ORDER BY id", params
+        ):
             payload = json.loads(row["payload"])
             matches = not (
                 (major and row["major"] != major)
@@ -451,25 +477,31 @@ def register_students(
             )
             if not matches and not include_filters:
                 continue
-            if scope(db, actor, "view", payload):
-                if include_filters:
-                    majors.add(row["major"])
-                    years.add(row["entry_year"])
-                    levels.add(row["level"])
-                if matches and (not exporting or scope(db, actor, "export", payload)):
-                    item = student_view(db, actor, row)
-                    if mobility_only and not payload.get("学籍异动类型"):
-                        continue
-                    if not keyword or any(
-                        keyword in str(value).casefold()
-                        for value in (item.get("name"), item["research_id"], item.get("student_number"))
-                        if value is not None
-                    ):
-                        items.append(item)
+            if not scope(db, actor, "view", payload, row["id"]):
+                continue
+            if include_filters:
+                majors.add(row["major"])
+                years.add(row["entry_year"])
+                levels.add(row["level"])
+            if not matches:
+                continue
+            if exporting and not scope(db, actor, "export", payload, row["id"]):
+                continue
+            if mobility_only and not payload.get("学籍异动类型"):
+                continue
+            if keyword:
+                visible_names = [row["research_id"]]
+                if scope(db, actor, "identity", payload, row["id"]):
+                    visible_names = [row["name"], row["research_id"], row["student_number"]]
+                if not any(keyword in str(value).casefold() for value in visible_names):
+                    continue
+            if offset <= total and (window_stop is None or total < window_stop):
+                items.append(student_view(db, actor, row))
+            total += 1
         audit(db, actor, "student.export" if exporting else "student.list", "students")
         result: dict[str, object] = {
-            "total": len(items),
-            "items": items[offset : None if limit is None else offset + limit],
+            "total": total,
+            "items": items,
         }
         if include_filters:
             result["filters"] = {
@@ -505,7 +537,7 @@ def register_students(
             if not row:
                 raise HTTPException(404, "档案不存在或无权查看")
             result = student_view(db, actor["id"], row)
-            visible = masked(db, actor["id"], json.loads(row["payload"]))
+            visible = masked(db, actor["id"], json.loads(row["payload"]), row["id"])
             tracked = [
                 field for field in BASIC_REQUIRED + [
                     "前置院校", "入学日期", "学制", "入学方式", "学习形式",

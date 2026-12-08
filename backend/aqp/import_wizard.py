@@ -48,7 +48,7 @@ def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
 
 def _pick(row: dict[str, str], *keys: str) -> str:
     for k in keys:
-        if k in row and row[k]:
+        if row.get(k):
             return row[k]
     return ""
 
@@ -182,7 +182,7 @@ def register_import_wizard(
                 existing.add(sn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.students", "students", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
-            sync_person_accounts(db, actor["id"])
+            account_sync = sync_person_accounts(db, actor["id"])
             db.commit()
         return {
             "total": len(rows),
@@ -190,6 +190,7 @@ def register_import_wizard(
             "skipped_duplicate": skipped_duplicate,
             "invalid": invalid,
             "duplicates": duplicates,
+            "account_sync": account_sync,
         }
 
     @app.post("/api/import-wizard/mentors")
@@ -230,7 +231,7 @@ def register_import_wizard(
                 existing.add(mn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.mentors", "mentors", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
-            sync_person_accounts(db, actor["id"])
+            account_sync = sync_person_accounts(db, actor["id"])
             db.commit()
         return {
             "total": len(rows),
@@ -238,4 +239,5 @@ def register_import_wizard(
             "skipped_duplicate": skipped_duplicate,
             "invalid": invalid,
             "duplicates": duplicates,
+            "account_sync": account_sync,
         }

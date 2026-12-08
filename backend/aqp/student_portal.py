@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-
-from aqp.analysis import outcome, reminder
 from pydantic import BaseModel, Field
 
+from aqp.analysis import outcome, reminder
 from aqp.authorization import mentor_student_allowed
 from aqp.research_outputs import participant_identity_matches
 from aqp.store import connection
