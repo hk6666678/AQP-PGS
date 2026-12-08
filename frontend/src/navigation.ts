@@ -162,3 +162,31 @@ export function resolveTitle(page: string, roles: Role[], fallback: string): str
   }
   return PAGE_TITLES[page] ?? fallback;
 }
+
+export function allowedPagesFor(roles: Role[]): Set<string> {
+  const admin = roles.includes("platform_admin");
+  const pages = new Set<string>();
+  for (const group of buildPrimaryNavGroups(roles)) {
+    for (const [key] of group.items) pages.add(key);
+  }
+  if (isStaffNav(roles)) {
+    for (const group of buildSecondaryNavGroups(admin)) {
+      for (const [key] of group.items) pages.add(key);
+    }
+  }
+  return pages;
+}
+
+export function readHashPage(): string {
+  const raw = window.location.hash.replace(/^#\/?/, "").trim();
+  return raw;
+}
+
+export function initialRouteFor(roles: Role[]): { page: string; label: string } {
+  const hashPage = readHashPage();
+  const allowed = allowedPagesFor(roles);
+  if (hashPage && allowed.has(hashPage)) {
+    return { page: hashPage, label: resolveTitle(hashPage, roles, hashPage) };
+  }
+  return homeFor(roles);
+}

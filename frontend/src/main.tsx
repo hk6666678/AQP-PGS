@@ -6,14 +6,17 @@ import { ForcedPasswordChange, LoginIntro, LoginScreen } from "./AuthScreens";
 import { FeedbackPanel } from "./FeedbackPanel";
 import { request, type Session } from "./api";
 import {
+  allowedPagesFor,
   buildPrimaryNavGroups,
   buildSecondaryNavGroups,
   HOME_LABEL,
   HOME_PAGE,
   homeFor,
+  initialRouteFor,
   isMentorNav,
   isStaffNav,
   MENTOR_HOME,
+  readHashPage,
   resolveTitle,
 } from "./navigation";
 
@@ -135,14 +138,29 @@ function App() {
     request<Session>("/api/me")
       .then((restored) => {
         setSession(restored);
-        const home = homeFor(restored.user.roles);
-        setPage(home.page);
-        setNavLabel(home.label);
+        const route = initialRouteFor(restored.user.roles);
+        setPage(route.page);
+        setNavLabel(route.label);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
     return () => window.removeEventListener("session-expired", expired);
   }, []);
+
+  useEffect(() => {
+    if (!session || session.user.must_change_password) return;
+    const onHashChange = () => {
+      const next = readHashPage();
+      if (!next) return;
+      const allowed = allowedPagesFor(session.user.roles);
+      if (allowed.has(next)) {
+        setPage(next);
+        setNavLabel(resolveTitle(next, session.user.roles, next));
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [session]);
 
   async function perform(action: () => Promise<void>) {
     setError("");
@@ -167,6 +185,9 @@ function App() {
       const home = homeFor(signed.user.roles);
       setPage(home.page);
       setNavLabel(home.label);
+      if (window.location.hash !== `#${home.page}`) {
+        window.history.replaceState(null, "", `#${home.page}`);
+      }
     });
   }
 
@@ -236,6 +257,9 @@ function App() {
     setPage(nextPage);
     setNavLabel(nextLabel);
     setNavOpen(false);
+    if (window.location.hash !== `#${nextPage}`) {
+      window.location.hash = nextPage;
+    }
   }
 
   return (
@@ -335,6 +359,9 @@ function App() {
                   setPortraitTarget(null);
                   setUsername("");
                   setPassword("");
+                  if (window.location.hash) {
+                    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+                  }
                 })
               }
             >
@@ -393,7 +420,7 @@ function App() {
               csrf={session.csrf_token}
               onOpenPortrait={(studentId) => {
                 setPortraitTarget(studentId);
-                navigate("evaluation", mentorNav ? MENTOR_HOME.label : HOME_LABEL);
+                navigate("evaluation", HOME_LABEL);
               }}
             />
           ) : page === "rules" ? (
