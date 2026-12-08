@@ -652,7 +652,7 @@ def register_reports(app: FastAPI, path: Path, current: Callable[..., Any], snap
     def any_basic_export(db: Any, actor: int) -> bool:
         return school_operation_allowed(db, actor, "export") or (
             db.execute(
-                "SELECT 1 FROM grants WHERE user_id=? AND category='basic' AND operation='export' LIMIT 1",
+                "SELECT 1 FROM effective_grants WHERE user_id=? AND category='basic' AND operation='export' LIMIT 1",
                 (actor,),
             ).fetchone()
             is not None

@@ -1,0 +1,51 @@
+import { useEffect, useState } from "react";
+
+type Feedback = { id: number; message: string; reply: string | null; name?: string };
+
+export function FeedbackPanel({ student, csrf }: { student: boolean; csrf: string }) {
+  const [items, setItems] = useState<Feedback[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    fetch(student ? "/api/student/me/feedback" : "/api/feedback").then(async response => {
+      if (!response.ok) throw Error("反馈加载失败");
+      const data = await response.json();
+      if (active) setItems(data);
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [student, revision]);
+
+  function form(id?: number) {
+    return <form onSubmit={async event => {
+      event.preventDefault();
+      const target = event.currentTarget;
+      const value = String(new FormData(target).get("text")).trim();
+      if (!value) return;
+      setBusy(true);
+      setError("");
+      try {
+        const response = await fetch(student ? "/api/student/me/feedback" : `/api/feedback/${id}`, {
+          method: student ? "POST" : "PATCH",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(student ? { message: value } : { reply: value }),
+        });
+        if (!response.ok) throw Error("保存反馈失败，请刷新后重试");
+        target.reset();
+        refresh(n => n + 1);
+      } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    }}>
+      <label>{student ? "事实异议或补充说明" : "处理回复"}<textarea name="text" required maxLength={2000} /></label>
+      <button disabled={busy}>{student ? "提交反馈" : "回复并标记已处理"}</button>
+    </form>;
+  }
+  return <section className="card"><h2>培养事实反馈</h2>
+    {error && <p role="alert">{error}</p>}
+    {student && form()}
+    {items.map(item => <article key={item.id}><strong>{item.name} {item.reply ? "已处理" : "待处理"}</strong>
+      <p>{item.message}</p>{item.reply && <p>回复：{item.reply}</p>}
+      {!student && !item.reply && form(item.id)}
+    </article>)}
+  </section>;
+}

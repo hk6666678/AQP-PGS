@@ -1,3 +1,4 @@
+import { FeedbackPanel } from "./FeedbackPanel";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -54,7 +55,7 @@ type User = {
 };
 type Session = { user: User; csrf_token: string };
 const HOME_PAGE = "evaluation";
-const HOME_LABEL = "拔尖人才模拟评价";
+const HOME_LABEL = "拔尖人才评价";
 const STUDENT_HOME = { page: "student_portal", label: "我的培养档案" };
 const MENTOR_HOME = { page: "evaluation", label: "拔尖人才评价" };
 const MENTOR_TITLES: Record<string, string> = {
@@ -430,13 +431,17 @@ function App() {
   const studentNav = session.user.roles.includes("student");
   const mentorNav = isMentorNav(session.user.roles);
   const navGroups: { label: string; items: string[][] }[] = studentNav
-    ? [{ label: "我的培养", items: [["student_portal", "我的培养档案"]] }]
+    ? [{ label: "我的培养", items: [
+        ["student_portal", "我的培养档案"],
+        ...(admin || session.user.roles.includes("mentor") ? [["feedback", "处理培养事实反馈"]] : []),
+      ] }]
     : mentorNav
       ? [
           {
             label: "培养评价与监测",
             items: [
               ["evaluation", MENTOR_HOME.label],
+              ["feedback", "培养事实反馈"],
               ["thesis_quality", "学位论文质量"],
               ["reports", MENTOR_TITLES.reports],
               ["analysis", MENTOR_TITLES.analysis],
@@ -445,9 +450,10 @@ function App() {
         ]
       : [
           {
-            label: "演示主线",
+            label: "培养评价",
             items: [
-              ["evaluation", "拔尖人才模拟评价"],
+              ["evaluation", "拔尖人才评价"],
+              ...(!admin && session.user.roles.includes("mentor") ? [["feedback", "培养事实反馈"]] : []),
               ["reports", "三级报告"],
               ["thesis_quality", "学位论文质量"],
             ],
@@ -528,6 +534,7 @@ function App() {
                   ...(admin
                     ? [
                         ["accounts", "个人账号管理"],
+                        ["feedback", "培养事实反馈"],
                         ["audit", "审计查询"],
                       ]
                     : []),
@@ -552,9 +559,6 @@ function App() {
           </details>
           )}
         </nav>
-        <div className="aside-foot">
-          模拟演示版 · 数据均为合成样例
-        </div>
       </aside>
       <main className="content" ref={contentRef}>
         <header className="workspace-header">
@@ -568,6 +572,7 @@ function App() {
                   knowledge_base: "评价知识库（RAG）",
                   journal_knowledge: "期刊知识库与引用量",
                   overview: "Agent 智能问答",
+                  feedback: "培养事实反馈",
                   accounts: "个人账号管理",
                   audit: "审计查询",
                   milestones: "选题与中期导入",
@@ -578,7 +583,7 @@ function App() {
                   thesis_quality: "学位论文质量",
                   rules: "业务规则管理",
                   eval_params: "评价参数设置",
-                  evaluation: "拔尖人才模拟评价",
+                  evaluation: "拔尖人才评价",
                   reports: "三级报告",
                   analysis: "培养过程分析",
                   factors: "培养影响因素",
@@ -621,7 +626,9 @@ function App() {
         {alert}
         <Suspense fallback={<div role="status" className="page-skeleton"><p>正在加载页面…</p><i /><i /><i /></div>}>
           {page === "student_portal" ? (
-            <StudentSelfPortal />
+            <><StudentSelfPortal /><FeedbackPanel student csrf={session.csrf_token} /></>
+          ) : page === "feedback" ? (
+            <FeedbackPanel student={false} csrf={session.csrf_token} />
           ) : page === "maintenance" ? (
             <>
               <DataQualityPanel />
@@ -686,7 +693,7 @@ function App() {
           ) : page === "students" ? (
             <StudentPanel csrf={session.csrf_token} fetcher={request} />
           ) : studentNav ? (
-            <StudentSelfPortal />
+            <><StudentSelfPortal /><FeedbackPanel student csrf={session.csrf_token} /></>
           ) : !admin ? (
             <AgentPanel csrf={session.csrf_token} />
           ) : (
@@ -812,9 +819,26 @@ function App() {
                             >
                               更改权限
                             </button>{" "}
-                            <button
-                              className="secondary"
-                              disabled={busy}
+                            <details>
+                              <summary>重置密码</summary>
+                              <form onSubmit={event => {
+                                event.preventDefault();
+                                const form = event.currentTarget;
+                                const password = String(new FormData(form).get("password") ?? "");
+                                void perform(async () => {
+                                  await request(`/api/users/${user.id}/reset-password`, "POST", password ? { password } : {}, session.csrf_token);
+                                  form.reset();
+                                  if (user.id === session.user.id) setSession(null);
+                                  setNotice("密码已重置，账号需重新登录并改密");
+                                });
+                              }}>
+                                <label>指定密码（留空恢复学号或工号后 6 位）
+                                  <input type="password" name="password" autoComplete="new-password" minLength={12} maxLength={128} />
+                                </label>
+                                <button disabled={busy}>确认重置</button>
+                              </form>
+                            </details>
+                            <button className="secondary" disabled={busy}
                               onClick={() =>
                                 void update(user, user.roles, !user.active)
                               }

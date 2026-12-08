@@ -324,6 +324,15 @@ def register_records(
         )
         if operation != "void":
             if c == "basic":
+                if p["学号"] != r["student_number"] and db.execute(
+                    "SELECT 1 FROM users WHERE student_id=? AND username=?", (r["id"], r["student_number"])
+                ).fetchone():
+                    from aqp.accounts import valid_username
+                    if not valid_username(p["学号"]):
+                        raise HTTPException(422, "更正后的学号不符合登录账号格式")
+                    if db.execute("SELECT 1 FROM users WHERE username=? AND student_id IS NOT ?", (p["学号"], r["id"])).fetchone():
+                        raise HTTPException(409, "更正后的学号已被其他账号使用")
+                    db.execute("UPDATE users SET username=?,version=version+1 WHERE student_id=?", (p["学号"], r["id"]))
                 db.execute(
                     "UPDATE students SET student_number=?,name=?,college=?,major=?,level=?,entry_year=? WHERE id=?",
                     (

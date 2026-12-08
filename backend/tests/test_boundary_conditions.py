@@ -67,6 +67,15 @@ def _course_batch(db, uploaded_by: int) -> int:
 # ---------------------------------------------------------------------------
 
 
+def grant_triclass_export(client, headers):
+    user = client.get("/api/me").json()["user"]
+    response = client.put(f"/api/users/{user['id']}/grants", headers=headers, json={
+        "expected_version": user["version"], "request_id": "boundary-triclass-export",
+        "grants": [{"category": "talent_evaluation", "operation": "export", "college": "测试学院"}],
+    })
+    assert response.status_code == 200
+
+
 def test_empty_database_returns_graceful_boundaries(client):  # noqa: F811
     headers = login_admin(client)
 
@@ -74,6 +83,8 @@ def test_empty_database_returns_graceful_boundaries(client):  # noqa: F811
     assert train.status_code == 400
     assert "不足" in train.json()["detail"]
 
+    assert client.get("/api/triclass/export.xlsx").status_code == 403
+    grant_triclass_export(client, headers)
     export = client.get("/api/triclass/export.xlsx")
     assert export.status_code == 200
     sheet = load_workbook(io.BytesIO(export.content)).active
@@ -158,6 +169,7 @@ def test_triclass_request_and_export_param_validation(client):  # noqa: F811
     ):
         assert client.get("/api/triclass/export.xlsx", params=params).status_code == 422, params
 
+    grant_triclass_export(client, headers)
     ok = client.get(
         "/api/triclass/export.xlsx",
         params={"algorithm": "decision_tree", "train_ratio": 0.85, "seed": 7},

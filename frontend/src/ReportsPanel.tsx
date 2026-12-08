@@ -577,11 +577,11 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     setNotice(`${filename} 已导出`);
   }
 
-  async function fetchStudents(major: string) {
+  async function fetchStudents(major: string, query = studentKeyword) {
     const requestId = ++studentRequest.current;
     setStudents([]);
     const response = await get(
-      `/api/students?limit=200&offset=0&major=${encodeURIComponent(major)}`,
+      `/api/students?limit=200&offset=0&q=${encodeURIComponent(query)}&major=${encodeURIComponent(major)}`,
     );
     const data = await response.json();
     if (requestId === studentRequest.current) setStudents(data.items);
@@ -667,13 +667,6 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     (sum, item) => sum + (item.section?.status === "ok" && typeof item.section.count === "number" ? item.section.count : 0),
     0,
   );
-  const keyword = studentKeyword.trim().toLowerCase();
-  const filteredStudents = keyword
-    ? students.filter((s) =>
-        [s.name, s.student_number, s.research_id].some((value) => (value ?? "").toLowerCase().includes(keyword)),
-      )
-    : students;
-
   return (
     <section className="reports-panel" aria-label="三级报告">
       <div className="cockpit-tabbar">
@@ -747,7 +740,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
               type="search"
               placeholder="按姓名 / 学号 / 研究编号搜索"
               value={studentKeyword}
-              onChange={(e) => setStudentKeyword(e.target.value)}
+              onChange={(e) => { const query = e.target.value; setStudentKeyword(query); void perform(() => fetchStudents(studentMajor, query)); }}
             />
           </label>
           <label>
@@ -790,7 +783,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             学生研究编号
             <select aria-label="学生研究编号" name="student_id" required defaultValue="">
               <option value="">请选择已读取的授权学生</option>
-              {filteredStudents.map((s) => (
+              {students.map((s) => (
                 <option key={s.id} value={s.id}>
                   {[s.name, s.student_number].filter(Boolean).join(" · ") || s.research_id}
                 </option>
@@ -798,7 +791,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             </select>
           </label>
           <div className="action-row">
-            <button disabled={!filteredStudents.length}>查看学生报告</button>
+            <button disabled={!students.length}>查看学生报告</button>
           </div>
         </form>
         {studentReport && (

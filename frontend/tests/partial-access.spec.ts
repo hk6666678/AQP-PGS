@@ -13,7 +13,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await p.getByLabel("用户名",{exact:true}).fill(username);
     await p.getByLabel("密码",{exact:true}).fill(password);
     await p.getByRole("button",{name:"登录平台"}).click();
-    await expect(p.getByRole("heading",{name:"拔尖人才模拟评价"})).toBeVisible();
+    await expect(p.getByRole("heading",{name:"拔尖人才评价"})).toBeVisible();
   }
   await login(page,"synthetic-admin");
   const me = await (await page.request.get("/api/me")).json();
@@ -113,7 +113,7 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
       await expect(p.locator(".mentor-fact-summary")).toHaveCount(0);
     }
     const dashboard=p.waitForResponse("**/api/evaluation-snapshots/dashboard");
-    await click("拔尖人才模拟评价");
+    await click("拔尖人才评价");
     expect((await dashboard).ok()).toBeTruthy();
     await p.getByLabel("学生研究编号",{exact:true}).selectOption(String(student.id));
     await click("保存新评分快照");

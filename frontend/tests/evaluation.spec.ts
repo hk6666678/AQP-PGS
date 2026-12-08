@@ -4,13 +4,13 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
   await page
     .getByLabel("密码", { exact: true })
     .fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await expect(
-    page.getByRole("heading", { name: "拔尖人才模拟评价" }),
+    page.getByRole("heading", { name: "拔尖人才评价" }),
   ).toBeVisible();
   const session = await (await page.request.get("/api/me")).json();
   expect(
@@ -64,6 +64,7 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
       })
     ).status(),
   ).toBe(200);
+  await page.getByText("后台台账与系统管理", { exact: true }).click();
   await page.getByRole("button", { name: "基础导入与学生档案" }).click();
   const template = await page.request.get("/api/templates/basic?sample=true");
   expect(template.status()).toBe(200);
@@ -233,7 +234,7 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
     evaluationRules.getByRole("cell", { name: "模拟已启用", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "拔尖人才模拟评价", exact: true })
+    .getByRole("button", { name: "拔尖人才评价", exact: true })
     .click();
   await expect(
     page.getByLabel("学生研究编号", { exact: true }),
@@ -291,7 +292,7 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
     ["PAT-EVAL-0002", "合成评分专利二", ...participant, "发明", "2026-02-01"],
   );
   await page
-    .getByRole("button", { name: "拔尖人才模拟评价", exact: true })
+    .getByRole("button", { name: "拔尖人才评价", exact: true })
     .click();
   await page.getByText("查看或更换评分规则", { exact: true }).click();
   // 串行共享库中规则编号不写死，按本用例唯一的规则名定位行后勾选。

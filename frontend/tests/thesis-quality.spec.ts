@@ -11,7 +11,7 @@ test("thesis workbench names the thesis owner, splits scored and reference roles
   await page.getByLabel("用户名", { exact: true }).fill("synthetic-admin");
   await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
-  await expect(page.getByRole("heading", { name: "拔尖人才模拟评价", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "拔尖人才评价", exact: true })).toBeVisible();
   const session = await (await page.request.get("/api/me")).json();
   const headers = { "X-CSRF-Token": session.csrf_token };
   const original = (await (await page.request.get(`/api/users/${session.user.id}/grants`)).json())
@@ -120,7 +120,7 @@ test("thesis workbench names the thesis owner, splits scored and reference roles
 
     // One click opens that student's portrait on the evaluation page.
     await page.getByRole("button", { name: "查看该生「学生个人画像」：论文评阅合成学生" }).click();
-    await expect(page.getByRole("heading", { name: "拔尖人才模拟评价", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "拔尖人才评价", exact: true })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "学生研究编号", exact: true })).toHaveValue(
       String(student.id),
     );

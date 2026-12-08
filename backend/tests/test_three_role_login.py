@@ -134,6 +134,7 @@ def seed_student_records(db_path: Path, student_a: int) -> None:
                         "participants": [
                             {
                                 "student_number": STUDENT_A_NUMBER,
+                                "name": "甲同学", "college": COLLEGE, "major": MAJOR,
                                 "role": "第一作者",
                                 "status": "已核定",
                             }
@@ -164,7 +165,7 @@ def seed_student_records(db_path: Path, student_a: int) -> None:
                 "论文结构完整，建议补充实验分析",
                 json.dumps(
                     {
-                        "criteria": [
+                        "items": [
                             {"name": "研究方法与论证", "suggestion": "补充对照实验"}
                         ],
                         "reviewer_id": 999,
@@ -172,6 +173,11 @@ def seed_student_records(db_path: Path, student_a: int) -> None:
                     ensure_ascii=False,
                 ),
             ),
+        )
+        db.execute(
+            "INSERT INTO stage_evaluation_publications(student_id,cycle,version,mode,caliber,rule_version,published_by,snapshot) "
+            "VALUES (?,'2024',1,'formal','正式','v1','test',json_object('thesis_review_id',last_insert_rowid()))",
+            (student_a,),
         )
         db.execute(
             "INSERT INTO stage_simulation_students(student_id,cycle,stage,progress_score,thesis_score) VALUES (?,'2024–2025','培养中期',80,NULL)",
@@ -238,6 +244,8 @@ def change_password(
 def test_student_login_with_number_and_forced_password_change(
     client: TestClient,
 ) -> None:
+    other = TestClient(client.app)
+    login(other, STUDENT_A_NUMBER, "100001")
     user, headers = login(client, STUDENT_A_NUMBER, "100001")
     assert user["roles"] == ["student"]
     assert user["must_change_password"] is True
@@ -248,6 +256,7 @@ def test_student_login_with_number_and_forced_password_change(
     assert change_password(client, headers, "100001", "100001") == 422
     assert change_password(client, headers, "100001", "Synthetic-pass-2026!") == 200
 
+    assert other.get("/api/me").status_code == 401
     assert client.get("/api/student/me/portal").status_code == 200
     assert client.get("/api/me").json()["user"]["must_change_password"] is False
 
@@ -276,12 +285,12 @@ def test_student_portal_is_self_only_and_hides_internal_labels(
     assert body["student"]["student_number"] == STUDENT_A_NUMBER
     assert body["courses"]["count"] == 1
     assert body["milestones"]["topic"][0]["overdue"] is True
-    assert body["milestone_alerts"]
+    assert not body["milestone_alerts"]
     assert body["research_outputs"]["research_papers"][0]["title"] == "示例论文题目"
     papers = body["thesis"]["papers"]
     assert papers[0]["blind_reviews"][0]["comment"] == "盲审修改建议样例：请补充消融实验"
     assert (
-        papers[0]["thesis_review"]["result"]["criteria"][0]["suggestion"]
+        papers[0]["thesis_review"]["result"]["items"][0]["suggestion"]
         == "补充对照实验"
     )
     assert body["suggestions"]
@@ -305,7 +314,7 @@ def test_mentor_scope_follows_group_relations(
 
     with connection(tmp_path / DATABASE_NAME) as db:
         db.execute("UPDATE mentor_group_relations SET end_date='2024-10-01'")
-    assert client.get("/api/students").json()["items"] == []
+    assert client.get("/api/students").status_code == 403
 
 
 def test_admin_login_stays_full_scope(client: TestClient) -> None:
@@ -328,3 +337,134 @@ def test_admin_login_stays_full_scope(client: TestClient) -> None:
     assert assigned.status_code == 200
     listing = client.get("/api/students").json()
     assert {item.get("name") for item in listing["items"]} == {"甲同学", "乙同学"}
+
+
+def test_feedback_scope_and_password_reset(client: TestClient, tmp_path: Path) -> None:
+    user, sh = login(client, STUDENT_A_NUMBER, "100001")
+    assert change_password(client, sh, "100001", "Synthetic-pass-2026!") == 200
+    endpoint = f"/api/users/{user['id']}/reset-password"
+    created = client.post("/api/student/me/feedback", headers=sh, json={"message": "课程记录需核实"})
+    assert created.status_code == 200
+    item = created.json()["id"]
+    assert client.get("/api/feedback").status_code == 403
+    staff = TestClient(client.app)
+    _, mh = login(staff, MENTOR_NUMBER, "024001")
+    assert change_password(staff, mh, "024001", "Synthetic-pass-2026!") == 200
+    assert staff.get("/api/feedback").json()[0]["id"] == item
+    assert staff.post(endpoint, headers=mh, json={}).status_code == 403
+    assert staff.patch(f"/api/feedback/{item}", headers=mh, json={"reply": "已核实"}).status_code == 200
+    assert client.get("/api/student/me/portal").json()["feedback"][0]["reply"] == "已核实"
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute("UPDATE mentor_group_relations SET start_date='2999-01-01'")
+        db.execute("UPDATE course_records SET active=0")
+    assert client.get("/api/student/me/portal").json()["courses"]["count"] == 0
+    assert staff.get("/api/feedback").json() == []
+    assert staff.get("/api/triclass/export.xlsx").status_code == 403
+    assert staff.patch(f"/api/feedback/{item}", headers=mh, json={"reply": "修改"}).status_code == 404
+    _, ah = login(staff, "trial-admin", "Synthetic-password-123!")
+    for _ in range(10):
+        assert client.post("/api/login", json={"username": STUDENT_A_NUMBER, "password": "wrong"}).status_code == 401
+    assert client.post("/api/login", json={"username": STUDENT_A_NUMBER, "password": "wrong"}).status_code == 429
+    assert staff.post(endpoint, headers=ah, json={}).status_code == 200
+    assert client.get("/api/me").status_code == 401
+    assert login(client, STUDENT_A_NUMBER, "100001")[0]["must_change_password"]
+    assert staff.post(endpoint, headers=ah, json={"password": "Custom-reset-2026!"}).status_code == 200
+    assert client.get("/api/me").status_code == 401
+    assert login(client, STUDENT_A_NUMBER, "Custom-reset-2026!")[0]["must_change_password"]
+
+
+def test_mentor_model_scope_and_role_removal(client: TestClient, tmp_path: Path) -> None:
+    mentor, headers = login(client, MENTOR_NUMBER, "024001")
+    assert change_password(client, headers, "024001", "Synthetic-pass-2026!") == 200
+    with connection(tmp_path / DATABASE_NAME) as db:
+        student = db.execute("SELECT id FROM students WHERE student_number=?", (STUDENT_A_NUMBER,)).fetchone()[0]
+        db.execute("UPDATE mentor_group_relations SET student_id=(SELECT id FROM students WHERE student_number=?)", (STUDENT_B_NUMBER,))
+    assert client.post(f"/api/triclass/llm-classify/{student}", headers=headers, json={}).status_code in (403, 404)
+    assert client.get("/api/access/grants").json()
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute("UPDATE users SET roles=? WHERE id=?", (json.dumps(["college_analyst"]), mentor["id"]))
+    assert client.get("/api/access/grants").json() == []
+    assert client.get("/api/students").status_code == 403
+
+
+def test_unpublished_and_shared_paper_visibility(client: TestClient, tmp_path: Path) -> None:
+    user, headers = login(client, STUDENT_A_NUMBER, "100001")
+    assert change_password(client, headers, "100001", "Synthetic-pass-2026!") == 200
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute("UPDATE stage_evaluation_publications SET is_current=0")
+        db.execute("UPDATE research_outputs SET payload=json_set(payload,'$.participants[0].name','其他姓名')")
+    portal = client.get("/api/student/me/portal").json()
+    assert portal["thesis"]["papers"][0]["thesis_review"] is None
+    assert portal["research_outputs"]["research_papers"] == []
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute("UPDATE paper_versions SET covered_student_ids=(SELECT json_group_array(id) FROM students)")
+    assert not client.get("/api/student/me/portal").json()["thesis"]["papers"]
+    with connection(tmp_path / DATABASE_NAME) as db:
+        db.execute("UPDATE users SET roles=? WHERE id=?", (json.dumps(["college_analyst"]), user["id"]))
+    assert client.get("/api/student/me/portal").status_code == 403
+
+
+def test_student_number_correction_preserves_login(client: TestClient, tmp_path: Path) -> None:
+    with connection(tmp_path / DATABASE_NAME) as db:
+        student = db.execute("SELECT id FROM students WHERE student_number=?", (STUDENT_B_NUMBER,)).fetchone()[0]
+        user = db.execute("SELECT id,password_hash FROM users WHERE student_id=?", (student,)).fetchone()
+        batch = db.execute("SELECT id FROM import_batches LIMIT 1").fetchone()[0]
+        db.execute("INSERT INTO import_rows(batch_id,sheet,row_number,raw_json,normalized_json,state,student_id) VALUES (?,'Sheet1',2,'{}','{}','imported',?)", (batch, student))
+        db.execute("UPDATE users SET school_view=1,school_full=1 WHERE username='trial-admin'")
+    _, headers = login(client, "trial-admin", "Synthetic-password-123!")
+    url = f"/api/records/basic/{student}"
+    preview = client.post(url + "/preview", headers=headers, json={
+        "expected_version": 1, "identity_confirmed": True, "reason": "更正录入错误", "data": {"学号": "2024999999"},
+    })
+    assert preview.status_code == 200, preview.text
+    confirm = client.post(url + "/confirm", headers=headers, json={
+        "expected_version": 1, "proposal_id": preview.json()["proposal_id"],
+    })
+    assert confirm.status_code == 200, confirm.text
+    with connection(tmp_path / DATABASE_NAME) as db:
+        renamed = db.execute("SELECT id,password_hash FROM users WHERE student_id=?", (student,)).fetchone()
+        assert tuple(renamed) == tuple(user)
+    assert login(client, "2024999999", "100002")[0]["id"] == user["id"]
+
+
+def test_legacy_mentor_grants_keep_audited_manual_grants(client: TestClient, tmp_path: Path) -> None:
+    from aqp.store import audit
+
+    with connection(tmp_path / DATABASE_NAME) as db:
+        mentor = db.execute("SELECT id FROM users WHERE username=?", (MENTOR_NUMBER,)).fetchone()[0]
+        db.execute("INSERT INTO grants SELECT * FROM effective_grants WHERE user_id=?", (mentor,))
+        assert db.execute("SELECT COUNT(*) FROM grants WHERE user_id=?", (mentor,)).fetchone()[0] == 65
+        audit(db, 1, "grants.replace", str(mentor), details={"after": [
+            {"category": "basic", "operation": "view", "college": COLLEGE, "major": MAJOR}
+        ]})
+        migration = Path(__file__).parents[1] / "aqp/migrations/285_mentor_access_and_feedback.sql"
+        db.execute(migration.read_text(encoding="utf-8").split(";")[0])
+        remaining = db.execute("SELECT category,operation FROM grants WHERE user_id=?", (mentor,)).fetchall()
+        assert [tuple(row) for row in remaining] == [("basic", "view")]
+
+
+def test_concurrent_startup_and_invalid_identifier(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from aqp.store import migrate
+
+    database = tmp_path / "startup.sqlite3"
+    migrate(database)
+    seed_people(database)
+    with connection(database) as db:
+        db.execute("UPDATE students SET student_number='bad number' WHERE student_number=?", (STUDENT_B_NUMBER,))
+    start = Barrier(2)
+
+    def startup():
+        start.wait(timeout=10)
+        return create_app(database)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = [workers.submit(startup) for _ in range(2)]
+        apps = [future.result(timeout=20) for future in futures]
+    with connection(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM users WHERE student_id IS NOT NULL").fetchone()[0] == 1
+    browser = TestClient(apps[0])
+    assert login(browser, STUDENT_A_NUMBER, "100001")[0]["must_change_password"]
+    response = browser.post("/api/login", json={"username": "bad number", "password": "unused"})
+    assert response.status_code == 422

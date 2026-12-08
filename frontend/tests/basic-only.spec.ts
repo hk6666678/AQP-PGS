@@ -64,7 +64,7 @@ test("only a basic archive exists across six modules", async ({ page }) => {
   await expect(page.getByRole("heading",{name:"全部授权关系的指导情况"})).toBeVisible();
   await expect(page.locator(".mentor-fact-summary")).toContainText(/去重学生数：0.*有效指导关系：0/s);
 
-  await nav("拔尖人才模拟评价");
+  await nav("拔尖人才评价");
   await page.getByLabel("学生研究编号",{exact:true}).selectOption({index:1});
   await nav("保存新评分快照");
   const score=page.locator("#evaluation-evidence");

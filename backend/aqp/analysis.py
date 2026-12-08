@@ -71,7 +71,7 @@ def major_options(
     if school_operation_allowed(db, actor, op):
         return None
     rows = db.execute(
-        "SELECT major FROM grants WHERE user_id=? AND category=? AND operation=? AND college=?",
+        "SELECT major FROM effective_grants WHERE user_id=? AND category=? AND operation=? AND college=?",
         (actor, scope.category, op, scope.college),
     ).fetchall()
     return (

@@ -56,11 +56,11 @@ class GrantUpdate(BaseModel):
     grants: list[Grant] = Field(max_length=200)
 
 
-def grants_for(db: sqlite3.Connection, user_id: int) -> list[dict[str, str]]:
+def grants_for(db: sqlite3.Connection, user_id: int, *, manual: bool = False) -> list[dict[str, str]]:
     return [
         dict(row)
         for row in db.execute(
-            "SELECT category,operation,college,major FROM grants WHERE user_id=? ORDER BY category,operation,college,major",
+            f"SELECT category,operation,college,major FROM {'grants' if manual else 'effective_grants'} WHERE user_id=? ORDER BY category,operation,college,major",
             (user_id,),
         )
     ]
@@ -88,13 +88,17 @@ def _student_allowed(db: sqlite3.Connection, user_id: int, student_id: int | Non
         return student_id is not None and user["student_id"] == student_id
     if "mentor" not in roles:
         return True
+    return mentor_student_allowed(db, user, student_id)
+
+
+def mentor_student_allowed(db: sqlite3.Connection, user: sqlite3.Row, student_id: int | None) -> bool:
     if student_id is None:
         return False
     bound = (
         db.execute(
             "SELECT 1 FROM user_student_bindings b JOIN students s ON s.id=b.student_id "
             "WHERE b.user_id=? AND b.student_id=? AND s.active=1",
-            (user_id, student_id),
+            (user["id"], student_id),
         ).fetchone()
         is not None
     )
@@ -105,7 +109,7 @@ def _student_allowed(db: sqlite3.Connection, user_id: int, student_id: int | Non
         and db.execute(
             "SELECT 1 FROM mentor_group_relations r JOIN students s ON s.id=r.student_id "
             "WHERE r.mentor_id=? AND r.student_id=? AND s.active=1 "
-            "AND (r.end_date IS NULL OR r.end_date>=date('now'))",
+            "AND r.start_date<=date('now','localtime') AND (r.end_date IS NULL OR r.end_date>=date('now','localtime'))",
             (user["mentor_id"], student_id),
         ).fetchone()
         is not None
@@ -139,7 +143,7 @@ def has_category_grant(db: sqlite3.Connection, user_id: int, category: str, oper
 
 def _has_category_grant(db: sqlite3.Connection, user_id: int, category: str, operation: str) -> bool:
     return school_operation_allowed(db, user_id, operation) or db.execute(
-        "SELECT 1 FROM grants WHERE user_id=? AND category=? AND operation=? LIMIT 1",
+        "SELECT 1 FROM effective_grants WHERE user_id=? AND category=? AND operation=? LIMIT 1",
         (user_id, category, operation),
     ).fetchone() is not None
 
@@ -167,7 +171,7 @@ def _allowed(
         return True
     return (
         db.execute(
-            "SELECT 1 FROM grants WHERE user_id=? AND category=? AND operation=? AND college=? AND (major=? OR major='')",
+            "SELECT 1 FROM effective_grants WHERE user_id=? AND category=? AND operation=? AND college=? AND (major=? OR major='')",
             (user_id, category, operation, college, major),
         ).fetchone()
         is not None
@@ -195,7 +199,7 @@ def register_authorization(
             ).fetchone()
             if target is None:
                 raise HTTPException(404, "账号不存在")
-            return {"version": target["version"], "grants": grants_for(db, user_id)}
+            return {"version": target["version"], "grants": grants_for(db, user_id, manual=True)}
 
     @app.put("/api/users/{user_id}/grants")
     def replace_grants(
@@ -222,7 +226,7 @@ def register_authorization(
                 raise HTTPException(404, "账号不存在")
             if target["version"] != body.expected_version:
                 raise HTTPException(409, "授权已变化，请重新加载后修改")
-            before = grants_for(db, user_id)
+            before = grants_for(db, user_id, manual=True)
             db.execute("DELETE FROM grants WHERE user_id=?", (user_id,))
             for grant in body.grants:
                 db.execute(
@@ -236,7 +240,7 @@ def register_authorization(
                     ),
                 )
             db.execute("UPDATE users SET version=version+1 WHERE id=?", (user_id,))
-            after = grants_for(db, user_id)
+            after = grants_for(db, user_id, manual=True)
             audit(
                 db,
                 actor["id"],

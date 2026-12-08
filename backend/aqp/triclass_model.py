@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.candidate_warning import _course_mean_score
 from aqp.eval_params import thresholds
 from aqp.exports import table_excel_report
@@ -46,7 +47,7 @@ class LlmClassifyRequest(BaseModel):
     custom_prompt: str = Field(default="", max_length=1200)
 
 
-def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any]]:
+def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False) -> list[dict[str, Any]]:
     top_thr, warn_thr = thresholds(db)
     students = db.execute(
         "SELECT id, student_number, name, college, major, level FROM students ORDER BY id"
@@ -54,6 +55,10 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int) -> list[dict[str, Any
     rows: list[dict[str, Any]] = []
     for s in students:
         sid = int(s["id"])
+        if not student_allowed(db, actor_id, sid):
+            continue
+        if exporting and not allowed(db, actor_id, "talent_evaluation", "export", s["college"], s["major"]):
+            continue
         try:
             p = stage_portrait(db, actor_id, sid)
         except PermissionError:
@@ -417,7 +422,9 @@ def register_triclass_model(
     ) -> Response:
         with connection(path) as db:
             actor, _ = current(db, request)
-            cohort = _extract_cohort(db, actor["id"])
+            if not has_category_grant(db, actor["id"], "talent_evaluation", "export"):
+                raise HTTPException(403, "缺少人才评价导出权限")
+            cohort = _extract_cohort(db, actor["id"], exporting=True)
             llm_rows = {
                 int(r["student_id"]): dict(r)
                 for r in db.execute("SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results")

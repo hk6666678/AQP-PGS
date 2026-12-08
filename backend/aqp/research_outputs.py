@@ -46,6 +46,10 @@ def current_participant(
     return memo(db, key, lambda: _current_participant(db, actor, category, operation, participant))
 
 
+def participant_identity_matches(student: sqlite3.Row, participant: dict[str, Any]) -> bool:
+    return all(student[key] == participant.get(key) for key in ("college", "major", "name"))
+
+
 def _current_participant(
     db: sqlite3.Connection,
     actor: int,
@@ -68,9 +72,7 @@ def _current_participant(
             and allowed(
                 db, actor, category, operation, student["college"], student["major"]
             )
-            and all(
-                student[key] == participant[key] for key in ["college", "major", "name"]
-            )
+            and participant_identity_matches(student, participant)
         )
     return permitted, student
 

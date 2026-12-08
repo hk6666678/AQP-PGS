@@ -10,12 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from aqp.accounts import DUMMY_HASH, PASSWORDS, public_user, validate_password
+from aqp.accounts import USERNAME_PATTERN, DUMMY_HASH, PASSWORDS, public_user, validate_password
 from aqp.store import audit, connection, database_path, migrate
 
 
 class Login(BaseModel):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=3, max_length=64, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -34,6 +34,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     from aqp.account_sync import sync_person_accounts
 
     with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
         sync_person_accounts(db)
     app = FastAPI(title="AQP-PGS", docs_url=None, redoc_url=None)
     app.add_middleware(
@@ -102,7 +103,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 body.password, user["password_hash"] if user else DUMMY_HASH
             )
             if not user or not valid or not user["active"]:
-                db.execute("INSERT INTO login_attempts VALUES (?,?)", (address, now))
+                db.execute("INSERT INTO login_attempts(address,created_at,username) VALUES (?,?,?)", (address, now, body.username.lower()))
                 audit(db, None, "login", body.username, "denied")
                 db.commit()
                 raise HTTPException(401, "用户名或密码错误，或账号已停用")
@@ -151,6 +152,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 "UPDATE users SET password_hash=?,must_change_password=0,version=version+1 WHERE id=?",
                 (PASSWORDS.hash(body.new_password), user["id"]),
             )
+            db.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
+                       (user["id"], token_hash(request.cookies["aqp_session"])))
             audit(db, user["id"], "password.change", str(user["id"]))
             return {"must_change_password": False}
 

@@ -1,9 +1,17 @@
 import json
+import re
 import sqlite3
 import time
 
 from fastapi import HTTPException
 from pwdlib import PasswordHash
+
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]{3,64}$"
+
+
+def valid_username(value: str) -> bool:
+    return re.fullmatch(USERNAME_PATTERN, value) is not None
+
 
 PASSWORDS = PasswordHash.recommended()
 ROLES = {
@@ -69,7 +77,7 @@ def public_user(
         "business_permissions": [
             dict(grant)
             for grant in db.execute(
-                "SELECT category,operation,college,major FROM grants WHERE user_id=?",
+                "SELECT category,operation,college,major FROM effective_grants WHERE user_id=?",
                 (row["id"],),
             )
         ]

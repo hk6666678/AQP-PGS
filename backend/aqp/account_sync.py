@@ -7,13 +7,10 @@
 import json
 import sqlite3
 import time
-from typing import Any, get_args
+from typing import Any
 
-from aqp.accounts import PASSWORDS
-from aqp.authorization import Category
+from aqp.accounts import PASSWORDS, valid_username
 from aqp.store import audit
-
-MENTOR_AUTO_OPERATIONS = ("view", "analyze", "identity", "review", "export")
 
 
 def initial_password(identifier: str) -> str:
@@ -28,7 +25,7 @@ def _create_account(
     person_id: int,
     roles: set[str],
 ) -> int | None:
-    if db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+    if not valid_username(username) or db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
         return None
     cursor = db.execute(
         "INSERT INTO users(username,password_hash,roles,active,created_at,"
@@ -43,31 +40,6 @@ def _create_account(
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
-
-
-def sync_mentor_grants(db: sqlite3.Connection, user_id: int, mentor_id: int) -> None:
-    """导师账号自动获得名下学生所在学院/专业的查看、分析、身份、复核与导出授权。"""
-    combos = db.execute(
-        "SELECT DISTINCT s.college, s.major FROM mentor_group_relations r "
-        "JOIN students s ON s.id=r.student_id "
-        "WHERE r.mentor_id=? AND s.active=1 "
-        "AND (r.end_date IS NULL OR r.end_date>=date('now'))",
-        (mentor_id,),
-    ).fetchall()
-    for combo in combos:
-        for category in get_args(Category):
-            for operation in MENTOR_AUTO_OPERATIONS:
-                db.execute(
-                    "INSERT OR IGNORE INTO grants(user_id,category,operation,college,major) "
-                    "VALUES (?,?,?,?,?)",
-                    (
-                        user_id,
-                        category,
-                        operation,
-                        combo["college"],
-                        combo["major"],
-                    ),
-                )
 
 
 def sync_person_accounts(
@@ -133,7 +105,6 @@ def sync_person_accounts(
             db.execute(
                 "UPDATE mentor_directory SET user_id=? WHERE id=?", (user_id, row["id"])
             )
-        sync_mentor_grants(db, user_id, row["id"])
     if students_created or mentors_created or conflicts:
         audit(
             db,

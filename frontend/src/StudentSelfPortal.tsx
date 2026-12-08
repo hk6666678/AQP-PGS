@@ -26,13 +26,14 @@ type PortalThesisReview = {
   status: string;
   overall_score: number | null;
   summary: string;
-  result: { criteria?: { name?: string; suggestion?: string }[] } | null;
+  result: { items?: { name?: string; comment?: string; score?: number; suggestion?: string }[] } | null;
 };
 type PortalPaper = {
   version: number;
   title: string;
   status: string;
   blind_reviews: PortalBlindReview[];
+  defenses: PortalBlindReview[];
   thesis_review: PortalThesisReview | null;
 };
 type Portal = {
@@ -249,10 +250,10 @@ export function StudentSelfPortal() {
         {portal.thesis.papers.map((paper) => (
           <div key={paper.version}>
             <p className="evaluation-subtitle">第 {paper.version} 版 · {paper.title}（{paper.status}）</p>
-            {paper.blind_reviews.map((review, index) => (
+            {[...paper.blind_reviews, ...paper.defenses].map((review, index) => (
               <div key={`${review.batch}-${index}`}>
                 <p>
-                  <strong>盲审意见（{review.batch}）：</strong>
+                  <strong>{review.category === "defenses" ? "答辩意见" : "盲审意见"}（{review.batch}）：</strong>
                   {review.comment}
                 </p>
               </div>
@@ -263,10 +264,10 @@ export function StudentSelfPortal() {
                   <strong>评阅小结：</strong>
                   {paper.thesis_review.summary}
                 </p>
-                {(paper.thesis_review.result?.criteria ?? []).map((criterion, index) => (
+                {(paper.thesis_review.result?.items ?? []).map((criterion, index) => (
                   <p key={`${criterion.name}-${index}`} className="muted">
                     {criterion.name ? `${criterion.name}：` : ""}
-                    {criterion.suggestion ?? ""}
+                    {criterion.score != null && `${criterion.score} 分 · `}{criterion.comment ?? criterion.suggestion}
                   </p>
                 ))}
               </>

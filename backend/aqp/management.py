@@ -7,7 +7,7 @@ from typing import Literal, get_args
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from aqp.accounts import PASSWORDS, ROLES, create_user, public_user, require_admin
+from aqp.accounts import USERNAME_PATTERN, PASSWORDS, ROLES, create_user, public_user, require_admin
 from aqp.authorization import Category, Operation, grants_for
 from aqp.store import audit, connection
 
@@ -72,9 +72,13 @@ def apply_preset(
 
 
 class UserCreate(AccountRoles):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=3, max_length=64, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=12, max_length=128)
     request_id: str = Field(min_length=16, max_length=64)
+
+
+class PasswordReset(BaseModel):
+    password: str | None = Field(default=None, min_length=12, max_length=128)
 
 
 class UserUpdate(AccountRoles):
@@ -114,6 +118,33 @@ def register_management(
             "INSERT INTO account_mutations VALUES (?,?,?,?)",
             (actor, request_id, PASSWORDS.hash(fingerprint), json.dumps(result)),
         )
+
+    @app.post("/api/users/{user_id}/reset-password")
+    def reset_password(user_id: int, body: PasswordReset, request: Request) -> dict[str, bool]:
+        from aqp.account_sync import initial_password
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            require_admin(actor)
+            target = db.execute(
+                "SELECT u.username,s.student_number,m.mentor_number FROM users u "
+                "LEFT JOIN students s ON s.id=u.student_id LEFT JOIN mentor_directory m ON m.id=u.mentor_id "
+                "WHERE u.id=?", (user_id,)
+            ).fetchone()
+            if target is None:
+                raise HTTPException(404, "账号不存在")
+            password = body.password
+            if password is None:
+                identifier = target["student_number"] or target["mentor_number"]
+                if not identifier:
+                    raise HTTPException(422, "该账号没有学号或工号，请指定新密码")
+                password = initial_password(identifier)
+            db.execute("UPDATE users SET password_hash=?,must_change_password=1,version=version+1 WHERE id=?",
+                       (PASSWORDS.hash(password), user_id))
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM login_attempts WHERE username=?", (target["username"].lower(),))
+            audit(db, actor["id"], "password.reset", str(user_id))
+            return {"must_change_password": True}
 
     @app.get("/api/users")
     def users(request: Request) -> list[dict[str, object]]:
