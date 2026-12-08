@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from aqp.account_sync import sync_person_accounts
 from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.exports import table_excel_report
 from aqp.import_headers import STUDENT_COLUMNS, map_headers
@@ -436,6 +437,7 @@ def register_mentor_groups(
             "INSERT INTO mentor_group_history(relation_id,version,payload,actor_id,reason) VALUES (?,?,?,?,?)",
             (relation_id, version, json.dumps(data), actor, body.reason),
         )
+        sync_person_accounts(db, actor)
         audit(
             db,
             actor,
@@ -825,6 +827,7 @@ def register_mentor_groups(
             db.execute(
                 "UPDATE mentor_group_imports SET confirmed=1 WHERE id=?", (preview_id,)
             )
+            sync_person_accounts(db, actor["id"])
             audit(
                 db,
                 actor["id"],

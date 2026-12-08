@@ -99,21 +99,11 @@ type CollegeReport = {
   basis: string;
 };
 
-type FeaturedStudent = {
-  id: number;
-  name: string;
-  tier: "top" | "normal" | "warning" | "pending";
-  total: number | null;
-  warning: boolean;
-};
-
 type StageBrief = {
   total: number | null;
   stage: string;
   warning_triggered?: boolean;
 };
-
-const TIER_ORDER: FeaturedStudent["tier"][] = ["top", "normal", "warning", "pending"];
 
 const OUTPUT_CATEGORY_META: {
   key: "research_papers" | "patents" | "awards" | "conferences";
@@ -529,8 +519,6 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   const [activeTab, setActiveTab] = useState<"student" | "group" | "college">("student");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [featured, setFeatured] = useState<FeaturedStudent[]>([]);
-  const [activeStudentId, setActiveStudentId] = useState<number | null>(null);
   const [stageBrief, setStageBrief] = useState<StageBrief | null>(null);
   const [studentReport, setStudentReport] = useState<StudentReport>();
   const [groupReport, setGroupReport] = useState<GroupReport>();
@@ -539,6 +527,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   const studentRequest = useRef(0);
   const reportRequest = useRef(0);
   const [studentMajor, setStudentMajor] = useState("");
+  const [studentKeyword, setStudentKeyword] = useState("");
   const [majorFilters, setMajorFilters] = useState<{ majors: string[]; levels: string[] }>({ majors: [], levels: [] });
   const [mentors, setMentors] = useState<DirectoryRow[]>([]);
   const [groups, setGroups] = useState<DirectoryRow[]>([]);
@@ -602,7 +591,6 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
   );
   async function loadStudentById(id: number) {
     const requestId = ++reportRequest.current;
-    setActiveStudentId(id);
     setStageBrief(null);
     const [reportRes, stageRes] = await Promise.all([
       get(`/api/reports/students/${id}`),
@@ -643,38 +631,6 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     void perform(() => fetchStudents(""));
     void (async () => {
       try {
-        const profileRes = await fetch("/api/evaluation/institute-profile?scope=evaluated");
-        if (profileRes.ok) {
-          const profile = await profileRes.json();
-          const stages = (profile.stages ?? []) as {
-            tier_students?: { id: number; name: string; total: number | null; tier?: string; warning?: boolean }[];
-          }[];
-          const toTier = (label?: string, total?: number | null): FeaturedStudent["tier"] => {
-            if (total === null || total === undefined) return "pending";
-            if (label === "拔尖学生") return "top";
-            if (label === "预警学生") return "warning";
-            return "normal";
-          };
-          const flat = stages.flatMap((st) =>
-            (st.tier_students ?? []).map((item) => ({
-              id: item.id,
-              name: item.name,
-              tier: toTier(item.tier, item.total),
-              total: item.total,
-              warning: Boolean(item.warning),
-            })),
-          );
-          flat.sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || (b.total ?? -1) - (a.total ?? -1));
-          const deduped = flat.filter((item, idx) => flat.findIndex((x) => x.id === item.id) === idx);
-          setFeatured(deduped.slice(0, 12));
-          if (deduped.length > 0) {
-            void perform(() => loadStudentById(deduped[0].id));
-          }
-        }
-      } catch {
-        setError("重点学生报告列表加载失败，可稍后重试。");
-      }
-      try {
         const filters = await (
           await get("/api/students?include_filters=true&limit=1")
         ).json();
@@ -711,6 +667,12 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     (sum, item) => sum + (item.section?.status === "ok" && typeof item.section.count === "number" ? item.section.count : 0),
     0,
   );
+  const keyword = studentKeyword.trim().toLowerCase();
+  const filteredStudents = keyword
+    ? students.filter((s) =>
+        [s.name, s.student_number, s.research_id].some((value) => (value ?? "").toLowerCase().includes(keyword)),
+      )
+    : students;
 
   return (
     <section className="reports-panel" aria-label="三级报告">
@@ -760,7 +722,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         <div className="cockpit-card-head">
           <div>
             <h3>学生发展报告</h3>
-            <p className="evaluation-subtitle">点选下方重点学生即时生成个人发展与成果报告，或展开全量筛选切换其他授权学生。</p>
+            <p className="evaluation-subtitle">选择授权学生后生成个人发展与成果报告，可按专业筛选或按姓名、学号搜索。</p>
           </div>
           {studentReport && (
             <button className="secondary"
@@ -778,22 +740,16 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             </button>
           )}
         </div>
-        {featured.length > 0 && (
-          <div className="quick-sample-bar" aria-label="重点学生报告快捷切换">
-            <span className="quick-sample-label">重点学生：</span>
-            {featured.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`quick-sample-pill quick-sample-pill--${item.tier}${activeStudentId === item.id ? " is-active" : ""}`}
-                onClick={() => void perform(() => loadStudentById(item.id))}
-              >
-                {item.name} · {item.total ?? "待补"}{item.warning ? " ⚠" : ""}
-              </button>
-            ))}
-          </div>
-        )}
-        <details className="task-details"><summary>按专业或全部学生切换</summary>
+        <div className="evaluation-toolbar-row">
+          <label>
+            搜索学生
+            <input
+              type="search"
+              placeholder="按姓名 / 学号 / 研究编号搜索"
+              value={studentKeyword}
+              onChange={(e) => setStudentKeyword(e.target.value)}
+            />
+          </label>
           <label>
             学生列表专业筛选
             <select
@@ -819,32 +775,32 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
               )}
             </select>
           </label>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              const picked = Number(f.get("student_id"));
-              if (!picked) return;
-              setStudentReport(undefined);
-              void perform(() => loadStudentById(picked));
-            }}
-          >
-            <label>
-              学生研究编号
-              <select aria-label="学生研究编号" name="student_id" required defaultValue="">
-                <option value="">请选择已读取的授权学生</option>
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {[s.name, s.student_number].filter(Boolean).join(" · ") || s.research_id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="action-row">
-              <button disabled={!students.length}>查看学生报告</button>
-            </div>
-          </form>
-        </details>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            const picked = Number(f.get("student_id"));
+            if (!picked) return;
+            setStudentReport(undefined);
+            void perform(() => loadStudentById(picked));
+          }}
+        >
+          <label>
+            学生研究编号
+            <select aria-label="学生研究编号" name="student_id" required defaultValue="">
+              <option value="">请选择已读取的授权学生</option>
+              {filteredStudents.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {[s.name, s.student_number].filter(Boolean).join(" · ") || s.research_id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="action-row">
+            <button disabled={!filteredStudents.length}>查看学生报告</button>
+          </div>
+        </form>
         {studentReport && (
           <div className="report-body">
             <div className="cockpit-kpi-strip">

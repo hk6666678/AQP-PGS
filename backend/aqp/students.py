@@ -14,6 +14,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from openpyxl import Workbook, load_workbook
 
+from aqp.account_sync import sync_person_accounts
 from aqp.authorization import (
     allowed,
     compatible_scope,
@@ -386,6 +387,7 @@ def register_students(
             from aqp.courses import reconcile_courses
 
             reconcile_courses(db, actor["id"])
+            sync_person_accounts(db, actor["id"])
             db.execute("UPDATE import_batches SET confirmed=1 WHERE id=?", (batch_id,))
             audit(db, actor["id"], "import.confirm", str(batch_id))
             return batch_view(db, actor["id"], batch_id)

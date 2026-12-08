@@ -69,7 +69,9 @@ def grants_for(db: sqlite3.Connection, user_id: int) -> list[dict[str, str]]:
 def student_allowed(
     db: sqlite3.Connection, user_id: int, student_id: int | None
 ) -> bool:
-    """Intersect mentor accounts (including combined roles) with explicit bindings.
+    """Student accounts see only themselves; mentor accounts (including
+    combined roles) see students from active mentor_group_relations plus
+    explicit bindings.
 
     Other roles retain their existing grant boundary. Callers must separately
     check category/operation grants; this predicate never grants access itself.
@@ -78,17 +80,33 @@ def student_allowed(
 
 
 def _student_allowed(db: sqlite3.Connection, user_id: int, student_id: int | None) -> bool:
-    user = memo(db, ("user_roles_row", user_id), lambda: db.execute("SELECT roles FROM users WHERE id=?", (user_id,)).fetchone())
+    user = memo(db, ("user_roles_row", user_id), lambda: db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
     if user is None:
         return False
-    if "mentor" not in json.loads(user["roles"]):
+    roles = set(json.loads(user["roles"]))
+    if "student" in roles:
+        return student_id is not None and user["student_id"] == student_id
+    if "mentor" not in roles:
         return True
-    return (
-        student_id is not None
-        and db.execute(
+    if student_id is None:
+        return False
+    bound = (
+        db.execute(
             "SELECT 1 FROM user_student_bindings b JOIN students s ON s.id=b.student_id "
             "WHERE b.user_id=? AND b.student_id=? AND s.active=1",
             (user_id, student_id),
+        ).fetchone()
+        is not None
+    )
+    if bound:
+        return True
+    return (
+        user["mentor_id"] is not None
+        and db.execute(
+            "SELECT 1 FROM mentor_group_relations r JOIN students s ON s.id=r.student_id "
+            "WHERE r.mentor_id=? AND r.student_id=? AND s.active=1 "
+            "AND (r.end_date IS NULL OR r.end_date>=date('now'))",
+            (user["mentor_id"], student_id),
         ).fetchone()
         is not None
     )

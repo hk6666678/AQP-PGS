@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from openpyxl import load_workbook
 
+from aqp.account_sync import sync_person_accounts
 from aqp.accounts import require_admin
 from aqp.store import audit, connection
 
@@ -181,6 +182,7 @@ def register_import_wizard(
                 existing.add(sn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.students", "students", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
+            sync_person_accounts(db, actor["id"])
             db.commit()
         return {
             "total": len(rows),
@@ -228,6 +230,7 @@ def register_import_wizard(
                 existing.add(mn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.mentors", "mentors", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
+            sync_person_accounts(db, actor["id"])
             db.commit()
         return {
             "total": len(rows),

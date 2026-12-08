@@ -28,8 +28,10 @@ const JournalKnowledgePanel = lazy(() => import("./JournalKnowledgePanel").then(
 const TriclassModelPanel = lazy(() => import("./TriclassModelPanel").then((module) => ({ default: module.TriclassModelPanel })));
 const StudentProcessInsightsCard = lazy(() => import("./StudentProcessInsightsCard").then((module) => ({ default: module.StudentProcessInsightsCard })));
 const StudentPanel = lazy(() => import("./StudentPanel").then((module) => ({ default: module.StudentPanel })));
+const StudentSelfPortal = lazy(() => import("./StudentSelfPortal").then((module) => ({ default: module.StudentSelfPortal })));
 
 type Role =
+  | "student"
   | "mentor"
   | "platform_admin"
   | "college_data_admin"
@@ -42,6 +44,7 @@ type User = {
   roles: Role[];
   active: boolean;
   school_view?: boolean;
+  must_change_password?: boolean;
   version: number;
   business_permissions: string[];
   account_preset?: AccountPreset;
@@ -52,7 +55,15 @@ type User = {
 type Session = { user: User; csrf_token: string };
 const HOME_PAGE = "evaluation";
 const HOME_LABEL = "拔尖人才模拟评价";
+const STUDENT_HOME = { page: "student_portal", label: "我的培养档案" };
+const MENTOR_HOME = { page: "evaluation", label: "拔尖人才评价" };
+const MENTOR_TITLES: Record<string, string> = {
+  evaluation: "拔尖人才评价",
+  reports: "课题组与学生报告",
+  analysis: "单生过程监测与归因",
+};
 const roleNames: Record<Role, string> = {
+  student: "学生",
   platform_admin: "平台管理员",
   school_data_admin: "校级数据管理员",
   school_analyst: "校级分析人员",
@@ -61,6 +72,17 @@ const roleNames: Record<Role, string> = {
   college_analyst: "学院分析人员",
 };
 type AccountPreset = "ordinary" | "full";
+function isMentorNav(roles: Role[]): boolean {
+  return (
+    roles.includes("mentor") &&
+    !roles.some((role) => role !== "mentor" && role !== "student")
+  );
+}
+function homeFor(roles: Role[]): { page: string; label: string } {
+  if (roles.includes("student")) return STUDENT_HOME;
+  if (isMentorNav(roles)) return MENTOR_HOME;
+  return { page: HOME_PAGE, label: HOME_LABEL };
+}
 async function request<T>(
   url: string,
   method = "GET",
@@ -94,6 +116,93 @@ async function request<T>(
   return response.status === 204
     ? (undefined as T)
     : (response.json() as Promise<T>);
+}
+function ForcedPasswordChange({
+  csrf,
+  onDone,
+}: {
+  csrf: string;
+  onDone: () => void;
+}) {
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (newPassword !== confirm) {
+      setError("两次输入的新密码不一致");
+      return;
+    }
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      setError("新密码长度须为 12～128 个字符");
+      return;
+    }
+    setBusy(true);
+    try {
+      await request(
+        "/api/change-password",
+        "POST",
+        { old_password: oldPassword, new_password: newPassword },
+        csrf,
+      );
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <form onSubmit={submit}>
+        <label>
+          当前密码（初始密码）
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={oldPassword}
+            onChange={(e) => setOldPassword(e.target.value)}
+            required
+            maxLength={128}
+          />
+        </label>
+        <label>
+          新密码
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+            minLength={12}
+            maxLength={128}
+          />
+        </label>
+        <label>
+          确认新密码
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            required
+            minLength={12}
+            maxLength={128}
+          />
+        </label>
+        <button disabled={busy}>{busy ? "正在修改…" : "修改密码并进入平台"}</button>
+      </form>
+      <p className="muted small">新密码长度须为 12～128 个字符；修改后请妥善保管。</p>
+    </>
+  );
 }
 function App() {
   const [session, setSession] = useState<Session | null>(null),
@@ -133,7 +242,12 @@ function App() {
     };
     window.addEventListener("session-expired", expired);
     request<Session>("/api/me")
-      .then(setSession)
+      .then((restored) => {
+        setSession(restored);
+        const home = homeFor(restored.user.roles);
+        setPage(home.page);
+        setNavLabel(home.label);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
     return () => window.removeEventListener("session-expired", expired);
@@ -163,13 +277,13 @@ function App() {
   async function login(event: React.FormEvent) {
     event.preventDefault();
     await perform(async () => {
-      setSession(
-        await request<Session>("/api/login", "POST", { username, password }),
-      );
+      const signed = await request<Session>("/api/login", "POST", { username, password });
+      setSession(signed);
       setPassword("");
       setUsername("");
-      setPage(HOME_PAGE);
-      setNavLabel(HOME_LABEL);
+      const home = homeFor(signed.user.roles);
+      setPage(home.page);
+      setNavLabel(home.label);
     });
   }
   async function create(event: React.FormEvent) {
@@ -232,33 +346,36 @@ function App() {
       )}
     </>
   );
+  const intro = (
+    <section className="intro">
+      <div className="login-identity">
+        <img src="/tongji-emblem.png" width="56" height="56" alt="同济大学校标" />
+        <span>AQP-PGS</span>
+      </div>
+      <div className="login-story"><h1>
+        研究生培养
+        <br />
+        质量研究平台
+      </h1>
+      <p>从研究院总体画像，下钻至学生培养记录与评价依据。</p></div>
+      <div className="login-scene-footer">
+        <a className="login-photo-credit" href="https://gsu.tongji.edu.cn/info/1060/1241.htm" target="_blank" rel="noreferrer">同济大学图书馆 · 校园影像</a>
+      </div>
+    </section>
+  );
   if (loading) return <main className="loading">正在加载平台…</main>;
   if (!session)
     return (
       <main className="login-shell">
-        <section className="intro">
-          <div className="login-identity">
-            <img src="/tongji-emblem.png" width="56" height="56" alt="同济大学校标" />
-            <span>AQP-PGS</span>
-          </div>
-          <div className="login-story"><h1>
-            研究生培养
-            <br />
-            质量研究平台
-          </h1>
-          <p>从研究院总体画像，下钻至学生培养记录与评价依据。</p></div>
-          <div className="login-scene-footer">
-            <a className="login-photo-credit" href="https://gsu.tongji.edu.cn/info/1060/1241.htm" target="_blank" rel="noreferrer">同济大学图书馆 · 校园影像</a>
-          </div>
-        </section>
+        {intro}
         <section className="login-access"><div className="login-form">
           <h2>登录工作平台</h2>
-          <p className="muted">使用管理员为您创建的个人账号</p>
+          <p className="muted">学生使用学号、导师使用工号登录；平台管理账号使用管理员账号登录。</p>
           {alert}
 
           <form onSubmit={login}>
             <label>
-              用户名
+              学号 / 工号 / 管理员账号
               <input
                 autoComplete="username"
                 value={username}
@@ -287,7 +404,73 @@ function App() {
         </div></section>
       </main>
     );
+  if (session.user.must_change_password)
+    return (
+      <main className="login-shell">
+        {intro}
+        <section className="login-access"><div className="login-form">
+          <h2>首次登录请修改初始密码</h2>
+          <p className="muted">您的账号正在使用初始密码，请设置新密码后进入工作平台。</p>
+          <ForcedPasswordChange
+            csrf={session.csrf_token}
+            onDone={() => {
+              setSession({
+                ...session,
+                user: { ...session.user, must_change_password: false },
+              });
+              const home = homeFor(session.user.roles);
+              setPage(home.page);
+              setNavLabel(home.label);
+            }}
+          />
+        </div></section>
+      </main>
+    );
   const admin = session.user.roles.includes("platform_admin");
+  const studentNav = session.user.roles.includes("student");
+  const mentorNav = isMentorNav(session.user.roles);
+  const navGroups: { label: string; items: string[][] }[] = studentNav
+    ? [{ label: "我的培养", items: [["student_portal", "我的培养档案"]] }]
+    : mentorNav
+      ? [
+          {
+            label: "培养评价与监测",
+            items: [
+              ["evaluation", MENTOR_HOME.label],
+              ["thesis_quality", "学位论文质量"],
+              ["reports", MENTOR_TITLES.reports],
+              ["analysis", MENTOR_TITLES.analysis],
+            ],
+          },
+        ]
+      : [
+          {
+            label: "演示主线",
+            items: [
+              ["evaluation", "拔尖人才模拟评价"],
+              ["reports", "三级报告"],
+              ["thesis_quality", "学位论文质量"],
+            ],
+          },
+          {
+            label: "专题分析",
+            items: [
+              ["analysis", "培养过程分析"],
+              ["factors", "培养影响因素"],
+              ["triclass", "三分类模型与三方比对"],
+              ["overview", "Agent 智能问答"],
+            ],
+          },
+          {
+            label: "数据与知识底座",
+            items: [
+              ["import_wizard", "多表向导式导入"],
+              ...(admin ? [["eval_params", "评价参数设置"]] : []),
+              ["knowledge_base", "评价知识库（RAG）"],
+              ["journal_knowledge", "期刊知识库与引用量"],
+            ],
+          },
+        ];
   return (
     <div className="workspace">
       <aside className="workspace-sidebar">
@@ -297,34 +480,7 @@ function App() {
         </div>
         <button className="mobile-nav-toggle" aria-expanded={navOpen} aria-controls="workspace-navigation" onClick={() => setNavOpen(!navOpen)}>{navLabel} · {navOpen ? "收起导航" : "展开导航"}</button>
         <nav id="workspace-navigation" className={navOpen ? "is-open" : ""} aria-label="主导航">
-          {([
-            {
-              label: "演示主线",
-              items: [
-                ["evaluation", "拔尖人才模拟评价"],
-                ["reports", "三级报告"],
-                ["thesis_quality", "学位论文质量"],
-              ],
-            },
-            {
-              label: "专题分析",
-              items: [
-                ["analysis", "培养过程分析"],
-                ["factors", "培养影响因素"],
-                ["triclass", "三分类模型与三方比对"],
-                ["overview", "Agent 智能问答"],
-              ],
-            },
-            {
-              label: "数据与知识底座",
-              items: [
-                ["import_wizard", "多表向导式导入"],
-                ...(admin ? [["eval_params", "评价参数设置"]] : []),
-                ["knowledge_base", "评价知识库（RAG）"],
-                ["journal_knowledge", "期刊知识库与引用量"],
-              ],
-            },
-          ] as { label: string; items: string[][] }[]).map((group) => (
+          {navGroups.map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
               {group.items.map(([key, label]) => (
@@ -339,6 +495,7 @@ function App() {
               ))}
             </div>
           ))}
+          {!studentNav && !mentorNav && (
           <details className="nav-group nav-group--secondary" open={expandedGroups.includes("后台管理")}>
             <summary
               className="nav-group-toggle"
@@ -393,6 +550,7 @@ function App() {
               </div>
             ))}
           </details>
+          )}
         </nav>
         <div className="aside-foot">
           模拟演示版 · 数据均为合成样例
@@ -402,7 +560,7 @@ function App() {
         <header className="workspace-header">
           <div>
             <h1>
-              {
+              {(mentorNav ? MENTOR_TITLES[page] : undefined) ??
                 {
                   maintenance: "数据纠错与维护",
                   import_wizard: "多表向导式导入",
@@ -426,8 +584,9 @@ function App() {
                   factors: "培养影响因素",
                   courses: "课程导入与待关联",
                   students: "基础导入与学生档案",
-                }[page]
-              }
+                  student_portal: "我的培养档案",
+                }[page] ??
+                navLabel}
             </h1>
           </div>
           <div className="user-menu">
@@ -461,7 +620,9 @@ function App() {
         </header>
         {alert}
         <Suspense fallback={<div role="status" className="page-skeleton"><p>正在加载页面…</p><i /><i /><i /></div>}>
-          {page === "maintenance" ? (
+          {page === "student_portal" ? (
+            <StudentSelfPortal />
+          ) : page === "maintenance" ? (
             <>
               <DataQualityPanel />
               <ResolutionPanel csrf={session.csrf_token} />
@@ -497,7 +658,7 @@ function App() {
               onOpenPortrait={(studentId) => {
                 setPortraitTarget(studentId);
                 setPage("evaluation");
-                setNavLabel(HOME_LABEL);
+                setNavLabel(mentorNav ? MENTOR_HOME.label : HOME_LABEL);
                 setNavOpen(false);
               }}
             />
@@ -524,6 +685,8 @@ function App() {
             <CoursePanel csrf={session.csrf_token} />
           ) : page === "students" ? (
             <StudentPanel csrf={session.csrf_token} fetcher={request} />
+          ) : studentNav ? (
+            <StudentSelfPortal />
           ) : !admin ? (
             <AgentPanel csrf={session.csrf_token} />
           ) : (

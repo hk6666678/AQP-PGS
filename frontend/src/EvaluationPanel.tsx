@@ -6,11 +6,6 @@ import { tongjiMajors } from "./tongjiMajors";
 const tongjiMajorNames = new Set(tongjiMajors);
 
 type Student = { id: number; research_id: string; name?: string | null };
-type QuickSample = { id: string; label: string; kind: "top" | "normal" | "warning" | "pending" };
-type ProfileStage = {
-  stage: string;
-  tier_students?: { id: number; name: string; total: number | null; tier: string; warning?: boolean }[];
-};
 
 export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
   csrf: string;
@@ -26,7 +21,6 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
     levels: [],
   });
   const [portraitStudent, setPortraitStudent] = useState("");
-  const [quickSamples, setQuickSamples] = useState<QuickSample[]>([]);
   const [error, setError] = useState("");
   const studentRequest = useRef(0);
 
@@ -65,34 +59,6 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
         setMajorFilters(value.filters),
       )
       .catch(() => {});
-    void call("/api/evaluation/institute-profile?scope=evaluated")
-      .then((profile: { stages?: ProfileStage[] }) => {
-        const all = (profile.stages ?? []).flatMap((st) =>
-          (st.tier_students ?? []).map((item) => ({ ...item, stage: st.stage })),
-        );
-        const picks: QuickSample[] = [];
-        const addPick = (
-          item: (typeof all)[number] | undefined,
-          label: string,
-          kind: QuickSample["kind"],
-        ) => {
-          if (item && !picks.some((p) => p.id === String(item.id))) {
-            picks.push({ id: String(item.id), label, kind });
-          }
-        };
-        const top = all.find((x) => x.tier === "拔尖学生");
-        const normalWarn = all.find((x) => x.tier === "普通学生" && x.warning);
-        const thesisNormal = all.find((x) => x.stage === "论文评阅期" && x.tier === "普通学生");
-        const warn = all.find((x) => x.tier === "预警学生");
-        const pending = all.find((x) => x.total === null);
-        addPick(top, `${top?.name} · 拔尖（${top?.total}）`, "top");
-        addPick(normalWarn, `${normalWarn?.name} · 普通+预警（${normalWarn?.total}）`, "normal");
-        addPick(thesisNormal, `${thesisNormal?.name} · 论文评阅（${thesisNormal?.total}）`, "normal");
-        addPick(warn, `${warn?.name} · 预警（${warn?.total}）`, "warning");
-        addPick(pending, `${pending?.name} · 待补材料`, "pending");
-        setQuickSamples(picks);
-      })
-      .catch(() => {});
   }, []);
 
   const otherMajors = majorFilters.majors.filter(
@@ -118,8 +84,6 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
     }, 450);
   }, [focusStudentId, onPortraitFocused]);
 
-  const matchedSamples = quickSamples;
-
   return (
     <section className="evaluation-panel">
       <p className="evaluation-demo-banner">
@@ -132,21 +96,6 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
       <article className="card" id="student-portrait-card">
         <h3>学生个人画像</h3>
         <p className="evaluation-subtitle">缺必需材料暂缓出分。点击学生自动生成 AI 专家解读。</p>
-        {matchedSamples.length > 0 && (
-          <div className="quick-sample-bar" aria-label="重点模拟样例一键查看">
-            <span className="quick-sample-label">典型样例：</span>
-            {matchedSamples.map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                className={`quick-sample-pill quick-sample-pill--${sample.kind}${portraitStudent === sample.id ? " is-active" : ""}`}
-                onClick={() => setPortraitStudent(sample.id)}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
-        )}
         <div className="evaluation-toolbar-row">
           <label>
             学生研究编号
@@ -194,7 +143,7 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
         )}
         {portraitStudent
           ? <StagePortrait key={portraitStudent} studentId={Number(portraitStudent)} csrf={csrf} />
-          : <p className="muted">从上方四类分布中点击姓名，或选择典型样例，查看个人画像与 AI 专家解读。</p>}
+          : <p className="muted">请在上方学生列表中选择学生，查看个人画像与 AI 专家解读。</p>}
       </article>
     </section>
   );

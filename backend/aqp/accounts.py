@@ -7,6 +7,7 @@ from pwdlib import PasswordHash
 
 PASSWORDS = PasswordHash.recommended()
 ROLES = {
+    "student",
     "mentor",
     "platform_admin",
     "college_data_admin",
@@ -54,6 +55,7 @@ def public_user(
         "username": row["username"],
         "roles": roles,
         "active": bool(row["active"]),
+        "must_change_password": bool(row["must_change_password"]),
         "school_view": school_view,
         **(
             {

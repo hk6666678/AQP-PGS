@@ -11,7 +11,9 @@ def test_mentor_combined_role_agent_binding_revocation(client, tmp_path, monkeyp
     synthetic_student_and_analysis(client, headers)
     enable_agent(client, headers, monkeypatch)
     with connection(tmp_path / "accounts.sqlite3") as db:
-        actor = db.execute("SELECT id FROM users").fetchone()[0]
+        actor = db.execute(
+            "SELECT id FROM users WHERE username='trial-admin'"
+        ).fetchone()[0]
         student = db.execute("SELECT id FROM students").fetchone()[0]
         db.execute(
             "UPDATE users SET roles=? WHERE id=?",
@@ -102,7 +104,9 @@ def test_mentor_historical_analysis_evidence_rechecks_binding(client, tmp_path):
     analysis_id = snapshot["id"]
     assert snapshot["evidence"]
     with connection(tmp_path / "accounts.sqlite3") as db:
-        actor = db.execute("SELECT id FROM users").fetchone()[0]
+        actor = db.execute(
+            "SELECT id FROM users WHERE username='trial-admin'"
+        ).fetchone()[0]
         student = db.execute("SELECT id FROM students").fetchone()[0]
         db.execute(
             "UPDATE users SET roles=? WHERE id=?",

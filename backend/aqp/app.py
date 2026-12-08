@@ -10,13 +10,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from aqp.accounts import DUMMY_HASH, PASSWORDS, public_user
+from aqp.accounts import DUMMY_HASH, PASSWORDS, public_user, validate_password
 from aqp.store import audit, connection, database_path, migrate
 
 
 class Login(BaseModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=1, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
 
 
 def token_hash(token: str) -> str:
@@ -26,6 +31,10 @@ def token_hash(token: str) -> str:
 def create_app(db_path: Path | None = None) -> FastAPI:
     path = db_path or database_path()
     migrate(path)
+    from aqp.account_sync import sync_person_accounts
+
+    with connection(path) as db:
+        sync_person_accounts(db)
     app = FastAPI(title="AQP-PGS", docs_url=None, redoc_url=None)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
@@ -62,6 +71,12 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         )
         if user is None:
             raise HTTPException(401, "请先登录")
+        if user["must_change_password"] and request.url.path not in {
+            "/api/me",
+            "/api/change-password",
+            "/api/logout",
+        }:
+            raise HTTPException(403, "首次登录请先修改初始密码")
         if request.method not in {"GET", "HEAD"} and not secrets.compare_digest(
             request.headers.get("X-CSRF-Token", ""), session["csrf"]
         ):
@@ -117,6 +132,28 @@ def create_app(db_path: Path | None = None) -> FastAPI:
             user, csrf = current(db, request)
             return {"user": public_user(user, db), "csrf_token": csrf}
 
+    @app.post("/api/change-password")
+    def change_password(body: PasswordChange, request: Request) -> dict[str, object]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            user, _ = current(db, request)
+            if not PASSWORDS.verify(body.old_password, user["password_hash"]):
+                audit(db, user["id"], "password.change", str(user["id"]), "denied")
+                db.commit()
+                raise HTTPException(403, "当前密码不正确")
+            if PASSWORDS.verify(body.new_password, user["password_hash"]):
+                raise HTTPException(422, "新密码不能与当前密码相同")
+            try:
+                validate_password(body.new_password)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc))
+            db.execute(
+                "UPDATE users SET password_hash=?,must_change_password=0,version=version+1 WHERE id=?",
+                (PASSWORDS.hash(body.new_password), user["id"]),
+            )
+            audit(db, user["id"], "password.change", str(user["id"]))
+            return {"must_change_password": False}
+
     @app.post("/api/logout", status_code=204)
     def logout(request: Request) -> Response:
         with connection(path) as db:
@@ -140,6 +177,9 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     from aqp.student_bindings import register_student_bindings
 
     register_student_bindings(app, path, current)
+    from aqp.student_portal import register_student_portal
+
+    register_student_portal(app, path, current)
     from aqp.audit_viewer import register_audit_viewer
 
     register_audit_viewer(app, path, current)

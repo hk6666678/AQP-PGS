@@ -15,6 +15,7 @@ from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel, Field
 
+from aqp.account_sync import sync_person_accounts
 from aqp.authorization import allowed, compatible_scope, student_allowed
 from aqp.courses import OPTIONAL, REQUIRED, classify, key, visible
 from aqp.milestones import classify_milestone
@@ -327,6 +328,7 @@ def register_resolutions(
 
             reconcile_courses(db, aid)
             reconcile_milestones(db, aid)
+            sync_person_accounts(db, aid)
             audit(db, aid, "import.resolve.confirm", str(row_id))
             return view(db, aid, r["batch_id"])
 
