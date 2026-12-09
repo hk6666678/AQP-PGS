@@ -570,6 +570,32 @@ def _latest_official_review(
     return None
 
 
+def _official_blind_review_score(
+    db: sqlite3.Connection, version_id: int
+) -> tuple[float | None, int]:
+    """Return (mean_score, reviewer_count) for real imported blind reviews (excluding synthetic demo rows)."""
+    rows = db.execute(
+        "SELECT scores FROM external_assessments "
+        "WHERE paper_version_id=? AND category='blind_reviews' AND source NOT LIKE '%合成%' "
+        "ORDER BY id",
+        (version_id,),
+    ).fetchall()
+    per_review: list[float] = []
+    for row in rows:
+        try:
+            parsed = json.loads(row["scores"])
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        nums = [float(v) for v in parsed.values() if isinstance(v, (int, float))]
+        if nums:
+            per_review.append(sum(nums) / len(nums))
+    if not per_review:
+        return None, 0
+    return round(sum(per_review) / len(per_review), 2), len(per_review)
+
+
 def thesis_portrait(
     db: sqlite3.Connection,
     actor: int,
@@ -657,6 +683,25 @@ def thesis_portrait(
             **base,
             "thesis_status": "必需材料待补",
             "thesis_summary": "当前处于论文评阅期，学位论文尚未完成本地解析（必需材料待补，暂缓生成阶段总分）。",
+            "thesis_paper": paper_meta,
+        }
+
+    # Prioritize real imported blind-review expert scores over LLM simulated reviews.
+    official_score, official_count = _official_blind_review_score(
+        db, int(latest_paper["id"])
+    )
+    if official_score is not None:
+        return {
+            **base,
+            "thesis_status": "已计分",
+            "thesis_score": official_score,
+            "thesis_source": f"真实盲审专家评阅（{official_count} 份匿名意见均分）",
+            "thesis_model": None,
+            "thesis_summary": (
+                f"已录入 {official_count} 份真实匿名盲审专家打分，按专家均分 {official_score:g} 计入阶段评价"
+                "（优先于大模型模拟预审）。"
+            ),
+            "thesis_items": [],
             "thesis_paper": paper_meta,
         }
 
