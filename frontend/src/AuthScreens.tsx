@@ -19,11 +19,11 @@ export function LoginIntro() {
       <div className="login-scene-footer">
         <a
           className="login-photo-credit"
-          href="https://gsu.tongji.edu.cn/info/1060/1241.htm"
+          href="https://www.tongji.edu.cn/"
           target="_blank"
           rel="noreferrer"
         >
-          同济大学图书馆 · 校园影像
+          同济大学 · 校园秋景影像
         </a>
       </div>
     </section>

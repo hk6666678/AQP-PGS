@@ -1325,7 +1325,7 @@ summary:hover { color: var(--accent-deep); }
   gap: clamp(28px, 5vw, 88px);
   align-items: stretch;
   padding: 32px;
-  background: linear-gradient(90deg, #0c2136a8, #0c213630 70%), url('/tongji-library.jpg') center 55% / cover;
+  background: linear-gradient(90deg, #0c2136a8, #0c213630 70%), url('/tongji-campus.jpg') center 55% / cover;
 }
 .login-shell .intro {
   display: flex;
@@ -1434,7 +1434,7 @@ summary:hover { color: var(--accent-deep); }
   margin-bottom: 24px;
   border-radius: 12px;
   overflow: hidden;
-  background: linear-gradient(90deg, #102a43ee, #102a4366), url('/tongji-library.jpg') center 45% / cover;
+  background: linear-gradient(90deg, #102a43ee, #102a4366), url('/tongji-campus.jpg') center 45% / cover;
 }
 .workspace .agent-home-intro img { margin: 0 0 28px; width: 44px; height: 44px; padding: 4px; border-radius: 50%; background: #fff; mix-blend-mode: normal; }
 .workspace .agent-home-intro h2 { font-family: 'Songti SC', STSong, SimSun, serif; font-size: clamp(25px, 2.6vw, 36px); font-weight: 400; color: #fff; line-height: 1.5; letter-spacing: .03em; }
@@ -2022,7 +2022,7 @@ body {
 /* Login entrance: warm editorial glass over campus photo */
 .login-shell {
   background: linear-gradient(105deg, rgba(20, 20, 19, 0.56), rgba(20, 20, 19, 0.24) 60%, rgba(20, 20, 19, 0.42)),
-    url('/tongji-library.jpg') center 55% / cover;
+    url('/tongji-campus.jpg') center 55% / cover;
 }
 .login-access {
   background: rgba(250, 249, 245, 0.94);
