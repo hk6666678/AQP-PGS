@@ -85,7 +85,7 @@ def test_explanation_recheck_discards_output_when_access_revoked(
     demo, headers = _demo_login(database)
     sid = student_ids[0]
 
-    def fake_invoke(_path: str, _purpose: str, _prompt: str) -> str:
+    def fake_invoke(_path: str, _purpose: str, _prompt: str, **_kwargs: object) -> str:
         # 模拟模型生成期间学籍停用、授权失效。
         with connection(database) as db:
             db.execute("UPDATE students SET active=0 WHERE id=?", (sid,))
@@ -240,7 +240,7 @@ def test_stage_explanation_requires_current_evaluation_facts(demo_db, monkeypatc
     demo, headers = _demo_login(database)
     sid = students[0]
 
-    def update_score(*_args):
+    def update_score(*_args, **_kwargs):
         with connection(database) as db:
             db.execute(
                 "UPDATE stage_simulation_students SET progress_score=10 WHERE student_id=?",
@@ -268,7 +268,7 @@ def test_dossier_uses_only_current_review(demo_db, monkeypatch):
     sid = students[0]
     url = f"/api/students/{sid}/stage-evaluation"
     marker = "review of original evaluation"
-    monkeypatch.setattr("aqp.evaluation.invoke_model", lambda *_args: marker)
+    monkeypatch.setattr("aqp.evaluation.invoke_model", lambda *_args, **_kwargs: marker)
     assert demo.post(f"{url}/explanation?force=true", headers=headers).status_code == 200
 
     def document_text():

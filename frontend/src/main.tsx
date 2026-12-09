@@ -6,7 +6,6 @@ import { ForcedPasswordChange, LoginIntro, LoginScreen } from "./AuthScreens";
 import { FeedbackPanel } from "./FeedbackPanel";
 import { request, type Session } from "./api";
 import {
-  allowedPagesFor,
   buildPrimaryNavGroups,
   buildSecondaryNavGroups,
   HOME_LABEL,
@@ -16,7 +15,6 @@ import {
   isMentorNav,
   isStaffNav,
   MENTOR_HOME,
-  readHashPage,
   resolveTitle,
 } from "./navigation";
 
@@ -150,13 +148,9 @@ function App() {
   useEffect(() => {
     if (!session || session.user.must_change_password) return;
     const onHashChange = () => {
-      const next = readHashPage();
-      if (!next) return;
-      const allowed = allowedPagesFor(session.user.roles);
-      if (allowed.has(next)) {
-        setPage(next);
-        setNavLabel(resolveTitle(next, session.user.roles, next));
-      }
+      const route = initialRouteFor(session.user.roles);
+      setPage(route.page);
+      setNavLabel(route.label);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);

@@ -43,8 +43,12 @@ def model_target_allowed(path: Path, config: "ModelConfig", purpose: str) -> boo
     target_db = path.resolve()
     if purpose != "papers" and synthetic_fixture_db.get() == target_db:
         return True
-    business_db = os.environ.get("AQP_BAILIAN_AGENT_DB")
-    return bool(business_db and Path(business_db).resolve() == target_db)
+    # The existing explicit binding is retained for approved demo deployments.
+    agent_db = os.environ.get("AQP_BAILIAN_BUSINESS_AGENT_DB")
+    if agent_db and Path(agent_db).resolve() == target_db:
+        return purpose == "agent"
+    demo_db = os.environ.get("AQP_BAILIAN_AGENT_DB")
+    return bool(demo_db and Path(demo_db).resolve() == target_db)
 
 
 class ModelConfig(BaseModel):
@@ -138,7 +142,7 @@ def default_runner(config: ModelConfig, text: str) -> str:
             return output.content
 
 
-def invoke_model(path: Path, purpose: str, text: str) -> str:
+def invoke_model(path: Path, purpose: str, text: str, *, external_review_text: str | None = None) -> str:
     """No fallback and no unapproved network calls. No raw payload in errors."""
     with connection(path) as db:
         config, _ = config_from(db)
@@ -150,6 +154,10 @@ def invoke_model(path: Path, purpose: str, text: str) -> str:
         raise HTTPException(503, "模型未启用或用途未获准")
     if not model_target_allowed(path, config, purpose):
         raise HTTPException(403, "当前部署未授权此外部模型或用途")
+    if purpose == "review" and urlsplit(config.endpoint).hostname not in LOOPBACK_HOSTS:
+        if external_review_text is None:
+            raise HTTPException(403, "外部评审仅允许发送获准的模拟计分事实")
+        text = external_review_text
     try:
         return default_runner(config, text)
     except HTTPException:
@@ -247,7 +255,8 @@ def register_model_connection(
         purpose = config.allowed_purposes[0] if config.allowed_purposes else "agent"
         try:
             invoke_model(
-                path, purpose, "Synthetic connection check. Reply OK. No business data."
+                path, purpose, "Synthetic connection check. Reply OK. No business data.",
+                external_review_text="Synthetic connection check. Reply OK. No business data."
             )
         except HTTPException:
             with connection(path) as db:

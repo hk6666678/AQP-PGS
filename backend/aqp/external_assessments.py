@@ -494,13 +494,8 @@ def register_external_assessments(
                 raise HTTPException(403, "需要范围内维护权限")
             if not body.items or any(not 0 < v <= 10000 for v in body.items.values()):
                 raise HTTPException(422, "分项上限必须大于0且不超过10000")
-            if db.execute(
-                "SELECT 1 FROM external_assessment_templates WHERE version=?",
-                (body.version,),
-            ).fetchone():
-                raise HTTPException(409, "模板版本已存在，请创建新版本")
-            db.execute(
-                "INSERT INTO external_assessment_templates(version,simulation,items,category,college,major,created_by) VALUES (?,?,?,?,?,?,?)",
+            inserted = db.execute(
+                "INSERT INTO external_assessment_templates(version,simulation,items,category,college,major,created_by) VALUES (?,?,?,?,?,?,?) ON CONFLICT(version) DO NOTHING",
                 (
                     body.version,
                     body.simulation,
@@ -511,6 +506,8 @@ def register_external_assessments(
                     actor["id"],
                 ),
             )
+            if not inserted.rowcount:
+                raise HTTPException(409, "模板版本已存在，请创建新版本")
             audit(db, actor["id"], "external_assessment.template.create", body.version)
             return {"version": body.version, "state": "draft"}
 

@@ -215,22 +215,26 @@ type TimelineEvent = {
 
 function LongitudinalTimeline({ studentId }: { studentId: number }) {
   const [events, setEvents] = useState<TimelineEvent[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     setEvents(null);
-    fetch(`/api/process-insights/students/${studentId}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!controller.signal.aborted && data && Array.isArray(data.timeline)) {
-          setEvents(data.timeline as TimelineEvent[]);
-        }
+    setFailed(false);
+    fetch(`/api/process-insights/students/${studentId}?include_attribution=false`, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (!Array.isArray(data.timeline)) throw new Error();
+        if (!controller.signal.aborted) setEvents(data.timeline);
       })
-      .catch(() => {});
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [studentId]);
 
-  if (!events || events.length === 0) return null;
+  if (failed) return <p role="alert">成长时间线加载失败，请刷新后重试。</p>;
+  if (!events) return <p role="status">正在加载成长时间线…</p>;
+  if (!events.length) return <p>暂无成长时间线记录。</p>;
   return (
     <details className="stage-research-section" open>
       <summary style={{ cursor: "pointer", fontWeight: 600 }}>
@@ -434,7 +438,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       </div>
 
-      <LongitudinalTimeline studentId={studentId} />
+      <LongitudinalTimeline key={studentId} studentId={studentId} />
       <ThesisReviewPortrait portrait={portrait} csrf={csrf} onReviewed={() => setRevision((value) => value + 1)} />
       <CandidateWarningPortrait portrait={portrait} />
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />

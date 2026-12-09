@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.authorization import allowed, has_category_grant, stage_read_allowed
 from aqp.candidate_warning import _course_mean_score
 from aqp.eval_params import thresholds
 from aqp.exports import table_excel_report
@@ -50,32 +50,22 @@ class LlmClassifyRequest(BaseModel):
 def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False, student_id: int | None = None) -> list[dict[str, Any]]:
     top_thr, warn_thr = thresholds(db)
     student_filter = " AND id=?" if student_id is not None else ""
-    group_filter = " WHERE r.student_id=?" if student_id is not None else ""
     params = (student_id,) if student_id is not None else ()
     students = db.execute(
-        "SELECT id, student_number, name, college, major, level, entry_year FROM students WHERE active=1"
+        "SELECT id, active, student_number, name, college, major, level, entry_year FROM students WHERE active=1"
         + student_filter + " ORDER BY id", params
     ).fetchall()
-    group_by_student: dict[int, str] = {}
-    for gr in db.execute(
-        """SELECT r.student_id, g.name AS group_name
-           FROM mentor_group_relations r
-           JOIN research_groups g ON g.id = r.group_id"""
-        + group_filter + " ORDER BY r.start_date DESC, r.id DESC", params
-    ).fetchall():
-        sid_g = int(gr["student_id"])
-        if sid_g not in group_by_student:
-            group_by_student[sid_g] = str(gr["group_name"])
+    relations: dict[int, list[sqlite3.Row]] = {}
+    group_filter = " WHERE r.student_id=?" if student_id is not None else ""
+    for relation in db.execute(
+        """SELECT r.student_id,r.group_id,r.start_date,r.end_date,g.name FROM mentor_group_relations r
+           JOIN research_groups g ON g.id=r.group_id""" + group_filter, params
+    ):
+        relations.setdefault(relation["student_id"], []).append(relation)
     rows: list[dict[str, Any]] = []
     for s in students:
         sid = int(s["id"])
-        if not student_allowed(db, actor_id, sid):
-            continue
-        if not all(
-            allowed(db, actor_id, category, op, s["college"], s["major"])
-            for category in ("basic", "mentor_groups", "talent_evaluation")
-            for op in ("view", "identity", "analyze")
-        ):
+        if not stage_read_allowed(db, actor_id, s):
             continue
         if exporting and not allowed(db, actor_id, "talent_evaluation", "export", s["college"], s["major"]):
             continue
@@ -85,6 +75,13 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
             continue
         if not p:
             continue
+        groups = {
+            r["group_id"]: r["name"] for r in relations.get(sid, [])
+            if r["start_date"] <= p["cutoff"] and (r["end_date"] is None or r["end_date"] >= p["cutoff"])
+        }
+        group_name = next(iter(groups.values())) if len(groups) == 1 else "未归属课题组"
+        if len(groups) > 1:
+            group_name = "多个课题组"
         items_by_name = {item["name"]: item["score"] for item in p.get("items", [])}
         mentor_sc = float(items_by_name["导师组实力"]) if items_by_name.get("导师组实力") is not None else 75.0
         prog_sc = float(items_by_name["课程成绩与培养进展"]) if items_by_name.get("课程成绩与培养进展") is not None else 75.0
@@ -113,7 +110,7 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
                 "major": s["major"],
                 "level": s["level"],
                 "grade": str(s["entry_year"] or ""),
-                "group_name": group_by_student.get(sid, "未归属课题组"),
+                "group_name": group_name,
                 "stage": p.get("stage", ""),
                 "total": total,
                 "rule_class": rule_cls,
@@ -373,7 +370,7 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
     metrics = _metrics_3x3(y[te_idx], te_pred)
     calibration = _calibration_metrics(y[te_idx], te_probs)
     temporal = _temporal_validation(cohort, trainer, seed)
-    by_group = _group_validation(cohort, y, all_pred, all_probs)
+    by_group = _group_validation([cohort[i] for i in te_idx], y[te_idx], te_pred, te_probs)
     importance = sorted(
         [
             {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
@@ -432,11 +429,7 @@ def register_triclass_model(
         return {
             "algorithm": body.algorithm,
             "sample_size": len(cohort),
-            "train_size": run["train_size"],
-            "test_size": run["test_size"],
-            "metrics": run["metrics"],
-            "feature_importance": run["feature_importance"],
-            "predictions": run["predictions"],
+            **run,
             "notice": f"当前演示库有效样本共 {len(cohort)} 人，指标用于教学与方法演示，正式上线需接入多届真实专家标注。",
         }
 

@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.analysis import Scope, credit_progress, outcome, sources
-from aqp.authorization import allowed, student_allowed
+from aqp.authorization import allowed, stage_read_allowed, student_allowed
 from aqp.exports import excel_report
 from aqp.model_connection import invoke_model
 from aqp.research_outputs import current_participant
@@ -342,15 +342,11 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         db: sqlite3.Connection, actor: int, student_id: int,
     ) -> tuple[dict[str, Any] | None, bool]:
         student = db.execute(
-            "SELECT college,major FROM students WHERE id=? AND active=1", (student_id,)
+            "SELECT id,active,college,major FROM students WHERE id=?", (student_id,)
         ).fetchone()
-        if not student or not student_allowed(db, actor, student_id):
-            deny(db, actor, str(student_id), "学生当前范围不可访问")
+        if not student or not stage_read_allowed(db, actor, student):
+            deny(db, actor, str(student_id), "学生当前范围或阶段评价授权不足")
         scope = student["college"], student["major"]
-        for category in ("basic", "mentor_groups", "talent_evaluation"):
-            if not all(allowed(db, actor, category, op, *scope)
-                       for op in ("view", "identity", "analyze")):
-                deny(db, actor, str(student_id), "阶段评价查看授权不足")
         try:
             result = stage_portrait(db, actor, student_id)
             if result and result["params_version"] and not (
@@ -538,6 +534,12 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             "4. 短板风险与分歧核查：指出拉低总分的薄弱维度、课程挂科或评语指出的具体不足、必需材料缺项、待匹配成果与逾期节点（overdue_nodes）；重点核查规则分档与分类模型（决策树/神经网络）推荐是否一致或存在分歧，点明人工复核应优先核验的证据。\n"
             "5. 分阶段导师指导清单：结合 drag_points 最大的提分杠杆与具体薄弱证据，给出2至3条具体可落地的指导行动（写清针对的短板、建议推进节点、具体交付物与下次复核判断标准），拔尖生侧重冲刺顶刊与拔尖培育，普通生侧重精准补短板，预警生侧重约谈督导与限期整改。\n"
             + json.dumps(facts, ensure_ascii=False),
+            external_review_text="请依据以下脱敏模拟计分事实解释评价结果。\n" + json.dumps({
+                "comparison": {key: facts["comparison"][key] for key in
+                               ("rule_total", "top_threshold", "pass_threshold", "gap_to_top", "gap_to_pass")},
+                "dimensions": [{key: item[key] for key in ("name", "score", "weight_percent")}
+                               for item in facts["dimensions"]],
+            }, ensure_ascii=False),
         )
         now = int(time.time())
         with connection(path) as db:

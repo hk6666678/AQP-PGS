@@ -178,6 +178,14 @@ def _allowed(
     )
 
 
+def stage_read_allowed(db: sqlite3.Connection, actor: int, student: sqlite3.Row) -> bool:
+    return bool(student["active"]) and student_allowed(db, actor, student["id"]) and all(
+        allowed(db, actor, category, operation, student["college"], student["major"])
+        for category in ("basic", "mentor_groups", "talent_evaluation")
+        for operation in ("view", "identity", "analyze")
+    )
+
+
 def register_authorization(
     app: FastAPI,
     path: Path,

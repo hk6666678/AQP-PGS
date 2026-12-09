@@ -323,3 +323,93 @@ def test_invalid_workbook_returns_input_error(client, endpoint):
     )
     assert response.status_code == 422
     assert "Excel" in response.json()["detail"]
+
+def test_validation_http_contract_and_heldout_groups(demo_db):
+    database, _, _ = demo_db
+    demo, headers = _demo_login(database)
+    result = demo.post("/api/triclass/train", headers=headers, json={}).json()
+    with connection(database) as db:
+        db.execute("INSERT INTO research_groups(group_number,name,college,major) VALUES ('future','Future','','')")
+        db.execute("""INSERT INTO mentor_group_relations(student_id,mentor_id,group_id,start_date,source_department)
+                      SELECT id,(SELECT MIN(id) FROM mentor_directory),
+                             (SELECT id FROM research_groups WHERE group_number='future'),'2099-01-01','test'
+                      FROM students""")
+    future_result = demo.post("/api/triclass/train", headers=headers, json={}).json()
+    assert future_result["group_validation"] == result["group_validation"]
+    assert result["governance_notice"]
+    assert sum(b["count"] for b in result["calibration"]["bins"]) == result["test_size"]
+    assert isinstance(result["temporal_validation"]["available"], bool)
+    assert sum(g["support"] for g in result["group_validation"]) == result["test_size"]
+
+
+def test_process_scope_rules_and_optional_peers(demo_db):
+    database, admin, ids = demo_db
+    sid = ids[0]
+    demo, _ = _demo_login(database)
+    url = f"/api/process-insights/students/{sid}?include_attribution=false"
+    with connection(database) as db:
+        db.execute("DELETE FROM mentor_group_relations WHERE student_id=?", (sid,))
+        db.execute("UPDATE users SET school_full=0,school_view=0 WHERE id=?", (admin,))
+    assert demo.get(url).status_code == 403
+    with connection(database) as db:
+        for category in ("basic", "mentor_groups", "talent_evaluation"):
+            for op in ("view", "analyze", "identity"):
+                db.execute("INSERT INTO grants SELECT ?,?,?,college,major FROM students WHERE id=?",
+                           (admin, category, op, sid))
+        student = db.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone()
+        _insert_course(db, sid, student["student_number"], "rule-only",
+                       {"课程编号": "rule-only", "专业": student["major"], "评分制度": "百分制", "原始成绩": "55"}, admin)
+        db.execute("INSERT INTO pass_rules(college,major,course_code,grading,term,version,config,actor_id,created_at,category) "
+                   "VALUES (?,?,'rule-only','百分制','',1,?, ?,0,'courses')",
+                   (student["college"], student["major"], json.dumps({"threshold": 60}), admin))
+    # A same-stage peer whose scope is not granted must not change the mean.
+    with connection(database) as db:
+        db.execute("UPDATE students SET college='outside scope' WHERE id<>?", (sid,))
+    attribution = demo.get(url.split("?")[0]).json()["attributions"]
+    assert attribution and all(item["delta"] == 0 for item in attribution)
+    result = demo.get(url).json()
+    assert result["attributions"] == []
+    assert not any(e["type"] in {"课程异常", "课程修读", "学期课程"} for e in result["timeline"])
+    with connection(database) as db:
+        for op in ("view", "identity", "analyze"):
+            db.execute("INSERT INTO grants SELECT ?,'courses',?,college,major FROM students WHERE id=?", (admin, op, sid))
+    assert any(e["title"] == "课程未通过：rule-only" for e in demo.get(url).json()["timeline"])
+    with connection(database) as db:
+        db.execute("UPDATE students SET active=0 WHERE id=?", (sid,))
+    assert demo.get(url).status_code in {403, 404}
+    with connection(database) as db:
+        db.execute("UPDATE students SET active=1 WHERE id=?", (sid,))
+        db.execute("UPDATE users SET roles=? WHERE id=?", (json.dumps(["mentor"]), admin))
+    assert demo.get(url).status_code == 403
+
+
+def test_concurrent_template_creation(demo_db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from aqp.store import MemoConnection
+
+    database, _, _ = demo_db
+    demo, headers = _demo_login(database)
+    barrier = Barrier(2)
+    body = {"version": "concurrent-v1", "category": "blind_reviews", "college": "学院",
+            "major": "专业", "items": {"质量": 100}, "simulation": True}
+
+    execute = MemoConnection.execute
+
+    def simultaneous_inserts(db, sql, *args):
+        # Let both autocommit callers reach the insert after any preflight checks.
+        if not db.in_transaction and sql.startswith("INSERT INTO external_assessment_templates("):
+            barrier.wait(timeout=10)
+        return execute(db, sql, *args)
+
+    monkeypatch.setattr(MemoConnection, "execute", simultaneous_inserts)
+
+    def create():
+        return demo.post("/api/external-assessments/templates", headers=headers, json=body).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(create) for _ in range(2)]
+        assert sorted(f.result() for f in futures) == [200, 409]
+    with connection(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM external_assessment_templates WHERE version=?", (body["version"],)).fetchone()[0] == 1

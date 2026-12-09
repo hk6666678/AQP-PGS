@@ -11,7 +11,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 
-from aqp.candidate_warning import _course_mean_score
+from aqp.analysis import outcome
+from aqp.authorization import allowed, stage_read_allowed
 from aqp.eval_params import thresholds
 from aqp.stage_scoring import stage_portrait
 from aqp.store import connection
@@ -23,16 +24,19 @@ def register_student_process_insights(
     current: Callable[[sqlite3.Connection, Request], tuple[sqlite3.Row, str]],
 ) -> None:
     @app.get("/api/process-insights/students/{student_id}")
-    def student_process_and_attribution(student_id: int, request: Request) -> dict[str, Any]:
+    def student_process_and_attribution(student_id: int, request: Request, include_attribution: bool = True) -> dict[str, Any]:
         with connection(path) as db:
+            db.execute("BEGIN")
             actor, _ = current(db, request)
             stu = db.execute(
-                "SELECT id, student_number, name, college, major, level, entry_year FROM students WHERE id=?",
+                "SELECT active, id, student_number, name, college, major, level, entry_year FROM students WHERE id=?",
                 (student_id,),
             ).fetchone()
             if stu is None:
                 raise HTTPException(404, "未找到该研究生档案")
 
+            if not stage_read_allowed(db, actor["id"], stu):
+                raise HTTPException(403, "缺少查看该生阶段评价的授权")
             try:
                 portrait = stage_portrait(db, actor["id"], student_id)
             except PermissionError:
@@ -57,11 +61,21 @@ def register_student_process_insights(
             ]
 
             # Courses summary
+            courses_allowed = all(
+                allowed(db, actor["id"], "courses", op, stu["college"], stu["major"])
+                for op in ("view", "identity", "analyze")
+            )
+            rules = [dict(rule) for rule in db.execute(
+                "SELECT * FROM pass_rules WHERE college=? AND major=? AND category='courses' ORDER BY id",
+                (stu["college"], stu["major"]),
+            )] if courses_allowed else []
             c_rows = db.execute(
-                "SELECT term, course_code, payload FROM course_records WHERE student_id=? AND active=1 ORDER BY term",
+                "SELECT term, course_code, payload FROM course_records WHERE student_id=? AND active=1 AND state='linked' ORDER BY term",
                 (student_id,),
-            ).fetchall()
+            ).fetchall() if courses_allowed else []
             failed_courses = 0
+            term_scores: dict[str, list[float]] = {}
+            term_counts: dict[str, int] = {}
             for r in c_rows:
                 try:
                     pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
@@ -69,9 +83,8 @@ def register_student_process_insights(
                     pl = {}
                 if not isinstance(pl, dict):
                     pl = {}
-                passed = pl.get("passed")
-                zh_pass = str(pl.get("业务通过结果") or pl.get("是否通过") or "").strip()
-                if passed is False or zh_pass in ("否", "不通过", "不及格") or str(pl.get("status", "")) in ("不通过", "不及格"):
+                status, _ = outcome(pl, rules)
+                if status == "不通过":
                     failed_courses += 1
                     timeline.append(
                         {
@@ -81,23 +94,15 @@ def register_student_process_insights(
                             "status": "warning",
                         }
                     )
-            # Per-term course trajectory
-            term_scores: dict[str, list[float]] = {}
-            term_counts: dict[str, int] = {}
-            for r in c_rows:
                 term_key = str(r["term"] or (f"{entry_year + 1}-01" if entry_year is not None else "未知学期"))
                 term_counts[term_key] = term_counts.get(term_key, 0) + 1
+                raw_score = next((pl[k] for k in ("原始成绩", "score", "grade") if pl.get(k) is not None), None)
                 try:
-                    pl = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    pl = {}
-                if isinstance(pl, dict):
-                    raw_sc = pl.get("原始成绩") if pl.get("原始成绩") is not None else pl.get("score")
-                    try:
-                        if raw_sc is not None and str(raw_sc).strip() != "":
-                            term_scores.setdefault(term_key, []).append(float(raw_sc))
-                    except (TypeError, ValueError):
-                        pass
+                    score = float(raw_score)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= score <= 100:
+                    term_scores.setdefault(term_key, []).append(score)
             for term_key in sorted(term_counts):
                 scores_t = term_scores.get(term_key, [])
                 mean_txt = f"，学期均分 {sum(scores_t) / len(scores_t):.1f}" if scores_t else ""
@@ -110,7 +115,8 @@ def register_student_process_insights(
                     }
                 )
             if c_rows:
-                c_mean = _course_mean_score(db, student_id)
+                all_scores = [score for scores in term_scores.values() for score in scores]
+                c_mean = sum(all_scores) / len(all_scores) if all_scores else None
                 last_term = str(c_rows[-1]["term"] or (f"{entry_year + 1}-01" if entry_year is not None else ""))
                 timeline.append(
                     {
@@ -183,12 +189,16 @@ def register_student_process_insights(
 
             # 2. Individual attribution vs same-stage cohort mean (Item 11)
             target_stage = portrait.get("stage")
-            peer_rows = db.execute("SELECT id FROM students").fetchall()
+            peer_rows = db.execute(
+                "SELECT id,active,college,major FROM students WHERE active=1"
+            ) if include_attribution else ()
             dim_sums: dict[str, list[float]] = {}
             for pr in peer_rows:
                 if int(pr["id"]) == student_id:
                     pp = portrait
                 else:
+                    if not stage_read_allowed(db, actor["id"], pr):
+                        continue
                     try:
                         pp = stage_portrait(db, actor["id"], int(pr["id"]))
                     except PermissionError:
@@ -200,7 +210,7 @@ def register_student_process_insights(
                         dim_sums.setdefault(str(it["name"]), []).append(float(it["score"]))
 
             attributions = []
-            for it in portrait.get("items", []):
+            for it in portrait.get("items", []) if include_attribution else ():
                 name = str(it["name"])
                 sc = it.get("score")
                 wt = int(it.get("weight") or 0)
@@ -224,7 +234,7 @@ def register_student_process_insights(
             attributions.sort(key=lambda x: abs(float(x["weighted_delta"])), reverse=True)
 
             return {
-                "student": dict(stu),
+                "student": {key: stu[key] for key in dict(stu) if key != "active"},
                 "stage": portrait.get("stage"),
                 "total": portrait.get("total"),
                 "risk_level": "高风险" if len(warnings) >= 2 else ("中风险" if len(warnings) == 1 else "正常"),

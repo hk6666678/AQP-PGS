@@ -59,6 +59,11 @@ type TrainResult = {
   governance_notice?: string;
 };
 
+function temporalStatus(result: TrainResult) {
+  return result.temporal_validation?.reason ??
+    (result.temporal_validation ? "暂不可用" : "接口缺少跨届验证数据");
+}
+
 type LlmResult = {
   student_id: number;
   name: string;
@@ -169,7 +174,7 @@ function downloadResearchValidationMarkdown(result: TrainResult) {
     "## 3. 跨届时间外验证（Out-of-Time Validation）",
     result.temporal_validation?.available
       ? `- 训练集年级：${result.temporal_validation.train_grades?.join(" / ")}（${result.temporal_validation.train_size} 人）\n- 验证集年级：${result.temporal_validation.test_grade}（${result.temporal_validation.test_size} 人）\n- 时间外准确率：${Math.round((result.temporal_validation.metrics?.accuracy ?? 0) * 100)}% · Brier：${result.temporal_validation.calibration?.brier_score ?? "—"}`
-      : `- 暂不可用：${result.temporal_validation?.reason ?? "样本年级不足"}`,
+      : `- 暂不可用：${temporalStatus(result)}`,
     "",
     "## 4. 按导师组分组表现（Subgroup Validation）",
     "| 导师组 | 样本数 | 准确率 | Brier Score | ECE |",
@@ -224,6 +229,11 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
       });
       const data = await res.json();
       if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "训练失败");
+      if (!data.calibration || typeof data.temporal_validation?.available !== "boolean"
+          || !Array.isArray(data.group_validation) || !data.governance_notice) {
+        setResult(null);
+        throw Error("训练接口缺少验证字段，无法展示或导出完整报告。");
+      }
       setResult(data as TrainResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : "训练失败");
@@ -398,7 +408,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                       <strong>{result.temporal_validation.calibration?.brier_score ?? "—"}</strong>
                     </li>
                   ) : (
-                    <li>跨届时间外验证：{result.temporal_validation?.reason || "暂不可用"}</li>
+                    <li>跨届时间外验证：{temporalStatus(result)}</li>
                   )}
                 </ul>
                 <ReliabilityDiagram bins={result.calibration?.bins ?? []} />

@@ -22,9 +22,12 @@ def configure_agent(force: bool) -> None:
     if secret:
         os.environ[ACCOUNT] = secret
     if secret or force:
-        os.environ["AQP_BAILIAN_AGENT_DB"] = str(
-            Path(os.environ.get("AQP_DB", "data/aqp.sqlite3")).resolve()
-        )
+        database = Path(os.environ.get("AQP_DB", "data/aqp.sqlite3")).resolve()
+        demo_database = Path(__file__).resolve().parents[1] / "data/demo/aqp.sqlite3"
+        if database == demo_database.resolve():
+            os.environ["AQP_BAILIAN_AGENT_DB"] = str(database)
+        else:
+            os.environ["AQP_BAILIAN_BUSINESS_AGENT_DB"] = str(database)
 
 
 def main() -> None:

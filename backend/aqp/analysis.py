@@ -218,7 +218,7 @@ def outcome(p: dict[str, Any], rules: list[dict[str, Any]]) -> tuple[str, int | 
         for r in rules
         if r["major"] == p.get("专业", "")
         and r["course_code"] == p.get("课程编号", p.get("考核批次", ""))
-        and r["grading"] == p["评分制度"]
+        and r["grading"] == p.get("评分制度")
         and (not r["term"] or r["term"] == p.get("修读学期", ""))
     ]
     if not matching or p.get("原始成绩", "") == "":

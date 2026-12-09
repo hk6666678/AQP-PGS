@@ -59,6 +59,9 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
             assert "2325001001" not in prompt
             _, raw_facts = prompt.rsplit("\n", 1)
             facts = json.loads(raw_facts)
+            if config.endpoint.startswith("https://"):
+                assert set(facts) == {"comparison", "dimensions"}
+                assert all(set(item) == {"name", "score", "weight_percent"} for item in facts["dimensions"])
             assert "comparison" in facts
             return "两项模拟结果采用不同判定依据。"
 
@@ -150,6 +153,18 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -
             expect(institute.get_by_role("row").filter(has_text="论文评阅期")).to_be_visible()
 
             select = page.get_by_label("学生研究编号", exact=True)
+            timeline_requests = []
+            def empty_timeline(route):
+                timeline_requests.append(route.request.url)
+                route.fulfill(json={"timeline": []})
+            page.route("**/api/process-insights/students/**", empty_timeline)
+            select.select_option("1")
+            expect(page.get_by_text("暂无成长时间线记录。")).to_be_visible()
+            assert "include_attribution=false" in timeline_requests[-1]
+            page.unroute("**/api/process-insights/students/**")
+            page.route("**/api/process-insights/students/**", lambda route: route.fulfill(status=503))
+            select.select_option("2")
+            expect(page.get_by_text("成长时间线加载失败，请刷新后重试。")).to_be_visible()
             select.select_option("1")
             portrait = page.get_by_role("region", name="阶段评分与个人画像")
             expect(portrait).to_be_visible()
@@ -165,6 +180,16 @@ def test_stage_portrait_browser_view_in_evaluation_and_archive(tmp_path: Path) -
             review.get_by_label("复核理由").fill("浏览器模拟复核依据")
             review.get_by_role("button", name="保存专家复核").click()
             expect(review.get_by_text("浏览器模拟复核依据", exact=True)).to_be_visible()
+            page.evaluate("history.replaceState(null, '', location.pathname)")
+            page.evaluate("location.hash = '/reports'")
+            expect(page.get_by_role("heading", level=1)).not_to_have_text("拔尖人才评价")
+            page.go_back()
+            expect(page.get_by_role("heading", level=1)).to_have_text("拔尖人才评价")
+            page.evaluate("location.hash = '/triclass'")
+            expect(page.get_by_role("img", name="概率校准可靠性曲线图（Reliability Diagram）")).to_be_visible()
+            page.route("**/api/triclass/train", lambda route: route.fulfill(json={"metrics": {}}))
+            page.reload()
+            expect(page.get_by_text("训练接口缺少验证字段，无法展示或导出完整报告。")).to_be_visible()
             browser.close()
     finally:
         server.should_exit = True

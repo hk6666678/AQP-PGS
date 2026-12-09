@@ -134,3 +134,24 @@ def test_external_config_cannot_send_from_ordinary_app(client, tmp_path, monkeyp
     assert len(sent) == 2
     monkeypatch.delenv("AQP_MODEL_KEY_BAILIAN")
     assert client.get("/api/model/status").json()["message"] == "模型凭证尚未配置"
+
+
+def test_business_agent_binding_restricts_other_purposes(tmp_path, monkeypatch):
+    import runpy
+    from pathlib import Path
+
+    launcher = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/bailian_credential.py"))
+    database = tmp_path / "business.sqlite3"
+    monkeypatch.setenv("AQP_DB", str(database))
+    monkeypatch.setenv("AQP_MODEL_KEY_BAILIAN", "synthetic")
+    monkeypatch.delenv("AQP_BAILIAN_AGENT_DB", raising=False)
+    monkeypatch.delenv("AQP_BAILIAN_BUSINESS_AGENT_DB", raising=False)
+    launcher["configure_agent"](True)
+    config = model_connection.ModelConfig(
+        endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model="qwen-plus", external_authorized=True,
+    )
+    monkeypatch.setenv("AQP_BAILIAN_AGENT_DB", str(database))
+    assert model_connection.model_target_allowed(database, config, "agent")
+    for purpose in ("review", "papers"):
+        assert not model_connection.model_target_allowed(database, config, purpose)
