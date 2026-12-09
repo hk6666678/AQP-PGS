@@ -131,9 +131,9 @@ def test_institute_profile_scopes_and_permissions(tmp_path: Path) -> None:
         assert "培养中期" in stages and "论文评阅期" in stages
         middle = stages["培养中期"]
         thesis = stages["论文评阅期"]
-        assert middle["due"] == 17
-        assert thesis["due"] == 13
-        assert middle["evaluated"]["denominator"] == 17
+        assert middle["due"] == 42
+        assert thesis["due"] == 18
+        assert middle["evaluated"]["denominator"] == 42
         assert sum(row["numerator"] for row in middle["tier_distribution"]) == middle["evaluated"]["numerator"]
         assert len(middle["tier_students"]) == middle["due"]
         # Sorted descending by total (None last)
@@ -142,7 +142,7 @@ def test_institute_profile_scopes_and_permissions(tmp_path: Path) -> None:
         response = client.get(url, params={"scope": "due"})
         assert response.status_code == 200, response.text
         thesis_due = next(row for row in response.json()["stages"] if row["stage"] == "论文评阅期")
-        assert thesis_due["due"] == 13
+        assert thesis_due["due"] == 18
         assert client.get(url, params={"scope": "invalid"}).status_code == 422
         before_top = next(r["numerator"] for r in middle["tier_distribution"] if r["key"] == "top")
         with connection(database) as db:

@@ -496,9 +496,9 @@ def scope_for(s):
     return {"所属学院": degree["college"], "专业": degree["major"]}
 
 
-def source_records():
+def source_records(roster=ROSTER, first_id=1):
     batches = {category: [] for category in ("basic", "courses", "topic", "midterm")}
-    for sid, s in enumerate(ROSTER, 1):
+    for sid, s in enumerate(roster, first_id):
         identity = {"学号": s["number"], "姓名": s["name"], **scope_for(s)}
         group = GROUP[s["group"]]
         mentor = next(m for m in group["mentors"] if m[0] == s["mentor"])
@@ -525,10 +525,10 @@ def source_records():
     return batches
 
 
-def insert_sources(db, actor, now):
+def insert_sources(db, actor, now, roster=ROSTER, first_id=1):
     columns = {"basic": BASIC_REQUIRED+BASIC_OPTIONAL, "courses": COURSE_REQUIRED+COURSE_OPTIONAL,
                "topic": MILESTONE_REQUIRED+MILESTONE_OPTIONAL, "midterm": MILESTONE_REQUIRED+MILESTONE_OPTIONAL}
-    for category, records in source_records().items():
+    for category, records in source_records(roster, first_id).items():
         headers = columns[category]
         data = build_xlsx([["AQP-PGS", category, "1"], headers,
                            *[[p.get(h,"") for h in headers] for _, p in records]])
@@ -565,7 +565,11 @@ def insert_groups_and_stages(db):
             mentors[number] = mid
             db.execute("INSERT INTO mentor_profiles(mentor_id,effective_on,direction,title) VALUES(?,?,?,?)",
                        (mid,start,g["direction"],title))
-    for sid,s in enumerate(ROSTER,1):
+    insert_student_stages(db, ROSTER, 1, mentors, groups)
+
+
+def insert_student_stages(db, roster, first_id, mentors, groups):
+    for sid,s in enumerate(roster,first_id):
         relations = [(s["mentor"],f"{s['entry']}-09-01",None)]
         if "former" in s:
             relations.append(s["former"])
@@ -596,21 +600,25 @@ MEETINGS = {
 }
 
 
+def save_output(db, actor, roster, table, key, title, details, authors, role):
+    participants = []
+    for rank,sid in enumerate(authors,1):
+        if sid is not None:
+            s = roster[sid-1]
+            scope = scope_for(s)
+            participants.append(dict(student_number=s["number"],name=s["name"],college=scope["所属学院"],
+                major=scope["专业"],order=rank,role=role if rank==1 else "合作完成人",association="linked"))
+    payload = json.dumps(dict(title=title,details=details,participants=participants),ensure_ascii=False)
+    ident = db.execute(f"INSERT INTO {table}_outputs(business_key,version,payload,active) VALUES(?,1,?,1)",
+                       (key,payload)).lastrowid
+    db.execute(f"INSERT INTO {table}_output_versions(output_id,version,payload,source_department,actor_id) VALUES(?,1,?,?,?)",
+               (ident,payload,SOURCE[table],actor))
+    return ident
+
+
 def insert_outputs(db, actor):
-    def save(table, key, title, details, authors, role):
-        participants = []
-        for rank,sid in enumerate(authors,1):
-            if sid is not None:
-                s = ROSTER[sid-1]
-                scope = scope_for(s)
-                participants.append(dict(student_number=s["number"],name=s["name"],college=scope["所属学院"],
-                    major=scope["专业"],order=rank,role=role if rank==1 else "合作完成人",association="linked"))
-        payload = json.dumps(dict(title=title,details=details,participants=participants),ensure_ascii=False)
-        ident = db.execute(f"INSERT INTO {table}_outputs(business_key,version,payload,active) VALUES(?,1,?,1)",
-                           (key,payload)).lastrowid
-        db.execute(f"INSERT INTO {table}_output_versions(output_id,version,payload,source_department,actor_id) VALUES(?,1,?,?,?)",
-                   (ident,payload,SOURCE[table],actor))
-        return ident
+    def save(*args):
+        return save_output(db, actor, ROSTER, *args)
 
     for p in PAPERS:
         journal, = db.execute("SELECT name FROM simulation_journals WHERE issn=?",(p["issn"],)).fetchone()

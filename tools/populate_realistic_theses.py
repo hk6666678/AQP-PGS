@@ -254,7 +254,7 @@ BENCHMARK_NOTES = {
 }
 
 
-def roster(db):
+def roster(db, *, submitted_pending=()):
     rows = db.execute("""
         SELECT s.*, e.stage,e.thesis_score,e.research_score,e.progress_score,r.cutoff,
                coalesce(u.version,r.version) AS stage_version,
@@ -295,7 +295,7 @@ def roster(db):
     # shown on the first screen. Missing review evidence stays pending.
     first = min(students, key=lambda s: s["id"])
     core = (first["college"], first["major"])
-    selected = [s for s in students if
+    selected = [s for s in students if s["id"] in submitted_pending or
                 (s["stage"] == "论文评阅期" and s["thesis_score"] is not None)
                 or (s["stage"] == "培养中期" and (s["college"], s["major"]) == core)]
     if len(selected) < 12:
@@ -640,6 +640,16 @@ def populate_paper(db, s, label, actor, rubric, folder, font, now):
         ).lastrowid
     else:
         pid, version = paper["id"], paper["version"]
+    if s["stage"] == "论文评阅期" and s["thesis_score"] is None:
+        # The manuscript and one anonymous response exist; the panel has not
+        # issued a complete review, so do not create an official score or defense.
+        db.execute(
+            """INSERT OR IGNORE INTO external_assessments(category,paper_version_id,batch,
+            anonymous_code,template_version,scores,comment,source,recorded_by)
+            VALUES('blind_reviews',?,'学位考核模拟',?,'simulation-v1',?,?,?,?)""",
+            (pid, digest[:12], dump({"quality": score}), comments[0], "学位论文合成样本", actor),
+        )
+        return pid
     items = []
     offsets = (2, -1, 1, -3, 1) if score < 70 else (1, -2, 2, 0, -1)
     for criterion, page, quote, comment, offset in zip(
