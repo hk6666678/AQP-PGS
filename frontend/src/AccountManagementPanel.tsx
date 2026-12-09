@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import React, { useEffect, useRef, useState } from "react";
 import { AccessPanel } from "./AccessPanel";
@@ -55,6 +56,7 @@ export function AccountManagementPanel({
   }, [admin]);
 
   async function perform(action: () => Promise<void>) {
+    if (busy) return;
     onError("");
     onNotice("");
     setBusy(true);
@@ -125,7 +127,7 @@ export function AccountManagementPanel({
     <>
       <section className="card" ref={accountFormRef}>
         <h2>{editingAccount ? `更改权限 · ${editingAccount.username}` : "创建个人账号"}</h2>
-        <form className="account-form" onSubmit={create}>
+        <ValidatedForm className="account-form" onSubmit={create}>
           {!editingAccount && (
             <>
               <label>
@@ -133,7 +135,7 @@ export function AccountManagementPanel({
                 <input
                   value={username}
                   autoComplete="off"
-                  pattern="[A-Za-z0-9_.-]{3,64}"
+                  pattern={"[A-Za-z0-9_.\\-]{3,64}"}
                   title="3～64位字母、数字、点、下划线或短横线"
                   onChange={(e) => setUsername(e.target.value)}
                   required
@@ -206,7 +208,7 @@ export function AccountManagementPanel({
               。保存将替换原有权限。
             </p>
           )}
-          <button disabled={busy || (accountScope === "college" && !accountCollege.trim())}>
+          <button disabled={busy}>
             {editingAccount ? "保存权限" : "创建账号"}
           </button>
           {editingAccount && (
@@ -214,7 +216,7 @@ export function AccountManagementPanel({
               取消
             </button>
           )}
-        </form>
+        </ValidatedForm>
       </section>
       <section className="card">
         <h2>
@@ -286,7 +288,7 @@ export function AccountManagementPanel({
                     </button>{" "}
                     <details>
                       <summary>重置密码</summary>
-                      <form
+                      <ValidatedForm
                         onSubmit={(event) => {
                           event.preventDefault();
                           const form = event.currentTarget;
@@ -315,7 +317,7 @@ export function AccountManagementPanel({
                           />
                         </label>
                         <button disabled={busy}>确认重置</button>
-                      </form>
+                      </ValidatedForm>
                     </details>
                     <button
                       className="secondary"

@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { CollegeSelect } from "./CollegeSelect";
 import { useEffect, useState } from "react";
 
@@ -54,17 +56,15 @@ function ConsistencyChecks() {
   const [busy, setBusy] = useState(false);
   async function run(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     setResult(undefined);
     try {
       const params = new URLSearchParams({ college, major });
       const response = await fetch(`/api/consistency/checks?${params}`);
-      const value = await response.json();
-      if (!response.ok) {
-        throw Error(typeof value.detail === "string" ? value.detail : "核对失败，请稍后重试");
-      }
-      setResult(value as Result);
+      if (!response.ok) throw await responseError(response, "核对失败，请稍后重试");
+      setResult(await response.json() as Result);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -79,18 +79,18 @@ function ConsistencyChecks() {
         交叉比对同一个学生在不同部门登记的数据是否对得上：课程成绩、选题中期、学位论文、指导关系和档案里的日期。
         这里只指出差异，不会改动任何记录。
       </p>
-      <form onSubmit={(event) => void run(event)}>
+      <ValidatedForm onSubmit={(event) => void run(event)}>
         <CollegeSelect label="核对学院" name="college" required value={college} onChange={setCollege} />
         <label>
           核对专业
           <input name="major" required maxLength={100} value={major} onChange={(e) => setMajor(e.target.value)} />
         </label>
         <button disabled={busy}>{busy ? "正在核对…" : "开始核对"}</button>
-      </form>
+      </ValidatedForm>
       {error && <p role="alert">{error}</p>}
       {result && (
         <section aria-label="核对结果">
-          <p>
+          <p role="status">
             {result.college}／{result.major} · 共核对 {result.students} 名在册学生 ·{" "}
             {found > 0 ? `有 ${found} 项发现差异` : "各项均未发现差异"} ·{" "}
             {new Date(result.generated_at * 1000).toLocaleString()}

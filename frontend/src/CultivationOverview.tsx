@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useRef, useState } from "react";
 import type { Snapshot } from "./AnalysisPanel";
 import { StudentAlerts } from "./ProcessAlerts";
@@ -125,7 +126,7 @@ export function CultivationOverview({ csrf, showSnapshot, target, onTopicChanged
   return (
     <>
       {targetError && <p role="alert">{targetError}</p>}
-      {!target && <form className="cultivation-scope" onSubmit={(event) => {
+      {!target && <ValidatedForm className="cultivation-scope" onSubmit={(event) => {
         event.preventDefault();
         const student = roster?.items.find((item) => String(item.id) === studentId);
         if (student) void load({
@@ -157,7 +158,7 @@ export function CultivationOverview({ csrf, showSnapshot, target, onTopicChanged
             : roster.total > pageSize ? <p>共 {roster.total} 人，输入姓名或编号缩小范围。</p> : null}
           <button disabled={!studentId}>查看培养过程</button>
         </fieldset>
-      </form>}
+      </ValidatedForm>}
       {running && <p role="status">正在分析课程、选题和中期。</p>}
       {result && (
         <>

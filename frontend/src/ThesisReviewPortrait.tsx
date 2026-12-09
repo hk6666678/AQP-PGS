@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { useState } from "react";
 
 export type ThesisEvidence = {
@@ -97,8 +98,8 @@ export function PaperReviewActions({ id, ready, csrf, onReviewed }: {
       const response = await fetch(`/api/papers/${id}/thesis-review`, {
         method: "POST", headers: { "X-CSRF-Token": csrf },
       });
+      if (!response.ok) throw await responseError(response, "论文评阅失败");
       const data = await response.json();
-      if (!response.ok) throw Error(data.detail || "论文评阅失败");
       setResult(data);
       onReviewed?.();
     } catch (err) {

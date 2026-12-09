@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useState, type FormEvent } from "react";
 
 type KnowledgeDoc = {
@@ -59,6 +61,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
 
   async function uploadDoc(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     setBusy(true);
     setError("");
@@ -70,8 +73,8 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
         headers: { "X-CSRF-Token": csrf },
         body: fd,
       });
+      if (!res.ok) throw await responseError(res, "入库失败");
       const data = await res.json();
-      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "入库失败");
       setNotice(`已入库「${data.title}」，自动切分为 ${data.chunk_count} 个知识片段`);
       form.reset();
       await loadDocs();
@@ -83,10 +86,12 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
   }
 
   async function removeDoc(doc: KnowledgeDoc) {
+    if (busy) return;
     const confirmed = window.confirm(
       `确认删除知识文档「${doc.title}」？其全部 ${doc.chunk_count} 个知识切片将一并删除，且不可恢复。`,
     );
     if (!confirmed) return;
+    setBusy(true);
     setError("");
     setNotice("");
     try {
@@ -103,6 +108,8 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
       await runSearch();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败，请稍后重试");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -120,13 +127,13 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
         </span>
       </div>
 
-      {notice && <div className="iw-result-box">{notice}</div>}
+      {notice && <div className="iw-result-box" role="status">{notice}</div>}
       {error && <p role="alert" className="error">{error}</p>}
 
       <div className="sr-two-col" style={{ marginBottom: 16 }}>
         <div className="sr-card">
           <h4>RAG 检索测试</h4>
-          <form
+          <ValidatedForm
             className="iw-upload-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -141,7 +148,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
               style={{ flex: 1 }}
             />
             <button type="submit">检索 Top-5</button>
-          </form>
+          </ValidatedForm>
           {hits.length > 0 ? (
             <div className="iw-checks">
               {hits.map((h, idx) => (
@@ -164,8 +171,14 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
 
         <div className="sr-card">
           <h4>录入 / 上传知识文档</h4>
-          <form onSubmit={(e) => void uploadDoc(e)}>
-            <label>文档标题<input name="title" required placeholder="例如：2026年博士拔尖人才评审细则" /></label>
+          <ValidatedForm maxFileBytes={2_000_000} onSubmit={uploadDoc} validate={form => {
+            const fields = new FormData(form);
+            const file = fields.get("file");
+            if (!(file instanceof File && file.name) && !String(fields.get("content") ?? "").trim()) {
+              return "请粘贴知识文档正文或选择上传文件";
+            }
+          }}>
+            <label>文档标题<input name="title" required maxLength={200} placeholder="例如：2026年博士拔尖人才评审细则" /></label>
             <div className="sr-two-col">
               <label>
                 分类
@@ -176,15 +189,15 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
                   <option value="典型案例">典型案例</option>
                 </select>
               </label>
-              <label>来源部门<input name="source" defaultValue="研究生院 / 学院" /></label>
+              <label>来源部门<input name="source" maxLength={100} defaultValue="研究生院 / 学院" /></label>
             </div>
             <label>上传文件（.txt / .md / .docx，可选）<input type="file" name="file" accept=".txt,.md,.docx" /></label>
-            <label>或直接粘贴正文<textarea name="content" rows={4} placeholder="粘贴评审条文或培养规范，系统自动按段落切片…" /></label>
+            <label>或直接粘贴正文<textarea name="content" maxLength={200000} rows={4} placeholder="粘贴评审条文或培养规范，系统自动按段落切片…" /></label>
             <button type="submit" disabled={busy}>
               {busy && <span className="btn-spinner" aria-hidden="true" />}
               {busy ? "正在切片入库…" : "切片并入库"}
             </button>
-          </form>
+          </ValidatedForm>
         </div>
       </div>
 
@@ -208,7 +221,7 @@ export function KnowledgeBasePanel({ csrf }: { csrf: string }) {
                 <td>{d.source}</td>
                 <td className="sr-num num">{d.chunk_count}</td>
                 <td>
-                  <button type="button" className="sr-clear-filter" onClick={() => void removeDoc(d)}>
+                  <button type="button" className="sr-clear-filter" disabled={busy} onClick={() => void removeDoc(d)}>
                     删除
                   </button>
                 </td>

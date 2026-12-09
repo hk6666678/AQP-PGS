@@ -1,3 +1,6 @@
+import { apiErrorMessage, responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
+import { ImportFeedback, type ImportResult, type ImportRowError } from "./ImportFeedback";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -37,7 +40,10 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
   const [journals, setJournals] = useState<JournalItem[]>([]);
   const [papers, setPapers] = useState<PaperCitationItem[]>([]);
   const [query, setQuery] = useState("");
+  const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -75,13 +81,20 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
     const fd = new FormData(form);
     setError("");
     setNotice("");
+    const name = String(fd.get("name") ?? "").trim();
+    if (!name) {
+      setError("请输入期刊名称");
+      return;
+    }
+    if (saving) return;
+    setSaving(true);
     const impRaw = String(fd.get("impact_factor") ?? "").trim();
     try {
       const res = await fetch("/api/journal-knowledge", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify({
-          name: String(fd.get("name") ?? "").trim(),
+          name,
           issn: String(fd.get("issn") ?? "").trim(),
           discipline: String(fd.get("discipline") ?? "").trim() || "管理科学与工程 / 交叉学科",
           cas_quartile: String(fd.get("cas_quartile") ?? "").trim(),
@@ -93,22 +106,54 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(typeof data.detail === "string" ? data.detail : "保存失败，请稍后重试");
+        setError(apiErrorMessage(res.status, data.detail, "保存失败，请稍后重试"));
         return;
       }
-      setNotice(`已保存期刊「${data.name}」`);
+      setNotice(`已${data.updated ? "更新" : "新增"}期刊「${data.name}」`);
       form.reset();
       await loadJournals();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败，请稍后重试");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function importJournals(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setImporting(true);
+    setImportResult(undefined);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch("/api/journal-knowledge/import", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        body: new FormData(form),
+      });
+      if (!res.ok) throw await responseError(res, "期刊导入失败");
+      const data = await res.json();
+      const { upserted, duplicates, errors } = data as { upserted: number; duplicates: number; errors: ImportRowError[] };
+      setImportResult({ imported: upserted, skipped: duplicates + errors.length, duplicates, invalid: errors.length, errors });
+      if (upserted) {
+        form.reset();
+        await loadJournals();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "期刊导入失败");
+    } finally {
+      setImporting(false);
     }
   }
 
   async function removeJournal(journal: JournalItem) {
+    if (saving) return;
     const confirmed = window.confirm(
       `确认删除期刊条目「${journal.name}」？删除后不可恢复。`,
     );
     if (!confirmed) return;
+    setSaving(true);
     setError("");
     setNotice("");
     try {
@@ -124,10 +169,13 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
       await loadJournals();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败，请稍后重试");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function fetchCitation(paper: PaperCitationItem) {
+    if (busyId !== null) return;
     setBusyId(paper.id);
     setError("");
     setNotice("");
@@ -136,8 +184,8 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
         method: "POST",
         headers: { "X-CSRF-Token": csrf },
       });
+      if (!res.ok) throw await responseError(res, "检索失败");
       const data = await res.json();
-      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "检索失败");
       setNotice(`「${paper.title}」检索成功：引用量 ${data.cited_by_count} 次（来源：${data.source}）`);
       await loadPapers();
     } catch (err) {
@@ -174,7 +222,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
         </div>
       </div>
 
-      {notice && <div className="iw-result-box">{notice}</div>}
+      {notice && <div className="iw-result-box" role="status">{notice}</div>}
       {error && <p role="alert" className="error">{error}</p>}
 
       {tab === "journals" && (
@@ -183,7 +231,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
             <strong>权威分级打分策略（响应“破五唯” · 学科目录分档 + 代表作封顶制）：</strong>
             A+ 顶刊（CNS，100 分）· A 一档（中科院一区 Top / CCF-A / UTD24 / FMS-T1，80–90 分）· B 二档（中科院二区 / CCF-B / CSSCI，60–75 分）· C 三档（核心期刊，40–55 分）；可按学院目录随时调整。
           </div>
-          <form
+          <ValidatedForm
             className="iw-upload-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -197,24 +245,33 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               onChange={(e) => setQuery(e.target.value)}
             />
             <button type="submit">检索期刊</button>
-          </form>
+          </ValidatedForm>
 
           <details className="sr-details" style={{ marginBottom: 14 }}>
             <summary>新增或更新期刊条目</summary>
-            <form onSubmit={(e) => void saveJournal(e)} style={{ marginTop: 10 }}>
+            <ValidatedForm onSubmit={(e) => void saveJournal(e)} style={{ marginTop: 10 }}>
               <div className="sr-two-col">
-                <label>期刊名称<input name="name" required placeholder="例如：Nature / 管理世界" /></label>
-                <label>ISSN<input name="issn" placeholder="例如：0028-0836" /></label>
-                <label>中科院分区<input name="cas_quartile" placeholder="例如：一区 Top" /></label>
-                <label>CCF 分级<input name="ccf_rank" placeholder="例如：CCF-A" /></label>
-                <label>影响因子<input name="impact_factor" type="number" step="0.1" placeholder="例如：12.5" /></label>
-                <label>重要度分值<input name="importance_points" type="number" step="0.5" defaultValue="80" required /></label>
+                <label>期刊名称<input name="name" required maxLength={200} placeholder="例如：Nature / 管理世界" /></label>
+                <label>ISSN<input name="issn" required maxLength={9} pattern="[0-9]{4}-?[0-9]{3}[0-9Xx]" title="ISSN 须为 8 位，末位可以是 X，例如 0028-0836" placeholder="例如：0028-0836" /></label>
+                <label>中科院分区<input name="cas_quartile" maxLength={40} placeholder="例如：一区 Top" /></label>
+                <label>CCF 分级<input name="ccf_rank" maxLength={40} placeholder="例如：CCF-A" /></label>
+                <label>影响因子<input name="impact_factor" type="number" min="0" max="500" step="0.1" placeholder="例如：12.5" /></label>
+                <label>重要度分值<input name="importance_points" type="number" min="0" max="200" step="0.5" defaultValue="80" required /></label>
               </div>
-              <label>目录标签<input name="catalogue" placeholder="例如：国际顶刊 / 中文核心A类" /></label>
-              <button type="submit">保存期刊</button>
-            </form>
+              <label>目录标签<input name="catalogue" maxLength={160} placeholder="例如：国际顶刊 / 中文核心A类" /></label>
+              <button type="submit" disabled={saving}>{saving ? "处理中…" : "保存期刊"}</button>
+            </ValidatedForm>
           </details>
 
+          <details className="sr-details" style={{ marginBottom: 14 }}>
+            <summary>批量导入期刊</summary>
+            <p>支持 Excel 和 CSV，表头需包含期刊名称。已有同名期刊将跳过。</p>
+            <ValidatedForm maxFileBytes={10 * 1024 * 1024} className="iw-upload-form" onSubmit={importJournals}>
+              <label>期刊文件<input type="file" name="file" accept=".xlsx,.csv" required /></label>
+              <button type="submit" disabled={importing}>上传期刊</button>
+            </ValidatedForm>
+            {importResult && <ImportFeedback result={importResult} />}
+          </details>
           <div className="table-wrap">
             <table>
               <thead>
@@ -243,7 +300,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                         <strong>{j.importance_points}</strong>
                       </td>
                       <td>
-                        <button type="button" className="sr-clear-filter" onClick={() => void removeJournal(j)}>
+                        <button type="button" className="sr-clear-filter" disabled={saving || importing} onClick={() => void removeJournal(j)}>
                           删除
                         </button>
                       </td>
@@ -284,7 +341,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                     <button
                       type="button"
                       className="sr-clear-filter"
-                      disabled={busyId === p.id}
+                      disabled={busyId !== null}
                       onClick={() => void fetchCitation(p)}
                     >
                       {busyId === p.id && <span className="btn-spinner" aria-hidden="true" />}

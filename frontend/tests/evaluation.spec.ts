@@ -92,7 +92,7 @@ test("simulation rule, scoring, history, charts and authorized export", async ({
   await page.getByRole("button", { name: "上传并预览" }).click();
   await expect(page.getByText("可导入 1 条 / 校验未通过 1 条")).toBeVisible();
   await page.getByRole("button", { name: "确认导入有效行" }).click();
-  await expect(page.getByText(/已导入 1 条/)).toBeVisible();
+  await expect(page.getByText(/成功导入 1 条/)).toBeVisible();
   await page.getByRole("button", { name: "科研成果导入", exact: true }).click();
   await page.getByRole("tab", { name: "专利", exact: true }).click();
   await page.locator("summary").filter({ hasText: /^导入/ }).first().click();

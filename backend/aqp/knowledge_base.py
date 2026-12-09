@@ -178,14 +178,30 @@ def register_knowledge_base(
         if len(category.strip()) > 100 or len(source.strip()) > 100:
             raise HTTPException(400, "分类或来源过长（上限 100 字）")
         if not text:
+            if file_name:
+                raise HTTPException(400, "上传的知识文档没有可入库的正文")
             raise HTTPException(400, "请粘贴知识文档正文或上传 .txt / .md / .docx 文件")
         if len(text) > 200_000:
             raise HTTPException(400, "知识文档正文过长（上限 20 万字符）")
         chunks = _chunk_text(text)
+        if not chunks:
+            raise HTTPException(400, "知识文档没有可入库的正文")
         now = int(time.time())
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
+            candidates = db.execute(
+                "SELECT id FROM knowledge_documents WHERE chunk_count=?",
+                (len(chunks),),
+            )
+            for candidate in candidates:
+                existing = db.execute(
+                    "SELECT content FROM knowledge_chunks WHERE doc_id=? ORDER BY chunk_index",
+                    (candidate["id"],),
+                )
+                if [row["content"] for row in existing] == chunks:
+                    raise HTTPException(409, "相同正文的知识文档已入库，重复导入已跳过")
             try:
                 cur = db.execute(
                     """INSERT INTO knowledge_documents

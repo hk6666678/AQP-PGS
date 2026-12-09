@@ -59,7 +59,7 @@ test("basic Excel preview then confirmed archive", async ({ page }) => {
   await expect(page.getByText("列名映射 · 学生编号 → 学号")).toBeVisible();
   await expect(page.getByText("可导入 1 条 / 校验未通过 1 条")).toBeVisible();
   await page.getByRole("button", { name: "确认导入有效行" }).click();
-  await expect(page.getByText("导入完成：成功导入 1 条，跳过重复/异常 1 条")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "成功导入 1 条，跳过 1 条" })).toBeVisible();
   await page.getByText("导入学生档案", { exact: true }).click();
   await page.getByLabel("基础信息 Excel").setInputFiles(excel);
   await page.getByRole("button", { name: "上传并预览" }).click();

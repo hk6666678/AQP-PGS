@@ -10,6 +10,16 @@ test('synthetic paper upload worker failure retry and replacement',async({page})
  const preview=await page.request.post('/api/imports/basic/preview',{headers,multipart:{source_department:'论文合成来源',file:{name:'synthetic.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook}}});expect(preview.status()).toBe(200);const batch=await preview.json();expect((await page.request.post(`/api/imports/${batch.id}/confirm`,{headers})).status()).toBe(200);
  const students=await(await page.request.get('/api/students')).json();const student=students.items.find((s:{student_number:string})=>s.student_number==='PAPER-SYN-11');expect(student).toBeTruthy();
  await page.getByRole('button',{name:'学位论文上传',exact:true}).click();await page.getByLabel('研究生',{exact:true}).selectOption(String(student.id));await page.getByLabel('标题',{exact:true}).fill('合成论文闭环');await page.getByLabel('论文PDF').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic damaged PDF')});await page.getByLabel('已核对 PDF 涉及的全部学生').check();await page.getByRole('button',{name:'上传新版本并排队'}).click();await expect(page.getByText('文件损坏或不可用',{exact:false})).toBeVisible();await page.getByRole('button',{name:'重试解析',exact:true}).click();await expect(page.getByText('文件损坏或不可用',{exact:false})).toBeVisible();const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('link',{name:'下载原件'}).click()]);expect(download.suggestedFilename()).toBe('synthetic.pdf');
+ let repeatedUploads = 0;
+ await page.route('**/api/papers', route => {
+   if (route.request().method() === 'POST') repeatedUploads++;
+   return route.continue();
+ });
+ await page.getByLabel('论文PDF').setInputFiles({name:'renamed.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic damaged PDF')});
+ await page.getByLabel('已核对 PDF 涉及的全部学生').check();
+ await page.getByRole('button',{name:'上传新版本并排队'}).click();
+ await expect(page.getByRole('alert').filter({hasText:'该学生已上传相同的论文文件'})).toBeVisible();
+ expect(repeatedUploads).toBe(0);
 
  } finally {if(original)await grants(original);}
 });

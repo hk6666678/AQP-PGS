@@ -1,3 +1,4 @@
+import { apiErrorMessage } from "./api";
 import { useEffect, useRef, useState } from "react";
 
 type GroupAbility = {
@@ -162,7 +163,7 @@ export function ComprehensiveThesisEvalCard({
       });
       const json = await res.json();
       if (reqPaperId !== activePaperRef.current) return;
-      if (!res.ok) throw Error(typeof json.detail === "string" ? json.detail : "综合评价失败");
+      if (!res.ok) throw Error(apiErrorMessage(res.status, json.detail, "综合评价失败"));
       setData(json as ComprehensiveResult);
     } catch (err) {
       if (reqPaperId === activePaperRef.current) {

@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { EvidenceDetails } from "./EvidenceDetails";
 import { useState } from "react";
 type Entry = {
@@ -38,12 +39,12 @@ export function RecordPanel({ csrf }: { csrf: string }) {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (!r.ok) throw await responseError(r, "请检查输入");
     const d = await r.json();
-    if (!r.ok)
-      throw Error(typeof d.detail === "string" ? d.detail : "请检查输入");
     return d;
   }
   async function run(f: () => Promise<void>) {
+    if (busy) return;
     E("");
     setNotice("");
     setBusy(true);
@@ -82,7 +83,7 @@ export function RecordPanel({ csrf }: { csrf: string }) {
     const next = await call(`/api/records/${category}/${selected.id}`);
     choose(next);
     await refresh();
-    if (op === "void") setNotice("记录已作废，已从有效记录列表移除。");
+    setNotice(op === "void" ? "记录已作废，已从有效记录列表移除。" : "更正已保存为新版本。");
   }
   return (
     <section className="card">

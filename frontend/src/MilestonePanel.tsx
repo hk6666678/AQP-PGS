@@ -1,4 +1,6 @@
-import { ImportFeedback, type ImportResult } from "./ImportFeedback";
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
+import { ImportFeedback, importBatchResult, type ImportResult } from "./ImportFeedback";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { AttachmentPanel } from "./AttachmentPanel";
@@ -38,6 +40,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
     [busy, setBusy] = useState(false);
   const canConfirm = batch !== null && !batch.confirmed && ((batch.counts.ready ?? 0) + (batch.counts.pending ?? 0)) > 0;
   async function act(action: () => Promise<void>) {
+    if (busy) return;
     setError("");
     setBusy(true);
     try {
@@ -64,11 +67,8 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
         headers: { "X-CSRF-Token": csrf },
         body,
       });
+      if (!response.ok) throw await responseError(response, "导入失败");
       const result = await response.json();
-      if (!response.ok)
-        throw new Error(
-          typeof result.detail === "string" ? result.detail : "导入失败",
-        );
       setBatch(result);
     });
   }
@@ -106,10 +106,10 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             下载明确标注的合成样例（含错误行）
           </a>
         </p>
-        <form
+        <ValidatedForm maxFileBytes={8 * 1024 * 1024}
           onSubmit={(e) => {
             e.preventDefault();
-            void upload();
+            return upload();
           }}
         >
           <CollegeSelect label="来源学院" value={college} onChange={setCollege} />
@@ -139,7 +139,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             />
           </label>
           <button disabled={busy}>上传并预览</button>
-        </form>
+        </ValidatedForm>
         {batch && (
           <>
             {Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (
@@ -165,7 +165,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
                     csrf,
                   )) as Batch;
                   const imported = (confirmed.counts.imported ?? 0) + (confirmed.counts.pending ?? 0);
-                  setImportResult({ imported, skipped: confirmed.total - imported });
+                  setImportResult(importBatchResult(confirmed, imported));
                   setBatch(imported === 0 || confirmed.counts.pending ? confirmed : null);
                   if (imported === 0) return;
                   setFile(null);

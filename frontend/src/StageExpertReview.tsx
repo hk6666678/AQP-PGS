@@ -1,3 +1,5 @@
+import { apiErrorMessage, responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type EvidenceRefItem = {
@@ -224,7 +226,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       });
       const data = await response.json();
       if (signal.aborted) return;
-      if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "模型解释生成失败");
+      if (!response.ok) throw Error(apiErrorMessage(response.status, data.detail, "模型解释生成失败"));
       const text = typeof data.review_explanation === "string" ? data.review_explanation : "";
       const nextEntry: ExplanationEntry = {
         text,
@@ -274,8 +276,8 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
           decision: fields.get("decision"), reason: fields.get("reason"), context: portrait.review_context,
         }),
       });
+      if (!response.ok) throw await responseError(response, "请检查复核判断和理由");
       const data = await response.json();
-      if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "请检查复核判断和理由");
       setHistory(data.review_history);
       form.reset();
     } catch (err) {
@@ -393,7 +395,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
       </div>
     ))}
     {explanationError && <p role="alert" className="error">{explanationError}</p>}
-    {portrait.review_can_write && <form onSubmit={event => void submitReview(event)}>
+    {portrait.review_can_write && <ValidatedForm onSubmit={event => void submitReview(event)}>
       <label>复核判断<select name="decision">
         <option>建议列为候选</option><option>不建议列为候选</option><option>待补充材料</option>
       </select></label>
@@ -402,7 +404,7 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         {reviewBusy && <span className="btn-spinner" aria-hidden="true" />}
         保存专家复核
       </button>
-    </form>}
+    </ValidatedForm>}
     {reviewError && <p role="alert" className="error">{reviewError}</p>}
     {history.length > 0 && <ul className="review-history" aria-label="专家复核历史">{history.map(entry => <li className="review-history-item" key={entry.id}>
       <strong>{entry.decision}</strong> · {entry.reviewer} · <time dateTime={entry.reviewed_at}>

@@ -1,4 +1,6 @@
-import { ImportFeedback, type ImportResult } from "./ImportFeedback";
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
+import { ImportFeedback, importBatchResult, type ImportResult } from "./ImportFeedback";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { StagePortrait } from "./StagePortrait";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
@@ -186,6 +188,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
   }, [fetcher, list, mobilityOnly]);
   const canConfirm = batch !== null && !batch.confirmed && (batch.counts.ready ?? 0) > 0;
   async function act(action: () => Promise<void>) {
+    if (busy) return;
     setError("");
     setBusy(true);
     try {
@@ -211,11 +214,8 @@ export function StudentPanel({ csrf, fetcher }: Props) {
         headers: { "X-CSRF-Token": csrf },
         body,
       });
+      if (!response.ok) throw await responseError(response, "导入失败");
       const result = await response.json();
-      if (!response.ok)
-        throw new Error(
-          typeof result.detail === "string" ? result.detail : "导入失败",
-        );
       setBatch(result);
     });
   }
@@ -252,10 +252,10 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             下载明确标注的合成样例（含错误行）
           </a>
         </p>
-        <form
+        <ValidatedForm maxFileBytes={8 * 1024 * 1024}
           onSubmit={(e) => {
             e.preventDefault();
-            void upload();
+            return upload();
           }}
         >
           <label>
@@ -278,7 +278,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             />
           </label>
           <button disabled={busy}>上传并预览</button>
-        </form>
+        </ValidatedForm>
         {batch && (
           <>
             {Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (
@@ -304,7 +304,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                     csrf,
                   )) as Batch;
                   const imported = confirmed.counts.imported ?? 0;
-                  setImportResult({ imported, skipped: confirmed.total - imported });
+                  setImportResult(importBatchResult(confirmed, imported));
                   setBatch(imported > 0 ? null : confirmed);
                   if (imported === 0) return;
                   setFile(null);
@@ -345,12 +345,12 @@ export function StudentPanel({ csrf, fetcher }: Props) {
       <section className="card">
         <h2>统一学生档案</h2>
         <a className="diagnosis-export-btn" href={`/api/students/export.xlsx?${exportFilters}`} download>导出 Excel</a>
-        <form onSubmit={(event) => { event.preventDefault(); void load(); }}>
+        <ValidatedForm onSubmit={(event) => { event.preventDefault(); void load(); }}>
           <label>查找学生档案
             <input type="search" placeholder="输入姓名、学号或研究编号" value={studentQuery} onChange={(event) => setStudentQuery(event.target.value)} />
           </label>
           <button disabled={busy}>查找学生</button>
-        </form>
+        </ValidatedForm>
         <details className="task-details">
         <summary>筛选学生</summary>
         <div className="account-form">

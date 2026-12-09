@@ -1,5 +1,7 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useState, type FormEvent } from "react";
-import { ImportFeedback } from "./ImportFeedback";
+import { ImportFeedback, type ImportRowError } from "./ImportFeedback";
 
 type CheckBucket = {
   count: number;
@@ -30,6 +32,7 @@ type UploadResult = {
   inserted: number;
   skipped_duplicate: number;
   invalid: number;
+  errors: ImportRowError[];
   duplicates: string[];
   account_sync: { conflicts: string[] };
 };
@@ -72,13 +75,14 @@ export function ImportWizardPanel({
   async function handleUpload(
     e: FormEvent<HTMLFormElement>,
     endpoint: string,
-    onDone: (res: UploadResult) => void,
+    onDone: (res: UploadResult | null) => void,
   ) {
     e.preventDefault();
     const form = e.currentTarget;
     const fileInput = form.elements.namedItem("file") as HTMLInputElement | null;
     const file = fileInput?.files?.[0];
     if (!file) return;
+    onDone(null);
     setBusy(true);
     setError("");
     try {
@@ -89,8 +93,8 @@ export function ImportWizardPanel({
         headers: { "X-CSRF-Token": csrf },
         body: fd,
       });
+      if (!res.ok) throw await responseError(res, "导入失败");
       const data = await res.json();
-      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "导入失败");
       onDone(data as UploadResult);
       await loadCompleteness();
     } catch (err) {
@@ -142,18 +146,18 @@ export function ImportWizardPanel({
           <p className="sr-muted-note">
             支持 `.xlsx` / `.csv`，表头需包含：<code>学号</code>、<code>姓名</code>（可选：学院、专业、层次、入学年份）。重复学号将自动跳过。
           </p>
-          <form
+          <ValidatedForm maxFileBytes={10 * 1024 * 1024}
             className="iw-upload-form"
-            onSubmit={(e) => void handleUpload(e, "/api/import-wizard/students", setStudentResult)}
+            onSubmit={(e) => handleUpload(e, "/api/import-wizard/students", setStudentResult)}
           >
-            <input type="file" name="file" accept=".xlsx,.csv" required />
+            <input type="file" aria-label="选择导入表格" name="file" accept=".xlsx,.csv" required />
             <button type="submit" disabled={busy}>
               {busy ? "正在校验并导入…" : "上传并防重导入"}
             </button>
-          </form>
+          </ValidatedForm>
           {studentResult && (
             <div className="iw-result-box">
-              <ImportFeedback result={{ imported: studentResult.inserted, skipped: studentResult.skipped_duplicate + studentResult.invalid }} />
+              <ImportFeedback result={{ imported: studentResult.inserted, skipped: studentResult.skipped_duplicate + studentResult.invalid, duplicates: studentResult.skipped_duplicate, invalid: studentResult.invalid, errors: studentResult.errors }} />
               <strong>本次导入结果：</strong>
               共 {studentResult.total} 行 · 新增 <strong>{studentResult.inserted}</strong> 条 · 重复已跳过{" "}
               <strong>{studentResult.skipped_duplicate}</strong> 条 · 异常 {studentResult.invalid} 条
@@ -175,18 +179,18 @@ export function ImportWizardPanel({
           <p className="sr-muted-note">
             支持 `.xlsx` / `.csv`，表头需包含：<code>导师工号</code>、<code>姓名</code>（可选：学院、专业）。重复工号将自动跳过。
           </p>
-          <form
+          <ValidatedForm maxFileBytes={10 * 1024 * 1024}
             className="iw-upload-form"
-            onSubmit={(e) => void handleUpload(e, "/api/import-wizard/mentors", setMentorResult)}
+            onSubmit={(e) => handleUpload(e, "/api/import-wizard/mentors", setMentorResult)}
           >
-            <input type="file" name="file" accept=".xlsx,.csv" required />
+            <input type="file" aria-label="选择导入表格" name="file" accept=".xlsx,.csv" required />
             <button type="submit" disabled={busy}>
               {busy ? "正在校验并导入…" : "上传并防重导入"}
             </button>
-          </form>
+          </ValidatedForm>
           {mentorResult && (
             <div className="iw-result-box">
-              <ImportFeedback result={{ imported: mentorResult.inserted, skipped: mentorResult.skipped_duplicate + mentorResult.invalid }} />
+              <ImportFeedback result={{ imported: mentorResult.inserted, skipped: mentorResult.skipped_duplicate + mentorResult.invalid, duplicates: mentorResult.skipped_duplicate, invalid: mentorResult.invalid, errors: mentorResult.errors }} />
               <strong>本次导入结果：</strong>
               共 {mentorResult.total} 行 · 新增 <strong>{mentorResult.inserted}</strong> 条 · 重复已跳过{" "}
               <strong>{mentorResult.skipped_duplicate}</strong> 条 · 异常 {mentorResult.invalid} 条

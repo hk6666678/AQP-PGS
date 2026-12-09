@@ -111,8 +111,15 @@ test("agent answers and evidence respect the student's program and stage permiss
     for await (const chunk of req) body += chunk;
     const prompt = JSON.parse(JSON.parse(body).messages.at(-1).content);
     const content = prompt.tool_result ? `当前授权范围共 ${prompt.tool_result.total} 名学生。` : JSON.stringify({tool:"student_counts"});
-    res.writeHead(200,{"content-type":"application/json"});
-    res.end(JSON.stringify({id:"synthetic",object:"chat.completion",model:"browser-test",choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content}}]}));
+    if (JSON.parse(body).stream) {
+      res.writeHead(200, {"content-type":"text/event-stream"});
+      const chunk = {id:"synthetic", object:"chat.completion.chunk", model:"browser-test"};
+      res.write(`data: ${JSON.stringify({...chunk, choices:[{index:0, delta:{role:"assistant", content}, finish_reason:null}]})}\n\n`);
+      res.end("data: [DONE]\n\n");
+    } else {
+      res.writeHead(200,{"content-type":"application/json"});
+      res.end(JSON.stringify({id:"synthetic",object:"chat.completion",model:"browser-test",choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content}}]}));
+    }
   });
   await new Promise<void>(resolve=>model.listen(0,"127.0.0.1",resolve));
   const original = await (await page.request.get("/api/model/config")).json();
@@ -130,12 +137,17 @@ test("agent answers and evidence respect the student's program and stage permiss
       await click(p,"Agent 智能问答");
       async function ask(question:string, enter = false) {
         await p.getByLabel("问题",{exact:true}).fill(question);
-        const result = p.waitForResponse(r=>r.url().endsWith("/api/agent/query"));
+        const result = p.waitForResponse(r=>r.url().endsWith("/api/agent/query/stream"));
         if (enter) await p.getByLabel("问题",{exact:true}).press("Enter");
         else await click(p,"发送问题");
         const response = await result;
         expect(response.ok(),await response.text()).toBeTruthy();
-        return response.json();
+        const messages = (await response.text()).split("\n")
+          .filter(line => line.startsWith("data: "))
+          .map(line => JSON.parse(line.slice(6)));
+        const done = messages.find(message => message.type === "done");
+        expect(done, JSON.stringify(messages)).toBeTruthy();
+        return done.result;
       }
       const count = await ask("我有权限查看多少名学生？");
       expect(count.tool_result.total).toBe(full ? 2 : 1);

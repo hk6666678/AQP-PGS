@@ -1,8 +1,6 @@
 """Journal importance knowledge base and live paper citation fetcher (OpenAlex / Crossref)."""
 from __future__ import annotations
 
-import csv
-import io
 import json
 import logging
 import sqlite3
@@ -18,12 +16,12 @@ from typing import Annotated, Any
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aqp.accounts import require_admin
+from aqp.import_wizard import read_import_table, read_limited
 from aqp.research_outputs import current_participant
 from aqp.store import audit, connection
-from aqp.tabular import excel_rows
 
 
 class JournalPayload(BaseModel):
@@ -129,6 +127,10 @@ def register_journal_knowledge(
         with connection(path) as db:
             actor, _ = current(db, request)
             require_admin(actor)
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM journal_knowledge WHERE name=?", (body.name,)).fetchone()
+            if existing and all(existing[key] == value for key, value in body.model_dump().items()):
+                raise HTTPException(409, "该期刊及字段内容已存在，重复录入已跳过")
             db.execute(
                 """INSERT INTO journal_knowledge
                    (name, issn, discipline, cas_quartile, ccf_rank, impact_factor, importance_points, catalogue,
@@ -166,7 +168,7 @@ def register_journal_knowledge(
             row = db.execute("SELECT * FROM journal_knowledge WHERE name=?", (body.name,)).fetchone()
             audit(db, actor["id"], "journal_knowledge.upsert", str(row["id"]))
             db.commit()
-            return dict(row)
+            return {**dict(row), "updated": existing is not None}
 
     @app.delete("/api/journal-knowledge/{journal_id}", status_code=204)
     def delete_journal(journal_id: int, request: Request) -> None:
@@ -182,64 +184,46 @@ def register_journal_knowledge(
         with connection(path) as db:
             actor, _ = current(db, request)
             require_admin(actor)
-        raw = await file.read(10 * 1024 * 1024 + 1)
-        if len(raw) > 10 * 1024 * 1024:
-            raise HTTPException(413, "文件超过10MB")
-        lower = (file.filename or "").lower()
-        rows: list[dict[str, str]] = []
-        if lower.endswith(".csv"):
-            for r in csv.DictReader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))):
-                rows.append({str(k).strip(): str(v or "").strip() for k, v in r.items() if k})
-                if len(rows) > 20000:
-                    raise HTTPException(422, "数据行数超过20000")
-        elif lower.endswith(".xlsx"):
-            with excel_rows(raw) as it:
-                header = [str(c or "").strip() for c in next(it, [])]
-                for vals in it:
-                    rows.append({header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]})
-                    if len(rows) > 20000:
-                        raise HTTPException(422, "数据行数超过20000")
-        else:
-            raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
+        raw = await read_limited(file)
+        columns = {"期刊名称": ("期刊名称", "期刊", "name")}
+        rows = read_import_table(file.filename or "", raw, columns)
 
         upserted = 0
+        duplicates = 0
+        errors = []
         now = int(time.time())
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
-            for r in rows:
-                name = r.get("期刊名称") or r.get("期刊") or r.get("name") or ""
-                if not name:
+            for number, r in rows:
+                name = next((r[key] for key in columns["期刊名称"] if r.get(key)), "")
+                imp = r.get("影响因子") or r.get("impact_factor")
+                points = r.get("重要度分值") or r.get("分值") or r.get("importance_points") or 50
+                try:
+                    body = JournalPayload(name=name, impact_factor=imp, importance_points=points)
+                except ValidationError as exc:
+                    labels = {"name": "期刊名称须为 1–200 字", "impact_factor": "影响因子须为 0–500",
+                              "importance_points": "重要度分值须为 0–200"}
+                    errors.append({"row": number, "message": "；".join(labels[e["loc"][0]] for e in exc.errors())})
                     continue
-                issn = r.get("ISSN") or r.get("issn") or ""
-                disc = r.get("学科") or r.get("discipline") or "管理科学与工程 / 交叉学科"
-                cas = r.get("中科院分区") or r.get("cas_quartile") or ""
-                ccf = r.get("CCF分级") or r.get("ccf_rank") or ""
-                cat = r.get("目录级别") or r.get("catalogue") or ""
-                try:
-                    imp = float(r.get("影响因子") or r.get("impact_factor") or "")
-                except ValueError:
-                    imp = None
-                try:
-                    pts = float(r.get("重要度分值") or r.get("分值") or r.get("importance_points") or 50)
-                except ValueError:
-                    pts = 50.0
-                db.execute(
+                cursor = db.execute(
                     """INSERT INTO journal_knowledge
                        (name, issn, discipline, cas_quartile, ccf_rank, impact_factor, importance_points, catalogue, updated_at)
-                       VALUES (?,?,?,?,?,?,?,?,?)
-                       ON CONFLICT(name) DO UPDATE SET
-                         issn=excluded.issn, discipline=excluded.discipline,
-                         cas_quartile=excluded.cas_quartile, ccf_rank=excluded.ccf_rank,
-                         impact_factor=excluded.impact_factor, importance_points=excluded.importance_points,
-                         catalogue=excluded.catalogue, updated_at=excluded.updated_at""",
-                    (name, issn, disc, cas, ccf, imp, pts, cat, now),
+                       VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO NOTHING""",
+                    (body.name, r.get("ISSN") or r.get("issn") or "",
+                     r.get("学科") or r.get("discipline") or body.discipline,
+                     r.get("中科院分区") or r.get("cas_quartile") or "",
+                     r.get("CCF分级") or r.get("ccf_rank") or "",
+                     body.impact_factor, body.importance_points,
+                     r.get("目录级别") or r.get("catalogue") or "", now),
                 )
-                upserted += 1
-            audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
+                upserted += cursor.rowcount
+                duplicates += 1 - cursor.rowcount
+            if upserted:
+                audit(db, actor["id"], "journal_knowledge.import", "journal_knowledge", details={"upserted": upserted})
             db.commit()
-        return {"total": len(rows), "upserted": upserted}
+        return {"total": len(rows), "upserted": upserted, "duplicates": duplicates, "errors": errors}
 
     @app.get("/api/journal-knowledge/citations/papers")
     def list_papers_for_citations(request: Request) -> dict[str, Any]:

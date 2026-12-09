@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useRef, useState } from "react";
 
 import { PaperReviewActions } from "./ThesisReviewPortrait";
@@ -46,8 +48,8 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify(body),
     });
+    if (!response.ok) throw await responseError(response, "请检查输入和权限");
     const data = await response.json();
-    if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "请检查输入和权限");
     return data;
   }
 
@@ -93,7 +95,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
       {selectedPaper?.title && <PaperReviewActions key={`review-${id}`} id={selectedPaper.id}
         ready={selectedPaper.status === "succeeded"} csrf={csrf} />}
       {papers?.length === 0 && <p>{canViewPapers ? "当前授权范围内暂无学位论文。" : "当前账号没有学位论文查看权限。"}</p>}
-      <form onSubmit={async (event) => {
+      <ValidatedForm onSubmit={async (event) => {
         event.preventDefault();
         if (!id) return;
         const data = new FormData(event.currentTarget);
@@ -115,7 +117,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
           <summary>限定比较年度</summary>
           <label>比较年度（留空全部）<input name="year" /></label>
         </details>
-      </form>
+      </ValidatedForm>
       {id && <details className="task-details" key={`classify-${id}`}>
         <summary>优秀论文训练与推理演练</summary>
         <p>本地逻辑回归使用合成标签训练。仅供流程演示。</p>
@@ -157,7 +159,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
       {id && (
         <details className="task-details" key={`text-${id}`}>
           <summary>论文正文片段比对</summary>
-          <form onSubmit={async (event) => {
+          <ValidatedForm onSubmit={async (event) => {
             event.preventDefault();
             const other = String(new FormData(event.currentTarget).get("other"));
             setBusy(true);
@@ -180,7 +182,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
               </select>
             </label>
             <button disabled={busy}>比对正文片段</button>
-          </form>
+          </ValidatedForm>
           <p>按已解析文字的字面重合度匹配，参考文献标题之后的内容排除。每篇最多取 120 个片段，结果供人工查阅。</p>
           {textResult && (
             <>
@@ -235,7 +237,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
           <summary>样本标签{history ? " · " + history.label : ""}</summary>
           {labelError && <p role="alert">{labelError}</p>}
           {history && <>
-            <form onSubmit={async (event) => {
+            <ValidatedForm onSubmit={async (event) => {
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
               try {
@@ -252,7 +254,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
               <label>业务确认人<input name="confirmed_by" required /></label>
               <label>确认依据<input name="basis" required /></label>
               <button>保存标签新版本</button>
-            </form>
+            </ValidatedForm>
             {history.items.length > 0 && <ul>{history.items.map((item) => (
               <li key={item.version}>v{item.version} · {item.label} · {item.confirmed_by} · {item.basis}</li>
             ))}</ul>}

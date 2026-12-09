@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { CollegeSelect } from "./CollegeSelect";
@@ -272,11 +274,8 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (!r.ok) throw await responseError(r, "请检查输入日期与必要字段");
     const d = await r.json();
-    if (!r.ok)
-      throw new Error(
-        typeof d.detail === "string" ? d.detail : "请检查输入日期与必要字段",
-      );
     return d;
   }
   async function load() {
@@ -368,8 +367,8 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         headers: { "X-CSRF-Token": csrf },
         body: f,
       });
+      if (!r.ok) throw await responseError(r);
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail);
       await load();
       setPreview(d);
       setNotice(
@@ -399,7 +398,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       <h3>查看指导情况</h3>
       <details className="task-details">
         <summary>登记导师对标资料</summary>
-        <form onSubmit={(event) => {
+        <ValidatedForm onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
           const data = new FormData(form);
@@ -419,9 +418,9 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           <label>职称<input name="title" required maxLength={100} /></label>
           <label>生效日期<input name="effective_on" type="date" required /></label>
           <button disabled={busy}>保存对标资料</button>
-        </form>
+        </ValidatedForm>
       </details>
-      <form
+      <ValidatedForm
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
@@ -456,7 +455,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         </label>
         <label>高被引演示阈值（可选）<input name="citation_threshold" type="number" min={0} step={1} /></label>
         <button disabled={busy}>查询关系事实</button>
-      </form>
+      </ValidatedForm>
       {facts && (
         <div aria-label="关系事实结果">
           <h3>{factsSubject}的指导情况</h3>
@@ -626,7 +625,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         </tbody>
       </table>
           <PaginationBar label="目录" {...directory.bar} />
-      <form key={`${kind}-${edit?.id ?? "new"}`} onSubmit={saveDirectory}>
+      <ValidatedForm key={`${kind}-${edit?.id ?? "new"}`} onSubmit={saveDirectory}>
         <h4>{edit ? "更正目录" : "新增目录"}</h4>
         <label>
           目录业务编号
@@ -657,7 +656,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
             取消更正
           </button>
         )}
-      </form>
+      </ValidatedForm>
       </details>
       <details className="task-details"><summary>学生关系与历史</summary>
 
@@ -717,13 +716,18 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         </tbody>
       </table>
           <PaginationBar label="指导关系" {...relationPage.bar} />
-      <form
+      <ValidatedForm
         key={
           relationEdit
             ? `relation-${relationEdit.id}-${relationEdit.version}`
             : "new-relation"
         }
-        onSubmit={saveRelation}
+        onSubmit={saveRelation} validate={form => {
+          const fields = new FormData(form);
+          const start = String(fields.get("start_date") ?? "");
+          const end = String(fields.get("end_date") ?? "");
+          if (start && end && end < start) return "结束日期不能早于开始日期";
+        }}
       >
         <h4>{relationEdit ? "更正学生关系" : "新增学生关系"}</h4>
         <label>
@@ -806,7 +810,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
             取消关系更正
           </button>
         )}
-      </form>
+      </ValidatedForm>
       {history.length > 0 && (
         <div>
           <h4>关系版本历史</h4>
@@ -847,7 +851,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           </a>
         ))}
       </div>
-      <form onSubmit={importExcel}>
+      <ValidatedForm maxFileBytes={5 * 1024 * 1024} onSubmit={importExcel}>
         <label>
           导入类型
           <select name="kind">
@@ -865,7 +869,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           <input type="file" name="file" accept=".xlsx" required />
         </label>
         <button disabled={busy}>预览目录关系导入</button>
-      </form>
+      </ValidatedForm>
       {importResult && <ImportFeedback result={importResult} />}
       {preview && (
         <div aria-label="目录关系导入预览">

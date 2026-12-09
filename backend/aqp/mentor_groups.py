@@ -738,7 +738,10 @@ def register_mentor_groups(
                     )
             db.execute("SAVEPOINT imported_rows")
             imported = []
+            errors: list[tuple[int, str]] = []
             for row_number, values in records:
+                if dry_run:
+                    db.execute("SAVEPOINT directory_row")
                 try:
                     if kind == "relations":
                         student = db.execute(
@@ -789,14 +792,25 @@ def register_mentor_groups(
                         assert cursor.lastrowid is not None
                         imported.append({"id": cursor.lastrowid, "version": 1})
                 except HTTPException as exc:
-                    raise HTTPException(
-                        exc.status_code, f"第{row_number}行：{exc.detail}"
-                    ) from exc
+                    message = f"第{row_number}行：{exc.detail}"
+                    if not dry_run or exc.status_code not in (409, 422):
+                        raise HTTPException(exc.status_code, message) from exc
+                    errors.append((exc.status_code, message))
+                    db.execute("ROLLBACK TO directory_row")
                 except (ValueError, sqlite3.IntegrityError, IndexError) as exc:
-                    raise HTTPException(
-                        409,
-                        f"第{row_number}行无效或编号已存在，请核对后重试；整批未写入",
-                    ) from exc
+                    reason = "编号已存在" if isinstance(exc, sqlite3.IntegrityError) else "必填字段、编号或日期格式无效"
+                    message = f"第{row_number}行：{reason}"
+                    if not dry_run:
+                        raise HTTPException(409, message + "。整批未写入。") from exc
+                    errors.append((409, message))
+                    db.execute("ROLLBACK TO directory_row")
+                finally:
+                    if dry_run:
+                        db.execute("RELEASE directory_row")
+            if errors:
+                detail = "；".join(message for _, message in errors[:20])
+                more = "，仅显示前 20 行" if len(errors) > 20 else ""
+                raise HTTPException(errors[0][0], f"{len(errors)} 行需修正{more}。整批未写入。{detail}")
             if dry_run:
                 db.execute("ROLLBACK TO imported_rows")
                 db.execute("RELEASE imported_rows")

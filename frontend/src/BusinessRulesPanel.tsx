@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { EvidenceDetails } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { useEffect, useState } from "react";
@@ -38,13 +40,8 @@ async function call(url: string, body: unknown | undefined, csrf: string) {
           body: JSON.stringify(body),
         },
   );
+  if (!response.ok) throw await responseError(response, "输入无效，请检查必填项与数值范围");
   const value = await response.json();
-  if (!response.ok)
-    throw Error(
-      typeof value.detail === "string"
-        ? value.detail
-        : "输入无效，请检查必填项与数值范围",
-    );
   return value;
 }
 
@@ -60,8 +57,13 @@ function PassRules({ csrf }: { csrf: string }) {
     [course, setCourse] = useState(""),
     [term, setTerm] = useState(""),
     [rules, setRules] = useState<unknown>(),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState(""),
     [error, setError] = useState("");
   async function request(url: string, body?: unknown) {
+    if (busy) return null;
+    setBusy(true);
+    setNotice("");
     setError("");
     try {
       const r = await fetch(url, {
@@ -69,16 +71,19 @@ function PassRules({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: body ? JSON.stringify(body) : undefined,
       });
+      if (!r.ok) throw await responseError(r, "请检查完整条件及授权");
       const data = await r.json();
-      if (!r.ok)
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : "请检查完整条件及授权",
-        );
       return data;
     } catch (e) {
       setError((e as Error).message);
       return null;
+    } finally {
+      setBusy(false);
     }
+  }
+  function validateScope() {
+    if (!college.trim() || !major.trim()) return "请选择学院并填写具体专业";
+    if (!reason.trim() || !confirmed) return "请填写业务确认依据，并确认规则适用范围";
   }
   const scope = {
     college,
@@ -97,6 +102,7 @@ function PassRules({ csrf }: { csrf: string }) {
         没有默认分数线。规则按学院、专业、课程、评分制度和可选学期适用；保存生成新版本。通过规则在「培养过程分析」中只读引用。
       </p>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       <label>
         规则环节
         <select
@@ -139,7 +145,7 @@ function PassRules({ csrf }: { csrf: string }) {
       </label>
       <label>
         业务确认依据
-        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
       </label>
       <label>
         <input
@@ -149,8 +155,16 @@ function PassRules({ csrf }: { csrf: string }) {
         />
         业务人员已确认适用范围及规则
       </label>
-      <button
+      <button disabled={busy}
         onClick={async () => {
+          const choices = grading === "五级制" ? ["优秀", "良好", "中等", "及格", "不及格"] : ["通过", "不通过", "合格", "不合格"];
+          const values = condition.split(/[,，]/).map(value => value.trim());
+          const threshold = Number(condition);
+          const message = validateScope() || (!course.trim() ? "请填写课程编号或考核批次" : "") ||
+            (grading === "百分制"
+              ? !condition.trim() || !Number.isFinite(threshold) || threshold < 0 || threshold > 100 ? "最低通过分数须在 0～100 之间" : ""
+              : values.some(value => !choices.includes(value)) ? `请输入有效的通过等级（${choices.join("、")}）` : "");
+          if (message) { setNotice(""); setError(message); return; }
           const r = await request("/api/pass-rules", {
             ...scope,
             grading,
@@ -165,13 +179,14 @@ function PassRules({ csrf }: { csrf: string }) {
             reason,
             confirmed,
           });
-          if (r) setRules(r);
+          if (r) { setRules(r); setNotice("通过规则新版本已保存。"); }
         }}
       >
         确认新规则版本
       </button>
-      <button
+      <button disabled={busy}
         onClick={async () => {
+          if (!college.trim()) { setError("请选择学院"); return; }
           const r = await request(
             `/api/pass-rules?category=${category}&college=${encodeURIComponent(college)}&major=${encodeURIComponent(major)}`,
           );
@@ -193,8 +208,11 @@ function PassRules({ csrf }: { csrf: string }) {
           <p>
             适用于本学院、专业所有年级与培养层次。重复修读计入规则：每门课程只计一次，通过考核中取最大学分。仅业务确认此规则适用时保存。
           </p>
-          <button
+          <button disabled={busy}
             onClick={async () => {
+              const credits = Number(requiredCredits);
+              const message = validateScope() || (!Number.isFinite(credits) || credits <= 0 ? "培养要求总学分须大于 0" : "");
+              if (message) { setNotice(""); setError(message); return; }
               const r = await request("/api/training-requirements", {
                 ...scope,
                 required_credits: Number(requiredCredits),
@@ -202,7 +220,7 @@ function PassRules({ csrf }: { csrf: string }) {
                 reason,
                 confirmed,
               });
-              if (r) setRules(r);
+              if (r) { setRules(r); setNotice("培养要求新版本已保存。"); }
             }}
           >
             确认培养要求版本
@@ -285,11 +303,16 @@ function EvaluationRules({ csrf }: { csrf: string }) {
       <details>
         <summary>新建不可覆盖的规则草稿</summary>
         <p>课程比例使用0—1，其他指标使用原始数量。</p>
-        <form
+        <ValidatedForm validate={() => {
+          if (new Set(metrics.map(metric => metric.feature)).size !== metrics.length) return "评价指标不能重复";
+          if (metrics.some(metric => metric.weight <= 0 || metric.minimum < 0 || metric.maximum <= metric.minimum)) {
+            return "权重须大于 0，归一化下限须大于等于 0，上限须大于下限";
+          }
+        }}
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
-            void perform(async () => {
+            return perform(async () => {
               const saved = await call("/api/evaluation-rules", {
                 name: f.get("name"),
                 college: f.get("college"),
@@ -353,7 +376,7 @@ function EvaluationRules({ csrf }: { csrf: string }) {
                   {(["weight", "minimum", "maximum"] as const).map((key) => (
                     <td key={key}>
                       <input
-                        aria-label={`${key} ${i + 1}`}
+                        aria-label={`${{ weight: "权重", minimum: "归一化下限", maximum: "归一化上限" }[key]} ${i + 1}`}
                         type="number"
                         step="any"
                         required
@@ -403,18 +426,18 @@ function EvaluationRules({ csrf }: { csrf: string }) {
             添加指标
           </button>
           <button>保存模拟草稿</button>
-        </form>
+        </ValidatedForm>
       </details>
       <h4>独立授权确认启用</h4>
       <p>
         当前选择：{rule ? `#${rule.id} / v${rule.version}` : "尚未选择"}
         。启用需要独立权限，填写业务确认人和依据。
       </p>
-      <form
+      <ValidatedForm
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          void perform(async () => {
+          return perform(async () => {
             await call(`/api/evaluation-rules/${selected}/activate`, {
               expected_version: rule?.version,
               confirmed_by: f.get("confirmed_by"),
@@ -439,7 +462,7 @@ function EvaluationRules({ csrf }: { csrf: string }) {
           确认仅用于模拟演示
         </label>
         <button disabled={!rule || !!rule.enabled}>确认启用模拟规则</button>
-      </form>
+      </ValidatedForm>
     </article>
   );
 }
@@ -461,9 +484,8 @@ function CandidateRules({ csrf }: { csrf: string }) {
             body: JSON.stringify(body),
           },
     );
+    if (!r.ok) throw await responseError(r, "输入无效");
     const v = await r.json();
-    if (!r.ok)
-      throw Error(typeof v.detail === "string" ? v.detail : "输入无效");
     return v;
   }
   async function load() {
@@ -479,7 +501,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
         辅助推荐供专家人工复核，不是正式评审结果或概率。默认无启用规则；合成规则仅用于软件验证。候选结果在「学位论文质量」中生成与复核。
       </p>
       {error && <p role="alert">{error}</p>}
-      <form
+      <ValidatedForm
         onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
@@ -576,6 +598,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
             </select>
             <input
               aria-label={`阈值${i + 1}`}
+              required
               type="number"
               min="0"
               value={c.value}
@@ -607,7 +630,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
           添加条件
         </button>
         <button>保存候选规则草稿</button>
-      </form>
+      </ValidatedForm>
       {rules.map((r) => (
         <article key={r.id}>
           <h3>
@@ -623,7 +646,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
               确认人：{r.confirmed_by}；依据：{r.basis}
             </p>
           ) : (
-            <form
+            <ValidatedForm
               onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
@@ -648,7 +671,7 @@ function CandidateRules({ csrf }: { csrf: string }) {
                 <input name="basis" required />
               </label>
               <button>确认启用此规则版本</button>
-            </form>
+            </ValidatedForm>
           )}
         </article>
       ))}

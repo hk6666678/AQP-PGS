@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useState } from "react";
 
 const endpoint = "/api/evaluation/params";
@@ -101,7 +102,7 @@ export function EvalParamsPanel({ csrf, fetcher }: {
 
   return <section className="card eval-params">
     <p>当前生效版本 V{settings.version}</p>
-    <form onSubmit={event => { event.preventDefault(); void save(); }}>
+    <ValidatedForm onSubmit={event => { event.preventDefault(); void save(); }}>
       {stages.map(({ stage, entries, total, valid }) => <fieldset key={stage} disabled={busy}>
         <legend>{stage}</legend>
         <div className="form-grid">
@@ -120,7 +121,7 @@ export function EvalParamsPanel({ csrf, fetcher }: {
         <p aria-live="polite" style={{ color: valid ? "#216344" : "#ac2424" }}>
           <progress aria-label={`${stage}权重合计`} max={100} value={Math.min(100, Math.max(0, total))}
             style={{ accentColor: valid ? "#216344" : "#ac2424" }} />
-          {" "}合计 {total}%{valid ? " · 校验通过" : " · 请填写 0–100 的整数，合计须为 100%"}
+          {" "}合计 {total}%{valid ? " · 校验通过" : ` · 请填写 0–100 的整数${total === 100 ? "" : total < 100 ? `，距 100% 还差 ${100 - total} 个百分点` : `，超出 100% 共 ${total - 100} 个百分点`}`}
         </p>
       </fieldset>)}
       <fieldset disabled={busy}>
@@ -142,7 +143,7 @@ export function EvalParamsPanel({ csrf, fetcher }: {
           setError("");
         }}>恢复默认权重</button>
       </div>
-    </form>
+    </ValidatedForm>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <h3>参数变更记录</h3>

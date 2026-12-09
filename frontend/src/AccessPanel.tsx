@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { CollegeSelect } from "./CollegeSelect";
 import { useState, useRef } from "react";
 type Grant = {
@@ -203,7 +204,7 @@ export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
                 >
                   保存学生绑定
                 </button>
-                <form
+                <ValidatedForm
                   className="account-form"
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -254,7 +255,7 @@ export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
                     />
                   </label>
                   <button disabled={busy}>添加授权</button>
-                </form>
+                </ValidatedForm>
                 <table>
                   <thead>
                     <tr>

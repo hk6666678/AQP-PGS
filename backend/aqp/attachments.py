@@ -173,6 +173,8 @@ def register_attachments(
         content = await file.read(20 * 1024 * 1024 + 1)
         if len(content) > 20 * 1024 * 1024:
             raise HTTPException(413, "文件超过20MB")
+        if not content:
+            raise HTTPException(422, "附件为空，请重新选择文件")
         filename = (file.filename or "").replace("\\", "/").split("/")[-1]
         if not filename or len(filename) > 200 or any(ord(c) < 32 for c in filename):
             raise HTTPException(422, "文件名无效")

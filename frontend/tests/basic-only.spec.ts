@@ -33,7 +33,7 @@ test("only a basic archive exists across six modules", async ({ page }) => {
   await page.getByLabel("基础信息 Excel").setInputFiles({ name:"basic.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:workbook });
   await nav("上传并预览");
   await nav("确认导入有效行");
-  await expect(page.getByText(/已导入 1 条/)).toBeVisible();
+  await expect(page.getByText(/成功导入 1 条/)).toBeVisible();
   await page.getByLabel("查找学生档案").fill(number);
   await nav("查找学生");
   await page.getByRole("row").filter({ hasText:name }).getByRole("button",{name:"查看来源"}).click();

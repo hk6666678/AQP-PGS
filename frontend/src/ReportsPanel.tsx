@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { EvidenceDetails } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { useEffect, useRef, useState } from "react";
@@ -769,7 +770,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             </select>
           </label>
         </div>
-        <form
+        <ValidatedForm
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -793,7 +794,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
           <div className="action-row">
             <button disabled={!students.length}>查看学生报告</button>
           </div>
-        </form>
+        </ValidatedForm>
         {studentReport && (
           <div className="report-body">
             <div className="cockpit-kpi-strip">
@@ -852,7 +853,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
         <p>
           按指定日期统计当前有效导师课题组关系下的学生与成果事实；毕业与延期缺少确认口径时标注缺失，不作优劣排名。
         </p>
-        <form
+        <ValidatedForm
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -928,7 +929,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             </button>
           )}
           </div>
-        </form>
+        </ValidatedForm>
         {groupReport && (
           <div className="report-body">
             <p>
@@ -980,7 +981,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
 
       {activeTab === "college" && <article className="card cockpit-stage-enter">
         <h3>学院学科报告</h3>
-        <form
+        <ValidatedForm
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
@@ -1029,7 +1030,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             </button>
           )}
           </div>
-        </form>
+        </ValidatedForm>
         {collegeReport && (
           <div className="report-body">
             {collegeReport.overview && <section>

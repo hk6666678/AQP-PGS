@@ -1,6 +1,9 @@
+import { ValidatedForm } from "./ValidatedForm";
+import { responseError } from "./api";
+import { matchesUploadedFile } from "./ImportFeedback";
 import { EvidenceDetails, evidenceLabel } from "./EvidenceDetails";
 import { useEffect, useRef, useState } from "react";
-type Paper = {id:number;version:number;student_id?:number;title?:string;level:string;discipline:string;year:string;status:string;failure_code?:string;features:Record<string,number>|null};
+type Paper = {id:number;version:number;student_id?:number;title?:string;sha256?:string;level:string;discipline:string;year:string;status:string;failure_code?:string;features:Record<string,number>|null};
 type StudentOption = { id: number; name?: string; research_id: string; data: Record<string, string> };
 export function PaperPanel({csrf}:{csrf:string}) {
  const [items,setItems]=useState<Paper[]>([]),[error,setError]=useState(""),[evidence,setEvidence]=useState<{ paperId: number; label: string; data: unknown }>(),[studentId,setStudentId]=useState("");
@@ -9,9 +12,11 @@ export function PaperPanel({csrf}:{csrf:string}) {
  const [covered, setCovered] = useState<string[]>([]);
  const [confirmed, setConfirmed] = useState(false);
  const [busy, setBusy] = useState(false);
+ const [uploaded, setUploaded] = useState(false);
+ const [title, setTitle] = useState("");
  const selected = students.find((student) => String(student.id) === studentId);
  const studentLabel = (student: StudentOption) => [student.name, student.research_id, student.data["专业"]].filter(Boolean).join(" · ");
- async function call(url:string,options:RequestInit={}) {const r=await fetch(url,options);if(!r.ok) {const e=await r.json().catch(()=>({}));throw new Error(typeof e.detail==='string'?e.detail:'请求未通过校验，请检查输入内容');}return r.json();}
+ async function call(url:string,options:RequestInit={}) {const r=await fetch(url,options);if (!r.ok) throw await responseError(r);return r.json();}
  const refreshSeq = useRef(0);
  async function refresh(){const seq=++refreshSeq.current;try{const data=await call('/api/papers');if(seq===refreshSeq.current)setItems(data.items);}catch(e){if(seq===refreshSeq.current)setError(e instanceof Error ? e.message : "列表刷新失败，请稍后重试");}}
  useEffect(() => {
@@ -49,16 +54,24 @@ export function PaperPanel({csrf}:{csrf:string}) {
  }, []);
  async function upload(event: React.FormEvent<HTMLFormElement>) {
    event.preventDefault();
-   if (!selected || !confirmed) return;
+   if (busy || !selected || !confirmed) return;
    const form = new FormData(event.currentTarget);
    const current = items.reduce((version, item) => item.student_id === selected.id ? Math.max(version, item.version) : version, 0);
    form.set("expected_version", String(current));
    form.set("covered_student_ids", JSON.stringify([selected.id, ...covered.map(Number)]));
+   setError("");
+   setUploaded(false);
    setBusy(true);
    try {
+     const file = form.get("file");
+     if (file instanceof File && await matchesUploadedFile(file, items.filter(item => item.student_id === selected.id).map(item => item.sha256))) {
+       setError("该学生已上传相同的论文文件，请选择其他文件。");
+       return;
+     }
      await call("/api/papers", { method: "POST", headers: { "X-CSRF-Token": csrf }, body: form });
      setError("");
      setConfirmed(false);
+     setUploaded(true);
      await refresh();
    } catch (e) {
      setError(e instanceof Error ? e.message : "上传失败，请稍后重试");
@@ -67,7 +80,7 @@ export function PaperPanel({csrf}:{csrf:string}) {
      setBusy(false);
    }
  }
- return <section><h2>论文上传与本地解析</h2>{error&&<p role="alert">{error}</p>}{rosterError&&<p role="alert">无法读取学生档案，请检查查看权限。</p>}<form onSubmit={upload}>
+ return <section><h2>论文上传与本地解析</h2>{uploaded && <p role="status" className="import-feedback import-feedback-success">论文新版本已上传，正在排队解析。</p>}{error&&<p role="alert">{error}</p>}{rosterError&&<p role="alert">无法读取学生档案，请检查查看权限。</p>}<ValidatedForm maxFileBytes={20 * 1024 * 1024} onSubmit={upload}>
    <label>研究生<select aria-label="研究生" name="student_id" value={studentId} required onChange={(e) => {
      setStudentId(e.target.value);
      setCovered([]);
@@ -76,7 +89,8 @@ export function PaperPanel({csrf}:{csrf:string}) {
      <option value="">请选择研究生</option>
      {students.map((student) => <option key={student.id} value={student.id}>{studentLabel(student)}</option>)}
    </select></label>
-   <label>标题<input name="title" required maxLength={500}/></label>
+   <label>标题<input name="title" required maxLength={500} value={title} onChange={e => setTitle(e.target.value)}/></label>
+   {title.trim() && items.some(item => item.student_id === selected?.id && item.title?.trim() === title.trim()) ? <p role="status">该学生已有同标题论文。不同文件会保存为新版本。</p> : null}
    <label>论文PDF<input name="file" type="file" accept=".pdf" required onChange={() => setConfirmed(false)}/></label>
    {selected && <details className="task-details" key={selected.id}>
      <summary>论文信息及其他涉及的学生{covered.length ? `（已选 ${covered.length} 人）` : ""}</summary>
@@ -92,7 +106,7 @@ export function PaperPanel({csrf}:{csrf:string}) {
      </select></label>
    </details>}
    <label className="check-option"><input type="checkbox" checked={confirmed} required onChange={(e) => setConfirmed(e.target.checked)} />已核对 PDF 涉及的全部学生</label>
-   <button disabled={busy || !selected}>上传新版本并排队</button></form>
+   <button disabled={busy}>上传新版本并排队</button></ValidatedForm>
  <h3>上传记录</h3>
  <button className="secondary" onClick={()=>void refresh()}>刷新进度</button>
  {items.length === 0 && <p className="muted">暂无可查看的论文上传记录。</p>}

@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { useEffect, useRef, useState } from "react";
 
 type PerClassMetric = {
@@ -219,6 +220,11 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   }, [activeRag]);
 
   async function runTrain(algo = algorithm, ratio = trainRatio) {
+    if (busy) return;
+    if (!Number.isFinite(ratio) || ratio < 0.5 || ratio > 0.85) {
+      setError("训练集比例须在 50%～85% 之间");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -227,8 +233,8 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify({ algorithm: algo, train_ratio: ratio, seed: 42 }),
       });
+      if (!res.ok) throw await responseError(res, "训练失败");
       const data = await res.json();
-      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "训练失败");
       if (!data.calibration || typeof data.temporal_validation?.available !== "boolean"
           || !Array.isArray(data.group_validation) || !data.governance_notice) {
         setResult(null);
@@ -258,6 +264,8 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   }, []);
 
   async function runLlmClassify(studentId: number) {
+    if (llmBusyId !== null) return;
+    if (customPrompt.length > 1200) { setError("附加提示语最多 1200 个字符"); return; }
     setLlmBusyId(studentId);
     setError("");
     try {
@@ -266,8 +274,8 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify({ custom_prompt: customPrompt }),
       });
+      if (!res.ok) throw await responseError(res, "大模型识别失败");
       const data = await res.json();
-      if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "大模型识别失败");
       setLlmMap((prev) => ({ ...prev, [studentId]: data as LlmResult }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "大模型识别失败");
@@ -445,6 +453,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
             <h4>大模型 + RAG 三分类附加提示语（可自定义）</h4>
             <textarea
               rows={2}
+              maxLength={1200}
               value={customPrompt}
               onChange={(e) => setCustomPrompt(e.target.value)}
               style={{ width: "100%", marginTop: 6 }}
@@ -535,7 +544,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
                         <button
                           type="button"
                           className="sr-clear-filter"
-                          disabled={llmBusyId === row.student_id}
+                          disabled={llmBusyId !== null}
                           onClick={() => void runLlmClassify(row.student_id)}
                         >
                           {llmBusyId === row.student_id && <span className="btn-spinner" aria-hidden="true" />}

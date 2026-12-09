@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import React, { useState } from "react";
 import { request } from "./api";
 
@@ -45,6 +46,7 @@ export function ForcedPasswordChange({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setError("");
     if (newPassword !== confirm) {
       setError("两次输入的新密码不一致");
@@ -77,7 +79,7 @@ export function ForcedPasswordChange({
           {error}
         </div>
       )}
-      <form onSubmit={submit}>
+      <ValidatedForm onSubmit={submit}>
         <label>
           当前密码（初始密码）
           <input
@@ -114,7 +116,7 @@ export function ForcedPasswordChange({
           />
         </label>
         <button disabled={busy}>{busy ? "正在修改…" : "修改密码并进入平台"}</button>
-      </form>
+      </ValidatedForm>
       <p className="muted small">新密码长度须为 12～128 个字符；修改后请妥善保管。</p>
     </>
   );
@@ -145,11 +147,13 @@ export function LoginScreen({
           <h2>登录工作平台</h2>
           <p className="muted">学生使用学号、导师使用工号登录；平台管理账号使用管理员账号登录。</p>
           {alert}
-          <form onSubmit={onSubmit}>
+          <ValidatedForm onSubmit={onSubmit}>
             <label>
               学号 / 工号 / 管理员账号
               <input
                 autoComplete="username"
+                pattern={"[A-Za-z0-9_.\\-]{3,64}"}
+                title="账号须为 3～64 个字母、数字、点、下划线或短横线"
                 value={username}
                 onChange={(e) => onUsernameChange(e.target.value)}
                 required
@@ -169,7 +173,7 @@ export function LoginScreen({
               />
             </label>
             <button disabled={busy}>{busy ? "正在登录…" : "登录平台"}</button>
-          </form>
+          </ValidatedForm>
           <p className="muted small">账号遇到问题？请联系平台维护人员。</p>
         </div>
       </section>

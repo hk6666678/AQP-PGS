@@ -225,6 +225,7 @@ function App() {
             <ForcedPasswordChange
               csrf={session.csrf_token}
               onDone={() => {
+                setNotice("密码已修改。");
                 setSession({
                   ...session,
                   user: { ...session.user, must_change_password: false },

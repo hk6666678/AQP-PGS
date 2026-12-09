@@ -8,7 +8,7 @@ test("all navigation states and independent scroll", async ({ page }) => {
   await page.getByRole("button", { name: "登录平台" }).click();
   await page.getByRole("button", { name: "Agent 智能问答" }).click(); await expect(page.getByRole("heading", { name: "Agent 智能问答" })).toBeVisible();
   await page.screenshot({ path: "../artifacts/ui-polish/overview.png" });
-  const nav = page.getByRole("navigation");
+  const nav = page.getByRole("navigation", { name: "主导航", exact: true });
   await expect(nav).toBeVisible();
   for (const name of await nav.getByRole("button").allTextContents()) {
     const button = nav.getByRole("button", { name: name.trim(), exact: true });
@@ -46,7 +46,7 @@ test("all navigation states and independent scroll", async ({ page }) => {
     page.getByRole("heading", { name: "创建个人账号" }),
   ).toBeVisible();
   await page.locator("main.content").evaluate((el) => (el.scrollTop = 0));
-  await page.locator("nav").evaluate((el) => (el.scrollTop = 0));
+  await nav.evaluate((el) => (el.scrollTop = 0));
   await page
     .locator("main.content")
     .evaluate((el) => el.querySelector("#scroll-probe")?.remove());

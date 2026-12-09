@@ -1,4 +1,6 @@
-import { ImportFeedback, type ImportResult } from "./ImportFeedback";
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
+import { ImportFeedback, importBatchResult, type ImportResult } from "./ImportFeedback";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { useState } from "react";
@@ -24,6 +26,7 @@ export function CoursePanel({ csrf }: { csrf: string }) {
     [busy, setBusy] = useState(false);
   const canConfirm = batch !== null && !batch.confirmed && ((batch.counts.ready ?? 0) + (batch.counts.pending ?? 0)) > 0;
   async function call(url: string, body?: FormData, isConfirm = false) {
+    if (busy) return;
     setBusy(true);
     setError("");
     if (!isConfirm) setImportResult(undefined);
@@ -34,15 +37,12 @@ export function CoursePanel({ csrf }: { csrf: string }) {
         headers: { "X-CSRF-Token": csrf },
         body,
       });
+      if (!response.ok) throw await responseError(response, "请求失败");
       const result = await response.json();
-      if (!response.ok)
-        throw new Error(
-          typeof result.detail === "string" ? result.detail : "请求失败",
-        );
       if (isConfirm) {
         const confirmed: Batch = result;
         const imported = (confirmed.counts.linked ?? 0) + (confirmed.counts.pending ?? 0);
-        setImportResult({ imported, skipped: confirmed.total - imported });
+        setImportResult(importBatchResult(confirmed, imported));
         setBatch(imported === 0 || confirmed.counts.pending ? confirmed : null);
       } else {
         setBatch(result);
@@ -66,11 +66,11 @@ export function CoursePanel({ csrf }: { csrf: string }) {
         </p>
       )}
       {importResult && <ImportFeedback result={importResult} />}
-      <form
+      <ValidatedForm maxFileBytes={16 * 1024 * 1024}
         onSubmit={(e) => {
           e.preventDefault();
           setBatch(null);
-          void call(
+          return call(
             "/api/imports/courses/preview",
             new FormData(e.currentTarget),
           );
@@ -90,7 +90,7 @@ export function CoursePanel({ csrf }: { csrf: string }) {
           <input name="file" type="file" accept=".xlsx" required />
         </label>
         <button disabled={busy}>预览课程</button>
-      </form>
+      </ValidatedForm>
       {batch && (
         <>
             {Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (

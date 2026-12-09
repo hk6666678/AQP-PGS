@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { useState } from "react";
 type Revision = {
@@ -26,24 +27,40 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
     [selected, setSelected] = useState<Row | null>(null),
     [values, setValues] = useState<Record<string, string>>({}),
     [evidence, setEvidence] = useState(""),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState("");
   async function call(url: string, body?: unknown) {
+    if (busy) return;
     setError("");
+    setNotice("");
+    if (!body && (!/^\d+$/.test(batchId.trim()) || !Number.isSafeInteger(Number(batchId)) || Number(batchId) < 1)) {
+      setError("请输入有效的批次编号（正整数）");
+      return;
+    }
+    if (url.endsWith("/validate") && (!evidence.trim() || evidence.length > 2000)) {
+      setError("请填写人工核实依据，最多 2000 个字符");
+      return;
+    }
+    setBusy(true);
     try {
       const response = await fetch(url, {
         method: body ? "POST" : "GET",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: body ? JSON.stringify(body) : undefined,
       });
+      if (!response.ok) throw await responseError(response);
       const result = await response.json();
-      if (!response.ok) throw Error(result.detail);
       setBatch(result);
+      if (body) setNotice(url.endsWith("/confirm") ? "修复行已确认，请查看最新状态。" : "重新校验已完成，请核对本次校验结果。");
       if (selected) {
         const row = result.rows.find((r: Row) => r.id === selected.id);
         setSelected(row);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   }
   function choose(row: Row) {
@@ -62,10 +79,11 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
         待处理批次编号
         <input value={batchId} onChange={(e) => setBatchId(e.target.value)} />
       </label>
-      <button onClick={() => void call(`/api/resolutions/${batchId}`)}>
+      <button disabled={busy} onClick={() => void call(`/api/resolutions/${batchId.trim()}`)}>
         查看待处理记录
       </button>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {batch && (
         <>
           <p>类别：{batch.category}</p>
@@ -75,7 +93,7 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
           <ul>
             {batch.rows.map((row) => (
               <li key={row.id}>
-                <button onClick={() => choose(row)}>
+                <button disabled={busy} onClick={() => choose(row)}>
                   第{row.row_number}行 · {evidenceValue(row.state)} {row.error}
                 </button>
               </li>
@@ -109,11 +127,12 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
           <label>
             人工核实依据
             <textarea
+              maxLength={2000}
               value={evidence}
               onChange={(e) => setEvidence(e.target.value)}
             />
           </label>
-          <button
+          <button disabled={busy}
             onClick={() =>
               void call(`/api/resolutions/rows/${selected.id}/validate`, {
                 data: Object.fromEntries(
@@ -141,7 +160,7 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
               </p>
               <button
                 disabled={
-                  !!latest.confirmed_at ||
+                  busy || !!latest.confirmed_at ||
                   !["ready", "pending"].includes(latest.state)
                 }
                 onClick={() =>

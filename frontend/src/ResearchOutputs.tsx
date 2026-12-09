@@ -1,3 +1,5 @@
+import { apiErrorMessage } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { CitationPanel } from "./CitationPanel";
 import { OutputCohorts } from "./OutputCohorts";
@@ -30,7 +32,7 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
   async function call(url:string, options:RequestInit={}) {
     const response=await fetch(url,{credentials:"same-origin",...options});
     const result=await response.json();
-    if(!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "输入格式无效");
+    if(!response.ok) throw new Error(apiErrorMessage(response.status, result.detail, "输入格式无效"));
     return result;
   }
   function closeHistory() {
@@ -64,9 +66,9 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
   const [importResult, setImportResult] = useState<ImportResult>();
   const hasImportableItems = batch?.items.some(item => item.status !== "duplicate") ?? false;
   async function preview(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError("");setBatch(null);setImportResult(undefined);setAccept(false);try{setBatch(await call(`/api/${endpoint}/preview`,{method:"POST",headers:{"X-CSRF-Token":csrf},body:new FormData(event.currentTarget)}));}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
-  async function confirm(){if(!batch || !hasImportableItems || importResult)return;setBusy(true);setError("");try{const result: Partial<ImportResult> = await call(`/api/${endpoint}/previews/${batch.id}/confirm`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({accept_changes:accept})});
+  async function confirm(){if(busy || !batch || !hasImportableItems || importResult)return;if(batch.items.some(item => item.status === "change") && !accept){setError("请先确认内容变更，系统将保留历史版本");return;}setBusy(true);setError("");try{const result: Partial<ImportResult> = await call(`/api/${endpoint}/previews/${batch.id}/confirm`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({accept_changes:accept})});
     const imported = result.imported ?? 0;
-    setImportResult({ imported, skipped: result.skipped ?? batch.items.length });
+    setImportResult({ imported, skipped: result.skipped ?? batch.items.length, duplicates: batch.items.filter(item => item.status === "duplicate").length });
     if (imported > 0) { setBatch(null); await reload(); }}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
   async function showHistory(item: Output) {
     const request = ++historyRequest.current;
@@ -87,7 +89,7 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
   }
   async function voidOutput(event:React.FormEvent){event.preventDefault();if(!selected)return;setBusy(true);setError("");try{await call(`/api/${endpoint}/${selected.id}/void`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({expected_version:selected.version,reason})});await showHistory({...selected,version:selected.version+1});await reload();}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
   return <section className="card"><h2>{title}</h2><details className="task-details"><summary>导入{title}</summary><p>每位参与者填写一行，共同成果使用相同业务编号。</p><a href={`/api/${endpoint}/template`}>下载{title}模板 v1</a>
-    <form onSubmit={preview}><label>来源部门<input name="source_department" required /></label><label>标准 Excel 文件<input type="file" name="file" accept=".xlsx" required /></label><button disabled={busy}>预览导入</button></form>
+    <ValidatedForm maxFileBytes={8_000_000} onSubmit={preview}><label>来源部门<input name="source_department" maxLength={100} required /></label><label>标准 Excel 文件<input type="file" name="file" accept=".xlsx" required /></label><button disabled={busy}>预览导入</button></ValidatedForm>
         {importResult && <ImportFeedback result={importResult} />}
     {batch&&<section><h3>导入预览</h3>{Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (
           <p key={source}>列名映射 · {source} → {target}</p>
@@ -214,7 +216,7 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
         )}
       </>;
     })()}
-    {selected&&<section aria-label="成果来源与历史"><div className="output-history-title"><h3>{selected.title} · 来源与历史</h3><button className="secondary" onClick={closeHistory}>关闭历史</button></div>{category==="research_outputs"&&<CitationPanel key={selected.id} id={selected.id} csrf={csrf} onChange={()=>void reload()}/>}<h3 className="output-version-title">成果版本与作废</h3><table><thead><tr><th>版本</th><th>来源部门</th><th>标题</th><th>作废依据</th></tr></thead><tbody>{history.map(entry=><tr key={entry.version}><td>{entry.version}</td><td>{entry.source_department}</td><td>{entry.payload.title}</td><td>{entry.payload.void_reason||"—"}</td></tr>)}</tbody></table>{history.some(entry=>entry.payload.void_reason)?<p role="status">该成果已作废，原始内容和历史继续保留。</p>:<form className="output-danger" onSubmit={voidOutput}><label>作废依据<input required value={reason} onChange={e=>setReason(e.target.value)}/></label><p>确认作废后，该成果退出当前统计，保留原始内容与操作历史。</p><button disabled={busy||!reason.trim()}>确认作废成果</button></form>}</section>}
+    {selected&&<section aria-label="成果来源与历史"><div className="output-history-title"><h3>{selected.title} · 来源与历史</h3><button className="secondary" onClick={closeHistory}>关闭历史</button></div>{category==="research_outputs"&&<CitationPanel key={selected.id} id={selected.id} csrf={csrf} onChange={()=>void reload()}/>}<h3 className="output-version-title">成果版本与作废</h3><table><thead><tr><th>版本</th><th>来源部门</th><th>标题</th><th>作废依据</th></tr></thead><tbody>{history.map(entry=><tr key={entry.version}><td>{entry.version}</td><td>{entry.source_department}</td><td>{entry.payload.title}</td><td>{entry.payload.void_reason||"—"}</td></tr>)}</tbody></table>{history.some(entry=>entry.payload.void_reason)?<p role="status">该成果已作废，原始内容和历史继续保留。</p>:<ValidatedForm className="output-danger" onSubmit={voidOutput}><label>作废依据<input required value={reason} onChange={e=>setReason(e.target.value)}/></label><p>确认作废后，该成果退出当前统计，保留原始内容与操作历史。</p><button disabled={busy||!reason.trim()}>确认作废成果</button></ValidatedForm>}</section>}
     {counts?.can_view !== false&&stats&&!voided&&<details className="task-details"><summary>年度成果统计</summary><p>{stats.basis}</p><table><thead><tr><th>年份</th><th>成果去重数</th><th>个人参与人次</th></tr></thead><tbody>{stats.years.map(y=><tr key={y.year}><td>{y.year}</td><td>{y.distinct_outputs}</td><td>{y.personal_participations}</td></tr>)}</tbody></table>{category==="research_outputs"&&<p>缺引用快照成果：{stats.missing_citations}。各成果引用历史见来源与历史。</p>}</details>}
     {counts?.can_view !== false&&loaded&&!voided&&<details className="task-details"><summary>同届排名与培养阶段</summary><OutputCohorts key={cohortVersion} endpoint={endpoint}/></details>}
   </section>;

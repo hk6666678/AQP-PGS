@@ -1,3 +1,5 @@
+import { apiErrorMessage } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { AgentEvidence } from "./AgentEvidence";
 import { CultivationOverview, type EvidenceTarget } from "./CultivationOverview";
 import { useEffect, useRef, useState } from "react";
@@ -75,7 +77,7 @@ export function AgentPanel({ csrf }: { csrf: string }) {
       });
       if (!response.ok) {
         const value = await response.json().catch(() => null);
-        throw Error(typeof value?.detail === "string" ? value.detail : "暂时无法完成查询。");
+        throw Error(apiErrorMessage(response.status, value?.detail, "暂时无法完成查询。"));
       }
       const contentType = response.headers.get("content-type") ?? "";
       if (!contentType.includes("text/event-stream") || !response.body) {
@@ -102,7 +104,8 @@ export function AgentPanel({ csrf }: { csrf: string }) {
           type?: string;
           message?: string;
           content?: string;
-          detail?: string;
+          detail?: unknown;
+          status_code?: number;
           result?: Turn["result"];
         };
         if (payload.type === "status" && payload.message) {
@@ -113,7 +116,7 @@ export function AgentPanel({ csrf }: { csrf: string }) {
         } else if (payload.type === "done" && payload.result) {
           finalResult = payload.result;
         } else if (payload.type === "error") {
-          streamError = payload.detail || "暂时无法完成查询。";
+          streamError = apiErrorMessage(payload.status_code ?? 500, payload.detail, "暂时无法完成查询。");
         }
       };
 
@@ -239,11 +242,9 @@ export function AgentPanel({ csrf }: { csrf: string }) {
           </article>}
         </div>
       )}
-      <form className="agent-composer" onSubmit={(event) => {
-        event.preventDefault();
-        void ask();
-      }}>
-        <textarea ref={questionField} aria-label="问题" placeholder={clarification ? "输入学号，按回车继续查询" : "输入你想查询的问题"} rows={3} maxLength={2000}
+      <ValidatedForm className="agent-composer" onSubmit={ask}
+        validate={() => question.trim().length < 2 ? "请输入至少 2 个字符的问题" : undefined}>
+        <textarea ref={questionField} aria-label="问题" placeholder={clarification ? "输入学号，按回车继续查询" : "输入你想查询的问题"} rows={3} required minLength={2} maxLength={2000}
           enterKeyHint="send" aria-describedby="agent-input-hint"
           value={question} onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
@@ -253,9 +254,9 @@ export function AgentPanel({ csrf }: { csrf: string }) {
           }} />
         <div className="agent-composer-actions">
           <span id="agent-input-hint">Enter 发送 · Shift+Enter 换行</span>
-          <button disabled={!status?.available || !!pending || question.trim().length < 2}>发送问题</button>
+          <button disabled={!status?.available || !!pending}>发送问题</button>
         </div>
-      </form>
+      </ValidatedForm>
       {!turns.length && !pending && status?.available && (
         <div className="agent-suggestions" aria-label="示例提问">
           {["目前系统多少学生？", "学号 23501006 的学生有哪些培养预警？", "查询规则编号 1 的 2027 年五年滚动基准分位"].map((example) => (

@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { useEffect, useState } from "react";
 
 type Result = {
@@ -13,8 +14,8 @@ function ComparisonTable({ studentId }: { studentId: number }) {
     const controller = new AbortController();
     void fetch(`/api/cultivation/students/${studentId}/mentor-course-comparison`, { signal: controller.signal })
       .then(async (response) => {
+        if (!response.ok) throw await responseError(response, "暂时无法读取课程对比。");
         const data = await response.json();
-        if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "暂时无法读取课程对比。");
         setResult(data);
       })
       .catch((err: Error) => { if (!controller.signal.aborted) setError(err.message); });

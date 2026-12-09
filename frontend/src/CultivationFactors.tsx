@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { useEffect, useRef, useState } from "react";
 import { StudentProcessInsightsCard } from "./StudentProcessInsightsCard";
 import { CollegeSelect } from "./CollegeSelect";
@@ -86,8 +88,8 @@ export function CultivationFactors() {
     setDiscriminationError(false);
     try {
       const response = await fetch(`/api/cultivation/factors?${query}`);
+      if (!response.ok) throw await responseError(response, "请检查所选范围");
       const body = await response.json();
-      if (!response.ok) throw Error(typeof body.detail === "string" ? body.detail : "请检查所选范围");
       setResult(body);
       try {
         const metrics = await fetch(`/api/cultivation/signal-discrimination?${query}`);
@@ -131,7 +133,7 @@ export function CultivationFactors() {
     <section className="card cockpit-stage-enter">
       <h3>培养影响因素与关联分析</h3>
       <p className="evaluation-subtitle">默认自动加载首批授权届别，查看同届学生的选题、中期成绩与综合评价及论文盲审质量之间的定量关联。</p>
-      <form onChange={() => { edited.current = true; }} onSubmit={(event) => {
+      <ValidatedForm onChange={() => { edited.current = true; }} onSubmit={(event) => {
         event.preventDefault();
         void runAnalysis(college, major, entryYear);
       }}>
@@ -148,7 +150,7 @@ export function CultivationFactors() {
           <input name="entry_year" type="number" min="1900" max="2100" value={entryYear} onChange={(e) => setEntryYear(e.target.value)} required />
         </label>
         <button disabled={busy || !college.trim()}>{busy ? "正在计算…" : "分析影响因素"}</button>
-      </form>
+      </ValidatedForm>
       {error && <p role="alert">{error}</p>}
       {result && (
         <>

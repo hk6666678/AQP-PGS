@@ -1,3 +1,6 @@
+import { ValidatedForm } from "./ValidatedForm";
+import { responseError } from "./api";
+import { matchesUploadedFile } from "./ImportFeedback";
 import { useState } from "react";
 type RecordItem = {
   id: number;
@@ -17,16 +20,13 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
     [versions, setVersions] = useState<Version[]>([]),
     [file, setFile] = useState<File | null>(null),
     [coverage, setCoverage] = useState(""),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
     [preview, setPreview] = useState<string>();
   async function request(url: string, init?: RequestInit) {
     const response = await fetch(url, init);
-    if (!response.ok) {
-      const result = await response.json();
-      throw new Error(
-        typeof result.detail === "string" ? result.detail : "操作失败",
-      );
-    }
+    if (!response.ok) throw await responseError(response, "操作失败");
     return response;
   }
   async function load(record: RecordItem) {
@@ -55,6 +55,7 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
         ID；待关联记录须先核对身份。预览为文字，不执行文档内容。
       </p>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status" className="import-feedback import-feedback-success">{notice}</p>}
       <button
         onClick={() =>
           void (async () => {
@@ -74,7 +75,7 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
       <ul>
         {records.map((record) => (
           <li key={record.id}>
-            <button onClick={() => void load(record)}>
+            <button disabled={busy} onClick={() => { setNotice(""); void load(record); }}>
               记录 {record.id} · {record.category === "topic" ? "选题" : "中期"}{" "}
               · {String(record.data["学号"] || "身份已脱敏")} ·{" "}
               {String(record.data["考核批次"] || "")}{" "}
@@ -86,13 +87,25 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
       {selected && (
         <>
           <h3>记录 {selected.id} 的附件历史</h3>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void (async () => {
+          <ValidatedForm maxFileBytes={20 * 1024 * 1024}
+            validate={() => {
+              const ids = coverage.split(",").map(value => value.trim());
+              if (ids.some(id => !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) < 1)) {
+                return "学生 ID 须为正整数，请用英文逗号分隔。";
+              }
+              if (!ids.some(id => Number(id) === selected.student_id)) return "学生 ID 必须包含此环节记录关联的学生。";
+            }}
+            onSubmit={async (event) => {
+                if (!file || busy) return;
+                const form = event.currentTarget;
                 setError("");
+                setNotice("");
+                setBusy(true);
                 try {
-                  if (!file) return;
+                  if (await matchesUploadedFile(file, versions.map(version => version.sha256))) {
+                    setError("该环节已上传相同的附件，请选择其他文件。");
+                    return;
+                  }
                   const body = new FormData();
                   body.append("file", file);
                   body.append(
@@ -110,11 +123,15 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
                     headers: { "X-CSRF-Token": csrf },
                     body,
                   });
+                  form.reset();
+                  setFile(null);
+                  setNotice("附件新版本已上传。");
                   await load(selected);
                 } catch (e) {
                   setError((e as Error).message);
+                } finally {
+                  setBusy(false);
                 }
-              })();
             }}
           >
             <label>
@@ -134,8 +151,9 @@ export function AttachmentPanel({ csrf }: { csrf: string }) {
                 onChange={(e) => setCoverage(e.target.value)}
               />
             </label>
-            <button disabled={selected.student_id === null}>上传新版本</button>
-          </form>
+            {selected.student_id === null && <p role="status">请先关联学生档案，再上传附件。</p>}
+            <button disabled={busy || selected.student_id === null}>上传新版本</button>
+          </ValidatedForm>
           <ul>
             {versions.map((version) => (
               <li key={version.id}>

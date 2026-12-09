@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { useState } from "react";
 
 type DirectoryOption = {
@@ -99,7 +100,7 @@ function ScaleOutput() {
         对当前有学生的每位{unitWord}列出两项：团队人数和人均成果参与次数，看两者是否同涨同落。
         只描述当前授权范围内的样本，相关不代表团队大小决定了产出。
       </p>
-      <form
+      <ValidatedForm
         onSubmit={(event) => {
           event.preventDefault();
           void run(`/api/mentor-groups/scale-output?${new URLSearchParams({ as_of: asOf, kind })}`);
@@ -117,7 +118,7 @@ function ScaleOutput() {
           </select>
         </label>
         <button disabled={busy}>{busy ? "正在计算…" : "分析规模与产出"}</button>
-      </form>
+      </ValidatedForm>
       {error && <p role="alert">{error}</p>}
       {result && (
         <section aria-label="规模与产出结果">
@@ -186,7 +187,7 @@ function GrowthPath({ mentors, groups }: { mentors: DirectoryOption[]; groups: D
         取这位{unitWord}指导过的历届学生（包括关系已结束的），按学位论文上的专家样本标签分成两组：
         标注“优秀”的和标注“普通”的；标注“待评”或没有标签的学生不参与比较。
       </p>
-      <form
+      <ValidatedForm
         onSubmit={(event) => {
           event.preventDefault();
           if (!selected) return;
@@ -228,7 +229,7 @@ function GrowthPath({ mentors, groups }: { mentors: DirectoryOption[]; groups: D
           </select>
         </label>
         <button disabled={busy || !selected}>{busy ? "正在计算…" : "比较成长路径"}</button>
-      </form>
+      </ValidatedForm>
       {error && <p role="alert">{error}</p>}
       {result && (
         <section aria-label="成长路径结果">

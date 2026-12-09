@@ -143,10 +143,12 @@ def register_papers(
             raise HTTPException(422, "仅支持PDF，文件名无效")
         if len(content) > 20 * 1024 * 1024:
             raise HTTPException(413, "文件超过20MB")
+        if not content:
+            raise HTTPException(422, "论文 PDF 为空，请重新选择文件")
         if not title.strip() or any(
             len(v) > 500 for v in (title, level, discipline, year)
         ):
-            raise HTTPException(422, "请检查论文元信息")
+            raise HTTPException(422, "请输入论文标题，各项论文信息最多 500 字")
         try:
             ids = json.loads(covered_student_ids)
             if (

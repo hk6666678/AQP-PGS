@@ -18,29 +18,40 @@ from aqp.store import audit, connection
 from aqp.tabular import excel_rows
 
 
-def _read_tabular(filename: str, raw: bytes) -> list[dict[str, str]]:
+def read_import_table(
+    filename: str, raw: bytes, required: dict[str, tuple[str, ...]],
+) -> list[tuple[int, dict[str, str]]]:
     lower = (filename or "").lower()
-    rows: list[dict[str, str]] = []
+    rows: list[tuple[int, dict[str, str]]] = []
     if lower.endswith(".csv"):
         text = raw.decode("utf-8-sig", errors="replace")
-        for row in csv.DictReader(io.StringIO(text)):
+        reader = csv.DictReader(io.StringIO(text))
+        header = [name.strip() for name in reader.fieldnames or []]
+        for number, row in enumerate(reader, 2):
             cleaned = {str(k).strip(): str(v or "").strip() for k, v in row.items() if k is not None}
             if any(cleaned.values()):
-                rows.append(cleaned)
+                rows.append((number, cleaned))
                 if len(rows) > 20000:
                     raise HTTPException(422, "数据行数超过20000")
-        return rows
-    if lower.endswith(".xlsx"):
+    elif lower.endswith(".xlsx"):
         with excel_rows(raw) as it:
             header = [str(c or "").strip() for c in next(it, ())]
-            for vals in it:
+            for number, vals in enumerate(it, 2):
                 item = {header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]}
                 if any(item.values()):
-                    rows.append(item)
+                    rows.append((number, item))
                     if len(rows) > 20000:
                         raise HTTPException(422, "数据行数超过20000")
-        return rows
-    raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
+    else:
+        raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
+    if not header or not any(header):
+        raise HTTPException(422, "文件为空，请使用带表头和数据行的模板")
+    missing = [label for label, aliases in required.items() if set(header).isdisjoint(aliases)]
+    if missing:
+        raise HTTPException(422, f"表头缺少必填列：{'、'.join(missing)}")
+    if not rows:
+        raise HTTPException(422, "文件只有表头或空白行，没有可导入的数据")
+    return rows
 
 
 def _pick(row: dict[str, str], *keys: str) -> str:
@@ -149,10 +160,11 @@ def register_import_wizard(
             actor, _ = current(db, request)
             require_admin(actor)
         raw = await read_limited(file)
-        rows = _read_tabular(file.filename or "upload.xlsx", raw)
+        columns = {"学号": ("学号", "student_number", "学生学号"), "姓名": ("姓名", "name", "学生姓名")}
+        rows = read_import_table(file.filename or "upload.xlsx", raw, columns)
         inserted = 0
         skipped_duplicate = 0
-        invalid = 0
+        errors = []
         duplicates: list[str] = []
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -162,15 +174,16 @@ def register_import_wizard(
                 str(r["student_number"])
                 for r in db.execute("SELECT student_number FROM students")
             }
-            for row in rows:
-                sn = _pick(row, "学号", "student_number", "学生学号")
-                name = _pick(row, "姓名", "name", "学生姓名")
+            for number, row in rows:
+                sn = _pick(row, *columns["学号"])
+                name = _pick(row, *columns["姓名"])
                 college = _pick(row, "学院", "college") or "经济与管理学院"
                 major = _pick(row, "专业", "major") or "管理科学与工程"
                 level = _pick(row, "层次", "培养层次", "level", "degree_level") or "硕士"
                 ey_raw = _pick(row, "入学年份", "年级", "entry_year") or "2024"
                 if not sn or not name:
-                    invalid += 1
+                    missing = "、".join(field for field, value in (("学号", sn), ("姓名", name)) if not value)
+                    errors.append({"row": number, "message": f"缺少必填字段：{missing}"})
                     continue
                 if sn in existing:
                     skipped_duplicate += 1
@@ -180,7 +193,8 @@ def register_import_wizard(
                 try:
                     ey = int(ey_raw)
                 except ValueError:
-                    ey = 2024
+                    errors.append({"row": number, "message": "入学年份须为整数"})
+                    continue
                 rid = f"R-{uuid.uuid4().hex[:16]}"
                 payload_json = json.dumps(row, ensure_ascii=False)
                 db.execute(
@@ -191,13 +205,14 @@ def register_import_wizard(
                 existing.add(sn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.students", "students", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
-            account_sync = sync_person_accounts(db, actor["id"])
+            account_sync = sync_person_accounts(db, actor["id"]) if inserted else {"conflicts": []}
             db.commit()
         return {
             "total": len(rows),
             "inserted": inserted,
             "skipped_duplicate": skipped_duplicate,
-            "invalid": invalid,
+            "invalid": len(errors),
+            "errors": errors,
             "duplicates": duplicates,
             "account_sync": account_sync,
         }
@@ -210,10 +225,11 @@ def register_import_wizard(
             actor, _ = current(db, request)
             require_admin(actor)
         raw = await read_limited(file)
-        rows = _read_tabular(file.filename or "upload.xlsx", raw)
+        columns = {"导师工号": ("导师工号", "工号", "mentor_number"), "姓名": ("姓名", "导师姓名", "name")}
+        rows = read_import_table(file.filename or "upload.xlsx", raw, columns)
         inserted = 0
         skipped_duplicate = 0
-        invalid = 0
+        errors = []
         duplicates: list[str] = []
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -223,13 +239,14 @@ def register_import_wizard(
                 str(r["mentor_number"])
                 for r in db.execute("SELECT mentor_number FROM mentor_directory")
             }
-            for row in rows:
-                mn = _pick(row, "导师工号", "工号", "mentor_number")
-                name = _pick(row, "姓名", "导师姓名", "name")
+            for number, row in rows:
+                mn = _pick(row, *columns["导师工号"])
+                name = _pick(row, *columns["姓名"])
                 college = _pick(row, "学院", "college") or "经济与管理学院"
                 major = _pick(row, "专业", "major") or "管理科学与工程"
                 if not mn or not name:
-                    invalid += 1
+                    missing = "、".join(field for field, value in (("导师工号", mn), ("姓名", name)) if not value)
+                    errors.append({"row": number, "message": f"缺少必填字段：{missing}"})
                     continue
                 if mn in existing:
                     skipped_duplicate += 1
@@ -244,13 +261,14 @@ def register_import_wizard(
                 existing.add(mn)
                 inserted += 1
             audit(db, actor["id"], "import_wizard.mentors", "mentors", details={"inserted": inserted, "skipped_duplicate": skipped_duplicate})
-            account_sync = sync_person_accounts(db, actor["id"])
+            account_sync = sync_person_accounts(db, actor["id"]) if inserted else {"conflicts": []}
             db.commit()
         return {
             "total": len(rows),
             "inserted": inserted,
             "skipped_duplicate": skipped_duplicate,
-            "invalid": invalid,
+            "invalid": len(errors),
+            "errors": errors,
             "duplicates": duplicates,
             "account_sync": account_sync,
         }

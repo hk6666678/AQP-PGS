@@ -811,6 +811,7 @@ def register_research_outputs(
         raw = await file.read(8_000_001)
         if len(raw) > 8_000_000 or not source_department.strip():
             raise HTTPException(422, "文件过大或来源部门为空")
+        row_number = 0
         try:
             wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             ws = wb.active
@@ -844,12 +845,21 @@ def register_research_outputs(
                 raise ValueError()
             imported_labels = imported_header[8:]
             grouped: dict[str, Any] = {}
-            for row in rows:
+            missing_rows: list[str] = []
+            for row_number, row in enumerate(rows, 3):
                 if all(value is None for value in row):
                     continue
                 key, title, number, name, order, role, college, major = [
                     str(value or "").strip() for value in row[:8]
                 ]
+                required = (key_label, title_label, "学号", "姓名", "作者次序", "参与角色", "所属学院", "专业")
+                missing = [
+                    label for label, value in zip(required, (key, title, number, name, order, role, college, major), strict=True)
+                    if not value
+                ]
+                if missing:
+                    missing_rows.append(f"第 {row_number} 行缺少：{'、'.join(missing)}")
+                    continue
                 if category == "research_papers":
                     key = (
                         key.lower()
@@ -935,10 +945,7 @@ def register_research_outputs(
                 ):
                     raise ValueError()
                 details = {label: value for label, value in details.items() if value}
-                if (
-                    not all([key, title, number, name, role, college, major])
-                    or int(order) < 1
-                ):
+                if int(order) < 1:
                     raise ValueError()
                 output = grouped.setdefault(
                     key, {"title": title, "details": details, "participants": []}
@@ -966,8 +973,16 @@ def register_research_outputs(
                 )
                 if len(grouped) > 5000:
                     raise ValueError()
+            if missing_rows:
+                detail = "；".join(missing_rows[:20])
+                more = "，仅显示前 20 行" if len(missing_rows) > 20 else ""
+                raise HTTPException(422, f"{len(missing_rows)} 行缺少必填字段{more}。整批未写入。{detail}")
         except (ValueError, TypeError, StopIteration, BadZipFile, KeyError, InvalidOperation):
-            raise HTTPException(422, "模板版本、字段或参与者次序无效") from None
+            if row_number:
+                raise HTTPException(
+                    422, f"第 {row_number} 行的字段、日期或参与者次序无效。整批未写入。"
+                ) from None
+            raise HTTPException(422, "模板版本或列名不匹配，请使用此类成果的导入模板") from None
         with connection(path) as db:
             actor, _ = current(db, request)
             items = []

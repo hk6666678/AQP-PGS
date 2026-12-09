@@ -1,3 +1,5 @@
+import { responseError } from "./api";
+import { ValidatedForm } from "./ValidatedForm";
 import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { CollegeSelect } from "./CollegeSelect";
 import { useEffect, useState } from "react";
@@ -66,9 +68,8 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
   const mean = (scores: number[]) => scores.reduce((sum, score) => sum + score, 0) / scores.length;
   async function call(url: string, init?: RequestInit) {
     const r = await fetch(url, init);
+    if (!r.ok) throw await responseError(r, "字段校验失败");
     const v = await r.json();
-    if (!r.ok)
-      throw Error(typeof v.detail === "string" ? v.detail : "字段校验失败");
     return v;
   }
   async function load() {
@@ -103,7 +104,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         >
           下载标准Excel模板 · simulation-v1
         </a>
-        <form
+        <ValidatedForm maxFileBytes={10 * 1024 * 1024}
           onSubmit={async (e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
@@ -138,7 +139,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             />
           </label>
           <button disabled={busy}>上传并预览</button>
-        </form>
+        </ValidatedForm>
       </details>
       <div className="card assessment-records">
         <div className="cockpit-card-head">
@@ -333,7 +334,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
       </details>
       <details className="card">
         <summary>培养与论文评语关键词统计</summary>
-        <form onSubmit={async (e) => {
+        <ValidatedForm onSubmit={async (e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
           const terms = String(data.get("terms")).replaceAll("，", ",");
@@ -359,7 +360,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             defaultValue="创新性,创新点,研究方法,数据不足,论证不足,写作规范,参考文献" /></label>
           <label><input type="checkbox" name="quotes" defaultChecked />同时列出命中这些关键词的评语原句</label>
           <button disabled={keywordBusy}>统计关键词</button>
-        </form>
+        </ValidatedForm>
         {keywordResult && <>
           <p>已统计 {keywordResult.scanned} 条，因评语权限不足跳过 {keywordResult.skipped} 条。按字面匹配出现次数。</p>
           <ul>{Object.entries(keywordResult.counts).map(([word, count]) => <li key={word}>{word} · {count} 次</li>)}</ul>
@@ -473,7 +474,8 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                   { method: "POST", headers: { "X-CSRF-Token": csrf } },
                 );
                 const imported = confirmed.results.filter(row => !row.duplicate).length;
-                setImportResult({ imported, skipped: confirmed.results.length - imported });
+                const duplicates = confirmed.results.length - imported;
+                setImportResult({ imported, skipped: duplicates, duplicates });
                 if (imported === 0) return;
                 setBatch(undefined);
                 await load();
@@ -493,11 +495,25 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         <p>
           维护权限创建不可覆盖的新草稿；独立启用权限与业务确认后方可用于导入。旧记录继续引用原版本。
         </p>
-        <form
+        <ValidatedForm
           onSubmit={async (e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
+            setNotice("");
             setError("");
+            let items: unknown;
+            try {
+              items = JSON.parse(String(f.get("items")));
+            } catch {
+              setError('分项上限须为 JSON 对象，例如 {"quality":100}');
+              return;
+            }
+            if (!items || typeof items !== "object" || Array.isArray(items) ||
+                !Object.keys(items).length || Object.entries(items).some(([name, value]) =>
+                  !name.trim() || typeof value !== "number" || value <= 0 || value > 10000)) {
+              setError("请填写至少一个分项，各分项上限须大于 0 且不超过 10000");
+              return;
+            }
             try {
               await call("/api/external-assessments/templates", {
                 method: "POST",
@@ -510,7 +526,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                   category: f.get("category"),
                   college: f.get("college"),
                   major: f.get("major"),
-                  items: JSON.parse(String(f.get("items"))),
+                  items,
                   simulation: f.get("simulation") === "on",
                 }),
               });
@@ -546,7 +562,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             模拟配置
           </label>
           <button>保存新版本草稿</button>
-        </form>
+        </ValidatedForm>
         <table>
           <thead>
             <tr>
@@ -574,7 +590,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                 </td>
                 <td>
                   {t.state === "draft" ? (
-                    <form
+                    <ValidatedForm
                       onSubmit={async (e) => {
                         e.preventDefault();
                         const f = new FormData(e.currentTarget);
@@ -609,7 +625,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
                         <input name="basis" required />
                       </label>
                       <button>确认启用此版本</button>
-                    </form>
+                    </ValidatedForm>
                   ) : (
                     `${t.confirmed_by ?? "系统模拟配置"} · ${t.basis ?? "演示使用"}`
                   )}

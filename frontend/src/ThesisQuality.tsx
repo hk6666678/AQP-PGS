@@ -1,3 +1,4 @@
+import { responseError } from "./api";
 import { useEffect, useState } from "react";
 import { CandidatePanel } from "./CandidatePanel";
 import { ComparisonPanel } from "./ComparisonPanel";
@@ -180,10 +181,8 @@ function ThesisBlindReviewWorkbench({
           headers: { "X-CSRF-Token": csrf },
         },
       );
+      if (!res.ok) throw await responseError(res, "模型盲审失败");
       const data = await res.json();
-      if (!res.ok) {
-        throw Error(typeof data.detail === "string" ? data.detail : "模型盲审失败");
-      }
       const next = data as ThesisReviewRecord;
       setHistory((prev) => [next, ...prev.filter((r) => r.id !== next.id)]);
       setSelectedReviewId(next.id);

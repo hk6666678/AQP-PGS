@@ -26,6 +26,7 @@ test("grant scope, expose identity and revoke through UI", async ({ page }) => {
   await expect(page.getByText("示例学生甲", { exact: true })).toBeVisible();
   await page
     .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "示例学院 / 计算机", exact: true }) })
     .filter({ has: page.getByRole("cell", { name: "查看", exact: true }) })
     .getByRole("button", { name: "撤销" })
     .click();

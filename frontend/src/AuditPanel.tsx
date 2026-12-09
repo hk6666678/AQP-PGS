@@ -1,3 +1,4 @@
+import { ValidatedForm } from "./ValidatedForm";
 import { EvidenceDetails } from "./EvidenceDetails";
 import { useState } from "react";
 type Event = {
@@ -62,7 +63,7 @@ export function AuditPanel({
     <section className="card">
       <h2>审计查询与追溯</h2>
       <p>仅平台管理员可查看管理元信息；此权限不开放学生内容或原始文件。</p>
-      <form
+      <ValidatedForm
         className="account-form"
         onSubmit={(e) => {
           e.preventDefault();
@@ -111,7 +112,7 @@ export function AuditPanel({
           />
         </label>
         <button disabled={busy}>查询审计</button>
-      </form>
+      </ValidatedForm>
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
