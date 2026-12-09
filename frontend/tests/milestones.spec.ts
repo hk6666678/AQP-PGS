@@ -43,5 +43,6 @@ test("milestone pending import with missing score and attachment", async ({
   await page.getByRole("button", { name: "上传并预览" }).click();
   await expect(page.getByText("待处理 1 条 / 校验未通过 1 条")).toBeVisible();
   await page.getByRole("button", { name: "确认导入有效行" }).click();
+  await expect(page.getByText("导入完成：成功导入 1 条，跳过重复/异常 1 条")).toBeVisible();
   await expect(page.getByText(/待处理 1 条/)).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { useState } from "react";
@@ -6,6 +7,7 @@ type Batch = {
   id: number;
   total: number;
   counts: Record<string, number>;
+  confirmed: boolean;
   rows: {
     id: number;
     row_number: number;
@@ -18,12 +20,13 @@ type Batch = {
 export function CoursePanel({ csrf }: { csrf: string }) {
   const [batch, setBatch] = useState<Batch | null>(null),
     [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
+    [importResult, setImportResult] = useState<ImportResult>(),
     [busy, setBusy] = useState(false);
+  const canConfirm = batch !== null && !batch.confirmed && ((batch.counts.ready ?? 0) + (batch.counts.pending ?? 0)) > 0;
   async function call(url: string, body?: FormData, isConfirm = false) {
     setBusy(true);
     setError("");
-    if (!isConfirm) setNotice("");
+    if (!isConfirm) setImportResult(undefined);
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -37,11 +40,10 @@ export function CoursePanel({ csrf }: { csrf: string }) {
           typeof result.detail === "string" ? result.detail : "请求失败",
         );
       if (isConfirm) {
-        const summary = Object.entries((result as Batch).counts ?? {})
-          .map(([k, v]) => `${evidenceValue(k)} ${v} 条`)
-          .join(" / ");
-        setNotice(`✓ 课程导入成功！批次 ${(result as Batch).id}（${summary}）。`);
-        setBatch(null);
+        const confirmed: Batch = result;
+        const imported = (confirmed.counts.linked ?? 0) + (confirmed.counts.pending ?? 0);
+        setImportResult({ imported, skipped: confirmed.total - imported });
+        setBatch(imported === 0 || confirmed.counts.pending ? confirmed : null);
       } else {
         setBatch(result);
       }
@@ -63,22 +65,7 @@ export function CoursePanel({ csrf }: { csrf: string }) {
           {error}
         </p>
       )}
-      {notice && (
-        <p
-          role="status"
-          style={{
-            background: "#ecfdf5",
-            border: "1px solid #10b981",
-            color: "#065f46",
-            padding: "10px 14px",
-            borderRadius: "8px",
-            fontWeight: 600,
-            marginBottom: "12px",
-          }}
-        >
-          {notice}
-        </p>
-      )}
+      {importResult && <ImportFeedback result={importResult} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -117,8 +104,9 @@ export function CoursePanel({ csrf }: { csrf: string }) {
               .map(([k, v]) => `${evidenceValue(k)} ${v} 条`)
               .join(" / ")}
           </p>
+          {!batch.confirmed && !canConfirm && <ImportFeedback />}
           <button
-            disabled={busy}
+            disabled={busy || !canConfirm}
             onClick={() =>
               void call(`/api/imports/courses/${batch.id}/confirm`, undefined, true)
             }

@@ -48,6 +48,7 @@ test("course pending import then basic archive links original course", async ({
   await page.getByRole("button", { name: "预览课程", exact: true }).click();
   await expect(page.getByText("待处理 1 条", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "确认课程有效及待关联行" }).click();
+  await expect(page.getByText("✓ 导入成功，共 1 条")).toBeVisible();
 
   const preview = await page.request.post("/api/imports/basic/preview", {
     headers: { "X-CSRF-Token": session.csrf_token },

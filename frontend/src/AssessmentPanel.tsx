@@ -1,8 +1,10 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { CollegeSelect } from "./CollegeSelect";
 import { useEffect, useState } from "react";
 type Batch = {
   id: string;
   valid_count: number;
+  duplicate_count: number;
     column_mapping?: Record<string, string>;
   errors: { row: number; message: string }[];
 };
@@ -32,6 +34,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
     [loaded, setLoaded] = useState(false),
     [notice, setNotice] = useState(""),
     [templates, setTemplates] = useState<Template[]>([]);
+  const [importResult, setImportResult] = useState<ImportResult>();
   const [distribution, setDistribution] = useState<{
     basis: string;
     items: { category: string; template_version: string; item: string; count: number;
@@ -107,6 +110,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             setBusy(true);
             setError("");
             setNotice("");
+            setImportResult(undefined);
             setBatch(undefined);
             try {
               setBatch(
@@ -414,6 +418,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         ) : <p>{loaded ? "暂无同模板的可比较评分。" : "正在读取评分。"}</p>}
       </details>
 
+      {importResult && <ImportFeedback result={importResult} />}
       {batch && (
         <section className="card assessment-preview">
           <h3>预览批次</h3>
@@ -424,7 +429,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             批次 {batch.id.slice(0, 8)}
           </p>
           <p>
-            可导入 {batch.valid_count} 行 · 错误 {batch.errors.length} 行
+            可导入 {batch.valid_count} 行 · 重复 {batch.duplicate_count} 行 · 错误 {batch.errors.length} 行
           </p>
           {batch.errors.length > 0 && (
             <>
@@ -454,20 +459,23 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
               </a>
             </>
           )}
+          {batch.valid_count === 0 && <ImportFeedback />}
           <button
             disabled={
-              busy || batch.errors.length > 0 || batch.valid_count === 0
+              busy || batch.errors.length > 0 || batch.valid_count === 0 || !!importResult
             }
             onClick={async () => {
               setBusy(true);
               setError("");
               try {
-                await call(
+                const confirmed: { results: { duplicate: boolean }[] } = await call(
                   `/api/external-assessments/import/${batch.id}/confirm`,
                   { method: "POST", headers: { "X-CSRF-Token": csrf } },
                 );
+                const imported = confirmed.results.filter(row => !row.duplicate).length;
+                setImportResult({ imported, skipped: confirmed.results.length - imported });
+                if (imported === 0) return;
                 setBatch(undefined);
-                setNotice("批次已确认");
                 await load();
               } catch (err) {
                 setError(err instanceof Error ? err.message : String(err));

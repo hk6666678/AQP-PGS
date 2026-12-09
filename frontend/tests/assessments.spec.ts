@@ -19,7 +19,10 @@ test('assessment Excel error correction and confirmation',async({page})=>{
  await page.getByText('导入考核记录',{exact:true}).click();
  await page.getByLabel('标准Excel文件').setInputFiles({name:'bad.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook(101)});await page.getByRole('button',{name:'上传并预览'}).click();await expect(page.getByRole('cell',{name:'分项成绩与模板或评分范围不匹配',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'确认导入本批次'})).toBeDisabled();
  await page.setViewportSize({width:1280,height:1200});await page.screenshot({path:'../.scratch/full-platform/screenshots/assessment-error.png',fullPage:true});
- await page.getByLabel('标准Excel文件').setInputFiles({name:'good.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook(85)});await page.getByRole('button',{name:'上传并预览'}).click();await expect(page.getByRole('button',{name:'确认导入本批次'})).toBeEnabled();await page.getByRole('button',{name:'确认导入本批次'}).click();await expect(page.getByRole('status')).toHaveText('批次已确认');await expect(page.getByRole('cell',{name:'R01',exact:true})).toBeVisible();await page.screenshot({path:'../.scratch/full-platform/screenshots/assessment-confirmed.png',fullPage:true});
+ await page.getByLabel('标准Excel文件').setInputFiles({name:'good.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook(85)});await page.getByRole('button',{name:'上传并预览'}).click();await expect(page.getByRole('button',{name:'确认导入本批次'})).toBeEnabled();await page.getByRole('button',{name:'确认导入本批次'}).click();await expect(page.getByRole('status')).toHaveText('✓ 导入成功，共 1 条');await expect(page.getByRole('cell',{name:'R01',exact:true})).toBeVisible();await page.screenshot({path:'../.scratch/full-platform/screenshots/assessment-confirmed.png',fullPage:true});
+ await page.getByRole('button',{name:'上传并预览'}).click();
+ await expect(page.getByText('可导入 0 行 · 重复 1 行 · 错误 0 行')).toBeVisible();
+ await expect(page.getByRole('button',{name:'确认导入本批次'})).toBeDisabled();
  await page.getByText('盲审与答辩分项评分分布',{exact:true}).click();
  await page.getByRole('button',{name:'查看评分分布'}).click();
  await expect(page.getByRole('heading',{name:'盲审 · simulation-v1 · quality'})).toBeVisible();

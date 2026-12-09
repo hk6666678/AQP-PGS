@@ -1,3 +1,4 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { AttachmentPanel } from "./AttachmentPanel";
@@ -16,6 +17,7 @@ type Batch = {
   id: number;
   total: number;
   counts: Record<string, number>;
+  confirmed: boolean;
   rows: {
     id: number;
     row_number: number;
@@ -29,11 +31,12 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
   const [college, setCollege] = useState("");
   const [sourceMajor, setSourceMajor] = useState("");
   const [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
+    [importResult, setImportResult] = useState<ImportResult>(),
     [department, setDepartment] = useState(""),
     [file, setFile] = useState<File | null>(null),
     [batch, setBatch] = useState<Batch | null>(null),
     [busy, setBusy] = useState(false);
+  const canConfirm = batch !== null && !batch.confirmed && ((batch.counts.ready ?? 0) + (batch.counts.pending ?? 0)) > 0;
   async function act(action: () => Promise<void>) {
     setError("");
     setBusy(true);
@@ -48,7 +51,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
   async function upload() {
     if (!file) return;
     await act(async () => {
-      setNotice("");
+      setImportResult(undefined);
       setBatch(null);
       const body = new FormData();
       body.append("file", file);
@@ -80,8 +83,8 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             value={category}
             onChange={(e) => {
               setCategory(e.target.value);
-              setNotice("");
-      setBatch(null);
+              setImportResult(undefined);
+              setBatch(null);
             }}
           >
             <option value="topic">选题</option>
@@ -96,22 +99,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             {error}
           </p>
         )}
-        {notice && (
-          <p
-            role="status"
-            style={{
-              background: "#ecfdf5",
-              border: "1px solid #10b981",
-              color: "#065f46",
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontWeight: 600,
-              marginBottom: "12px",
-            }}
-          >
-            {notice}
-          </p>
-        )}
+        {importResult && <ImportFeedback result={importResult} />}
         <a href={`/api/templates/milestones/${category}`}>下载环节模板 v1</a>
         <p>
           <a href={`/api/templates/milestones/${category}?sample=true`}>
@@ -165,8 +153,9 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
                 .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
                 .join(" / ")}
             </p>
+            {!batch.confirmed && !canConfirm && <ImportFeedback />}
             <button
-              disabled={busy}
+              disabled={busy || !canConfirm}
               onClick={() =>
                 void act(async () => {
                   const confirmed = (await fetcher(
@@ -175,11 +164,10 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
                     undefined,
                     csrf,
                   )) as Batch;
-                  const summary = Object.entries(confirmed.counts)
-                    .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
-                    .join(" / ");
-                  setNotice(`✓ 导入成功！批次 ${confirmed.id}（${summary}）。`);
-                  setBatch(null);
+                  const imported = (confirmed.counts.imported ?? 0) + (confirmed.counts.pending ?? 0);
+                  setImportResult({ imported, skipped: confirmed.total - imported });
+                  setBatch(imported === 0 || confirmed.counts.pending ? confirmed : null);
+                  if (imported === 0) return;
                   setFile(null);
                 })
               }

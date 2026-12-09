@@ -1,3 +1,4 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { CollegeSelect } from "./CollegeSelect";
 import { MentorResearch } from "./MentorResearch";
@@ -252,6 +253,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult>();
   const [preview, setPreview] = useState<{
     id: number;
     row_count: number;
@@ -355,6 +357,8 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
   }
   async function importExcel(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setImportResult(undefined);
+    setPreview(null);
     const f = new FormData(e.currentTarget);
     const target = f.get("kind");
     f.delete("kind");
@@ -862,6 +866,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         </label>
         <button disabled={busy}>预览目录关系导入</button>
       </form>
+      {importResult && <ImportFeedback result={importResult} />}
       {preview && (
         <div aria-label="目录关系导入预览">
           {Object.entries(preview.column_mapping ?? {}).map(([source, target]) => (
@@ -870,18 +875,20 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           <p>
             可写入 {preview.row_count} 行；来源：{preview.source_department}
           </p>
+          {preview.row_count === 0 && <ImportFeedback />}
           <button
-            disabled={busy}
+            disabled={busy || preview.row_count === 0 || !!importResult}
             onClick={() =>
               void act(async () => {
                 const result = await api<{ items: unknown[] }>(
                   `previews/${preview.id}/confirm`,
                   "POST",
                 );
+                setImportResult({ imported: result.items.length, skipped: 0 });
+                if (result.items.length === 0) return;
                 setPreview(null);
                 setFacts(null);
                 await load();
-                setNotice(`已确认导入 ${result.items.length} 行`);
               })
             }
           >

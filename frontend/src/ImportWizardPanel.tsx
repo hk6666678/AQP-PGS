@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ImportFeedback } from "./ImportFeedback";
 
 type CheckBucket = {
   count: number;
@@ -152,6 +153,7 @@ export function ImportWizardPanel({
           </form>
           {studentResult && (
             <div className="iw-result-box">
+              <ImportFeedback result={{ imported: studentResult.inserted, skipped: studentResult.skipped_duplicate + studentResult.invalid }} />
               <strong>本次导入结果：</strong>
               共 {studentResult.total} 行 · 新增 <strong>{studentResult.inserted}</strong> 条 · 重复已跳过{" "}
               <strong>{studentResult.skipped_duplicate}</strong> 条 · 异常 {studentResult.invalid} 条
@@ -184,6 +186,7 @@ export function ImportWizardPanel({
           </form>
           {mentorResult && (
             <div className="iw-result-box">
+              <ImportFeedback result={{ imported: mentorResult.inserted, skipped: mentorResult.skipped_duplicate + mentorResult.invalid }} />
               <strong>本次导入结果：</strong>
               共 {mentorResult.total} 行 · 新增 <strong>{mentorResult.inserted}</strong> 条 · 重复已跳过{" "}
               <strong>{mentorResult.skipped_duplicate}</strong> 条 · 异常 {mentorResult.invalid} 条

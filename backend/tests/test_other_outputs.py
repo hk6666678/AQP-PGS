@@ -80,7 +80,15 @@ def test_patents_complete_lifecycle(client):  # noqa: F811
     result = client.get("/api/patents").json()
     assert result["distinct_outputs"] == 1
     assert result["items"][0]["participants"][0]["association"] == "pending"
-    assert preview()["items"][0]["status"] == "duplicate"
+    duplicate = preview()
+    assert duplicate["items"][0]["status"] == "duplicate"
+    confirmed = client.post(
+        f"/api/patents/previews/{duplicate['id']}/confirm",
+        headers=headers,
+        json={"accept_changes": False},
+    )
+    assert confirmed.json() == {"confirmed": True, "imported": 0, "skipped": 1}
+    assert client.get("/api/patents").json()["items"][0]["version"] == 1
     wb.active["B3"] = "合成科研论文更正"
     stream = BytesIO()
     wb.save(stream)

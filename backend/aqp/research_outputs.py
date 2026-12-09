@@ -1052,6 +1052,7 @@ def register_research_outputs(
                 maintain(db, actor["id"], item["payload"])
             if batch["confirmed"]:
                 return {"confirmed": True}
+            imported = 0
             for item in saved["items"]:
                 old = db.execute(
                     f"SELECT * FROM {tables}_outputs WHERE business_key=?",
@@ -1095,6 +1096,7 @@ def register_research_outputs(
                         actor["id"],
                     ),
                 )
+                imported += 1
                 audit(
                     db,
                     actor["id"],
@@ -1109,7 +1111,11 @@ def register_research_outputs(
                 f"UPDATE {tables}_output_previews SET confirmed=1 WHERE id=?",
                 (identifier,),
             )
-            return {"confirmed": True}
+            return {
+                "confirmed": True,
+                "imported": imported,
+                "skipped": len(saved["items"]) - imported,
+            }
 
     @app.post(f"/api/{endpoint}/{{output_id}}/void")
     def void(

@@ -1,3 +1,4 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { CitationPanel } from "./CitationPanel";
 import { OutputCohorts } from "./OutputCohorts";
 import { useEffect, useRef, useState } from "react";
@@ -60,8 +61,13 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
     }
   }
   useEffect(()=>{void reload();},[voided]);
-  async function preview(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError("");setBatch(null);setAccept(false);try{setBatch(await call(`/api/${endpoint}/preview`,{method:"POST",headers:{"X-CSRF-Token":csrf},body:new FormData(event.currentTarget)}));}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
-  async function confirm(){if(!batch)return;setBusy(true);setError("");try{await call(`/api/${endpoint}/previews/${batch.id}/confirm`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({accept_changes:accept})});setBatch(null);await reload();}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
+  const [importResult, setImportResult] = useState<ImportResult>();
+  const hasImportableItems = batch?.items.some(item => item.status !== "duplicate") ?? false;
+  async function preview(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError("");setBatch(null);setImportResult(undefined);setAccept(false);try{setBatch(await call(`/api/${endpoint}/preview`,{method:"POST",headers:{"X-CSRF-Token":csrf},body:new FormData(event.currentTarget)}));}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
+  async function confirm(){if(!batch || !hasImportableItems || importResult)return;setBusy(true);setError("");try{const result: Partial<ImportResult> = await call(`/api/${endpoint}/previews/${batch.id}/confirm`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({accept_changes:accept})});
+    const imported = result.imported ?? 0;
+    setImportResult({ imported, skipped: result.skipped ?? batch.items.length });
+    if (imported > 0) { setBatch(null); await reload(); }}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
   async function showHistory(item: Output) {
     const request = ++historyRequest.current;
     setError("");
@@ -82,9 +88,10 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
   async function voidOutput(event:React.FormEvent){event.preventDefault();if(!selected)return;setBusy(true);setError("");try{await call(`/api/${endpoint}/${selected.id}/void`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({expected_version:selected.version,reason})});await showHistory({...selected,version:selected.version+1});await reload();}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}}
   return <section className="card"><h2>{title}</h2><details className="task-details"><summary>导入{title}</summary><p>每位参与者填写一行，共同成果使用相同业务编号。</p><a href={`/api/${endpoint}/template`}>下载{title}模板 v1</a>
     <form onSubmit={preview}><label>来源部门<input name="source_department" required /></label><label>标准 Excel 文件<input type="file" name="file" accept=".xlsx" required /></label><button disabled={busy}>预览导入</button></form>
-        {batch&&<section><h3>导入预览</h3>{Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (
+        {importResult && <ImportFeedback result={importResult} />}
+    {batch&&<section><h3>导入预览</h3>{Object.entries(batch.column_mapping ?? {}).map(([source, target]) => (
           <p key={source}>列名映射 · {source} → {target}</p>
-        ))}<ul>{batch.items.map(item=><li key={item.business_key}>{item.payload.title} · {item.business_key} · {{new:"新增",change:"内容变更",duplicate:"重复跳过"}[item.status]}</li>)}</ul><label><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>明确确认内容变更，保留历史版本</label><button disabled={busy} onClick={()=>void confirm()}>确认导入</button></section>}
+        ))}<ul>{batch.items.map(item=><li key={item.business_key}>{item.payload.title} · {item.business_key} · {{new:"新增",change:"内容变更",duplicate:"重复跳过"}[item.status]}</li>)}</ul><label><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>明确确认内容变更，保留历史版本</label>{!hasImportableItems && <ImportFeedback />}<button disabled={busy || !hasImportableItems || !!importResult} onClick={()=>void confirm()}>确认导入</button></section>}
 </details>
     {error&&<p role="alert">{error}</p>}{busy&&<p role="status">处理中…</p>}
     <h3>当前授权范围</h3><button type="button" className="secondary" onClick={() => { closeHistory(); setError(""); void reload(); }}>刷新当前授权范围</button><label style={{display:"flex",alignItems:"center",gap:"0.5rem"}}><input style={{width:"auto"}} type="checkbox" checked={voided} onChange={e=>{closeHistory();listRequest.current++;setVoided(e.target.checked);}}/>查看已作废成果</label>{counts?.can_view === false && <p>当前账号没有此类成果的查看权限。</p>}{counts && counts.can_view !== false && <><p>仅统计当前账号获准查看的成果。</p><dl className="summary-pair"><div><dt>成果数（去重）</dt><dd>{counts.distinct_outputs} 项</dd></div><div><dt>个人参与次数</dt><dd>{counts.personal_participations} 人次</dd></div></dl></>}

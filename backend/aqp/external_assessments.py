@@ -393,6 +393,7 @@ def register_external_assessments(
                 raise HTTPException(422, "无法读取标准Excel模板") from exc
             rows, errors = [], []
             seen: dict[tuple[Any, ...], dict[str, Any]] = {}
+            duplicates = 0
             for number, cells in enumerate(values[1:], 2):
                 if not any(v is not None for v in cells):
                     continue
@@ -408,15 +409,21 @@ def register_external_assessments(
                         body.batch,
                         body.anonymous_code,
                     )
-                    if key in seen and seen[key] != body.model_dump():
-                        raise ValueError("批内相同业务键内容冲突")
-                    seen[key] = body.model_dump()
+                    if key in seen:
+                        if seen[key] != body.model_dump():
+                            raise ValueError("批内相同业务键内容冲突")
+                        duplicates += 1
+                        rows.append(body.model_dump())
+                        continue
                     db.execute("SAVEPOINT preview_row")
                     try:
-                        persist(db, actor, body)
+                        result = persist(db, actor, body)
                     finally:
                         db.execute("ROLLBACK TO preview_row")
                         db.execute("RELEASE preview_row")
+                    seen[key] = body.model_dump()
+                    if result["duplicate"]:
+                        duplicates += 1
                     rows.append(body.model_dump())
                 except (ValueError, TypeError, HTTPException) as exc:
                     if isinstance(exc, HTTPException) and exc.status_code == 403:
@@ -433,7 +440,13 @@ def register_external_assessments(
                 (batch_id, actor["id"], json.dumps(rows), json.dumps(errors)),
             )
             audit(db, actor["id"], "external_assessment.preview", batch_id)
-            return {"id": batch_id, "valid_count": len(rows), "errors": errors, "column_mapping": column_mapping}
+            return {
+                "id": batch_id,
+                "valid_count": len(rows) - duplicates,
+                "duplicate_count": duplicates,
+                "errors": errors,
+                "column_mapping": column_mapping,
+            }
 
     @app.get("/api/external-assessments/import/{batch_id}/errors")
     def error_report(batch_id: str, request: Request) -> dict[str, Any]:

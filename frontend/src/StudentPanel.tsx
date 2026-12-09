@@ -1,3 +1,4 @@
+import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { StagePortrait } from "./StagePortrait";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
@@ -23,6 +24,7 @@ type Batch = {
   total: number;
   column_mapping?: Record<string, string>;
   counts: Record<string, number>;
+  confirmed: boolean;
   rows: {
     id: number;
     row_number: number;
@@ -134,7 +136,7 @@ function timelineEvents(detail: Detail): TimelineEvent[] {
 const tongjiMajorNames = new Set(tongjiMajors);
 export function StudentPanel({ csrf, fetcher }: Props) {
   const [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
+    [importResult, setImportResult] = useState<ImportResult>(),
     [department, setDepartment] = useState(""),
     [file, setFile] = useState<File | null>(null),
     [batch, setBatch] = useState<Batch | null>(null),
@@ -182,6 +184,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     }).catch(err => { if (current) setError((err as Error).message); });
     return () => { current = false; };
   }, [fetcher, list, mobilityOnly]);
+  const canConfirm = batch !== null && !batch.confirmed && (batch.counts.ready ?? 0) > 0;
   async function act(action: () => Promise<void>) {
     setError("");
     setBusy(true);
@@ -196,7 +199,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
   async function upload() {
     if (!file) return;
     await act(async () => {
-      setNotice("");
+      setImportResult(undefined);
       setBatch(null);
       preview.bar.onPage(1);
       const body = new FormData();
@@ -237,22 +240,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             {error}
           </p>
         )}
-        {notice && (
-          <p
-            role="status"
-            style={{
-              background: "#ecfdf5",
-              border: "1px solid #10b981",
-              color: "#065f46",
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontWeight: 600,
-              marginBottom: "12px",
-            }}
-          >
-            {notice}
-          </p>
-        )}
+        {importResult && <ImportFeedback result={importResult} />}
       <details className="card" ref={importDetails}>
         <summary>导入学生档案</summary>
         <p>
@@ -304,8 +292,9 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                 .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
                 .join(" / ")}
             </p>
+            {!batch.confirmed && !canConfirm && <ImportFeedback />}
             <button
-              disabled={busy}
+              disabled={busy || !canConfirm}
               onClick={() =>
                 void act(async () => {
                   const confirmed = (await fetcher(
@@ -314,11 +303,10 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                     undefined,
                     csrf,
                   )) as Batch;
-                  const summary = Object.entries(confirmed.counts)
-                    .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
-                    .join(" / ");
-                  setNotice(`✓ 导入成功！批次 ${confirmed.id}（${summary}），下方学生档案列表已自动刷新。`);
-                  setBatch(null);
+                  const imported = confirmed.counts.imported ?? 0;
+                  setImportResult({ imported, skipped: confirmed.total - imported });
+                  setBatch(imported > 0 ? null : confirmed);
+                  if (imported === 0) return;
                   setFile(null);
                   if (fileInput.current) fileInput.current.value = "";
                   if (importDetails.current) importDetails.current.open = false;

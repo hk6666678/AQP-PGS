@@ -3790,3 +3790,20 @@ label { margin-bottom: 16px; }
 .pagination-bar button[aria-current="page"], .account-role-tabs button[aria-pressed="true"] {
   background: var(--accent-deep); color: var(--paper);
 }
+
+.import-feedback {
+  padding: 10px 14px;
+  border: 1px solid;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.import-feedback-success {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+.import-feedback-warning {
+  background: #fffbeb;
+  border-color: #d97706;
+  color: #78350f;
+}

@@ -38,7 +38,7 @@ test("basic Excel preview then confirmed archive", async ({ page }) => {
   ]);
   await page.getByText("导入学生档案", { exact: true }).click();
   await page.getByLabel("来源部门").fill("合成数据源");
-  await page.getByLabel("基础信息 Excel").setInputFiles({
+  const excel = {
     name: "synthetic-basic.xlsx",
     mimeType:
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -53,12 +53,18 @@ test("basic Excel preview then confirmed archive", async ({ page }) => {
         env: { ...process.env, PYTHONUTF8: "1" },
       },
     ),
-  });
+  };
+  await page.getByLabel("基础信息 Excel").setInputFiles(excel);
   await page.getByRole("button", { name: "上传并预览" }).click();
   await expect(page.getByText("列名映射 · 学生编号 → 学号")).toBeVisible();
   await expect(page.getByText("可导入 1 条 / 校验未通过 1 条")).toBeVisible();
   await page.getByRole("button", { name: "确认导入有效行" }).click();
-  await expect(page.getByText(/已导入 1 条/)).toBeVisible();
+  await expect(page.getByText("导入完成：成功导入 1 条，跳过重复/异常 1 条")).toBeVisible();
+  await page.getByText("导入学生档案", { exact: true }).click();
+  await page.getByLabel("基础信息 Excel").setInputFiles(excel);
+  await page.getByRole("button", { name: "上传并预览" }).click();
+  await expect(page.getByText("本次文件无新增有效数据，已拦截导入。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认导入有效行" })).toBeDisabled();
   await page.getByLabel("专业筛选", { exact: true }).selectOption("合成专业");
   await page.getByLabel("入学年份筛选", { exact: true }).selectOption("2025");
   await page.getByLabel("培养层次筛选", { exact: true }).selectOption("硕士");
@@ -69,6 +75,24 @@ test("basic Excel preview then confirmed archive", async ({ page }) => {
   await page.getByRole("row", { name: /档案专项合成学生/ }).getByRole("button", { name: "查看来源" }).click();
   await page.getByText("来源与原始依据", { exact: true }).click();
   await expect(page.getByText("原始导入内容", { exact: true })).toBeVisible();
+
+  // Simulate a row becoming a duplicate between preview and confirmation.
+  const rows = [{ id: 1, row_number: 3, sheet: "基础信息", state: "ready", error: "", data: {} }];
+  await page.route("**/api/imports/basic/preview", route => route.fulfill({
+    json: { id: 999, total: 1, confirmed: false, counts: { ready: 1 }, rows },
+  }));
+  await page.route("**/api/imports/999/confirm", route => route.fulfill({
+    json: {
+      id: 999, total: 1, confirmed: true, counts: { duplicate: 1 },
+      rows: [{ ...rows[0], state: "duplicate" }],
+    },
+  }));
+  await page.getByRole("button", { name: "上传并预览" }).click();
+  const confirm = page.getByRole("button", { name: "确认导入有效行" });
+  await confirm.click();
+  await expect(page.getByRole("alert").filter({ hasText: "未导入任何新记录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "批次 999 · 共 1 行" })).toBeVisible();
+  await expect(confirm).toBeDisabled();
 });
 
 test("student page requests retain the submitted search and reset offset on resize", async ({ page }) => {
