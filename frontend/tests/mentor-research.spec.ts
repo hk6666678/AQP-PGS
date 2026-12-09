@@ -48,6 +48,7 @@ test("mentor group research shows scale against output and explains missing labe
     expect(imported.status()).toBe(200);
 
     await page.getByRole("button", { name: "导师与课题组数据", exact: true }).click();
+    await page.getByRole("tab", { name: "指导效能与成长分析" }).click();
     await page.getByText("规模与产出：团队大小和人均成果的关系", { exact: true }).click();
     await page.getByRole("button", { name: "分析规模与产出", exact: true }).click();
     const scale = page.getByRole("region", { name: "规模与产出结果" });

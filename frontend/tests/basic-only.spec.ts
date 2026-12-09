@@ -61,7 +61,8 @@ test("only a basic archive exists across six modules", async ({ page }) => {
   await expect(page.getByRole("button",{name:"生成同类比较"})).toBeDisabled();
 
   await nav("导师与课题组数据");
-  await nav("查询关系事实");
+  await page.getByRole("tab", { name: "指导效能与成长分析" }).click();
+  await nav("查询指导统计");
   await expect(page.getByRole("heading",{name:"全部授权关系的指导情况"})).toBeVisible();
   await expect(page.locator(".mentor-fact-summary")).toContainText(/去重学生数：0.*有效指导关系：0/s);
 

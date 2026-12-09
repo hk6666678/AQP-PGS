@@ -598,7 +598,90 @@ nav button:focus-visible {
 @media(max-width:650px) { .citation-fields { grid-template-columns:1fr; } .output-history-title { align-items:flex-start; } }
 
 /* Mentor business directories share the platform's quiet table workspace. */
-section[aria-label="导师与课题组"] > h3 { margin-top:32px; padding-top:24px; border-top:1px solid #dce5e2; }
+/* Mentor and research-group management */
+.mentor-panel .mentor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.mentor-panel .mentor-head :is(h2, h3, h4, p) { margin: 0; }
+.mentor-panel .mentor-head h2 { margin-bottom: 4px; }
+.mentor-panel .mentor-head .actions { align-items: center; gap: 8px; }
+.mentor-overview,
+.mentor-import-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.mentor-overview > div {
+  padding: 10px 14px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.mentor-overview dt { color: var(--ink-2); font-size: .875rem; }
+.mentor-overview dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-size: 1.2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.mentor-tabs {
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--sidebar);
+}
+.mentor-panel .mentor-tabs .is-active,
+.mentor-import-types button[aria-pressed="true"] {
+  color: #20584d;
+  border-color: #20584d;
+  background: #edf6f2;
+}
+.mentor-block {
+  margin-top: 14px;
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--paper);
+  min-width: 0;
+  overflow-x: auto;
+}
+.mentor-block > h3:first-child { margin-top: 0; }
+.mentor-panel .mentor-form {
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--sidebar);
+  scroll-margin-top: 16px;
+}
+.mentor-panel .mentor-form form { margin-bottom: 0; }
+.mentor-table { overflow-x: auto; }
+.mentor-empty { padding: 16px; border-radius: 8px; background: var(--sidebar); }
+.mentor-import-types { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.mentor-import-types button {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--paper);
+  text-align: left;
+}
+.mentor-import-types button:hover { background: var(--sidebar); }
+.mentor-import-types button span { color: var(--ink-2); font-size: .875rem; font-weight: 400; }
+.mentor-panel :focus-visible { outline: 2px solid #20584d; outline-offset: 2px; }
+.mentor-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 600px) {
+  section.mentor-panel[aria-label="导师与课题组"] form { grid-template-columns: 1fr; }
+}
 section[aria-label="导师与课题组"] form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; align-items:end; margin:24px 0; }
 section[aria-label="导师与课题组"] form > h4 { grid-column:1/-1; margin:0 0 18px; }
 section[aria-label="导师与课题组"] form > button { justify-self:start; margin:0 0 18px; }

@@ -113,8 +113,9 @@ test(mixed ? "one account respects different grants in two majors" : "the same s
     await expect(p.getByText(full || mixed ? "当前授权范围内暂无学位论文。" : "当前账号没有学位论文查看权限。")).toBeVisible();
     await expect(p.getByRole("button",{name:"生成同类比较"})).toBeDisabled();
     await click("导师与课题组数据");
-    await click("查询关系事实");
-    await p.waitForFunction(()=>document.querySelector('[aria-label="关系事实结果"],[role="alert"]'));
+    await p.getByRole("tab", { name: "指导效能与成长分析" }).click();
+    await click("查询指导统计");
+    await p.waitForFunction(()=>document.querySelector('[aria-label="指导统计结果"],[role="alert"]'));
     if (full || mixed) await expect(p.locator(".mentor-fact-summary")).toContainText("有效指导关系：0");
     else {
       await expect(p.getByRole("alert")).toContainText("指导关系统计需要查看和分析权限");
