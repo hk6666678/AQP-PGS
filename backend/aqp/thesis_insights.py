@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from collections import defaultdict
 from collections.abc import Callable
+from http.client import HTTPException as HTTPClientError
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +54,7 @@ def _search_related_literature(title: str, top_k: int = 3) -> list[dict[str, Any
                 }
             )
         return out
-    except Exception:
+    except (OSError, HTTPClientError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         return []
 
 
@@ -96,7 +97,7 @@ def register_thesis_insights(
             for r in rev_rows:
                 try:
                     res_obj = json.loads(r["result"]) if isinstance(r["result"], str) else {}
-                except Exception:
+                except (ValueError, RecursionError):
                     res_obj = {}
                 role = res_obj.get("review_role")
                 if role and role != "standard":
@@ -237,7 +238,7 @@ def register_thesis_insights(
             ):
                 try:
                     res_obj = json.loads(rev["result"]) if isinstance(rev["result"], str) else {}
-                except Exception:
+                except (ValueError, RecursionError):
                     res_obj = {}
                 role = res_obj.get("review_role")
                 if role and role != "standard":
@@ -283,9 +284,9 @@ def register_thesis_insights(
         raw = invoke_model(path, "review", prompt)
         try:
             parsed = json.loads(raw)
-            if not isinstance(parsed, dict):
-                raise ValueError("not dict")
-        except Exception:
+        except (ValueError, RecursionError):
+            parsed = None
+        if not isinstance(parsed, dict):
             parsed = {
                 "overall_score": None,
                 "verdict": "模型响应格式异常 · 请重试",

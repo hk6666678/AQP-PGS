@@ -62,7 +62,7 @@ def stage_portrait(
         "SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)
     ).fetchone())
     research = research_scores(db, actor, student_id, record["cutoff"], rule, None)
-    research_weight = record["research_weight"] if "research_weight" in record.keys() else 0
+    research_weight = record["research_weight"]
     research_restricted_all = set(research["research_restricted"]) >= {"论文", "专利"}
     confirmed_pts = research["research_confirmed_points"]
     cap = float(research["research_cap"] or 100.0)

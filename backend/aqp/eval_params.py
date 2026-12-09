@@ -13,8 +13,8 @@ from aqp.accounts import require_admin
 from aqp.store import audit, connection
 
 DEFAULT_WEIGHTS = {
-    "培养中期": dict(mentor_weight=15, progress_weight=35, research_weight=50),
-    "论文评阅期": dict(mentor_weight=15, progress_weight=20, research_weight=35, thesis_weight=30),
+    "培养中期": {"mentor_weight": 15, "progress_weight": 35, "research_weight": 50},
+    "论文评阅期": {"mentor_weight": 15, "progress_weight": 20, "research_weight": 35, "thesis_weight": 30},
 }
 DEFAULT_TOP = 90
 DEFAULT_WARNING = 60
@@ -60,7 +60,7 @@ def params_snapshot(db: sqlite3.Connection) -> dict[str, Any]:
                    WHERE u.stage=? ORDER BY r.cutoff DESC, r.cycle DESC LIMIT 1""", (stage,),
             ).fetchone()
             weights[stage] = {key: row[key] for key in defaults} if row else defaults
-        current = dict(version=0, weights=weights, top_threshold=DEFAULT_TOP, warning_threshold=DEFAULT_WARNING)
+        current = {"version": 0, "weights": weights, "top_threshold": DEFAULT_TOP, "warning_threshold": DEFAULT_WARNING}
     return {**current, "default_weights": DEFAULT_WEIGHTS, "history": history}
 
 

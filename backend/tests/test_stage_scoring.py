@@ -36,7 +36,7 @@ def test_stage_portraits_through_student_archive(tmp_path: Path, monkeypatch: Mo
             response = client.get(url.format(student))
             assert response.status_code == 200, response.text
             portraits.append(response.json())
-        first, peer, complete = portraits
+        first, _, complete = portraits
         for portrait in portraits:
             comparison = portrait["review_comparison"]
             assert portrait["score_tier"] == comparison["rule_tier"]

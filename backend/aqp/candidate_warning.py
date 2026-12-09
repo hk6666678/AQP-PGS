@@ -13,7 +13,9 @@ def _course_mean_map(db: sqlite3.Connection) -> dict[int, float | None]:
         for row in db.execute("SELECT student_id, payload FROM course_records WHERE active=1"):
             try:
                 payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
-            except Exception:
+            except (ValueError, RecursionError):
+                payload = None
+            if not isinstance(payload, dict):
                 continue
             raw = payload.get("原始成绩")
             if raw is None:

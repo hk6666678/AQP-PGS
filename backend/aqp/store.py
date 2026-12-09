@@ -47,7 +47,7 @@ class MemoConnection(sqlite3.Connection):
             self.aqp_memo.clear()
 
 
-def memo(db: sqlite3.Connection, key: Any, loader: Callable[[], T]) -> T:
+def memo[T](db: sqlite3.Connection, key: Any, loader: Callable[[], T]) -> T:
     """Cache loader() under key for the lifetime of this connection."""
     cache = getattr(db, "aqp_memo", None)
     if cache is None:

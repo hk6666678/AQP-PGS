@@ -9,8 +9,10 @@ from aqp.app import create_app
 from aqp.store import connection
 from aqp.triclass_model import _extract_cohort
 from fastapi.testclient import TestClient
-from test_accounts import client, login_admin  # noqa: F401
-from test_boundary_conditions import _demo_login, demo_db  # noqa: F401
+from test_accounts import client as client_fixture  # noqa: F401
+from test_accounts import login_admin
+from test_boundary_conditions import _demo_login
+from test_boundary_conditions import demo_db as demo_db_fixture  # noqa: F401
 
 BIG = b"a" * (10 * 1024 * 1024 + 100)
 
@@ -34,7 +36,7 @@ def test_upload_endpoints_reject_unauthenticated_before_parsing(tmp_path: Path) 
     assert preview.status_code == 401
 
 
-def test_upload_size_and_row_limits_rejected(client: TestClient) -> None:  # noqa: F811
+def test_upload_size_and_row_limits_rejected(client: TestClient) -> None:
     headers = login_admin(client)
     for url in ("/api/import-wizard/students", "/api/journal-knowledge/import"):
         response = client.post(

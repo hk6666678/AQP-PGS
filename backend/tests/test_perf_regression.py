@@ -15,7 +15,7 @@ from aqp.stage_scoring import stage_portrait
 from aqp.store import connection
 from aqp.triclass_model import _extract_cohort
 from pytest import MonkeyPatch
-from test_boundary_conditions import demo_db  # noqa: F401
+from test_boundary_conditions import demo_db as demo_db_fixture  # noqa: F401
 
 FIXED_BUDGET = 40
 PER_STUDENT_BUDGET = 12
@@ -25,7 +25,7 @@ def _statement_budget(student_count: int) -> int:
     return FIXED_BUDGET + PER_STUDENT_BUDGET * student_count
 
 
-def test_cohort_extraction_avoids_n_plus_one(demo_db):  # noqa: F811
+def test_cohort_extraction_avoids_n_plus_one(demo_db):
     database, admin, student_ids = demo_db
     statements: list[str] = []
     with connection(database) as db:
@@ -36,7 +36,7 @@ def test_cohort_extraction_avoids_n_plus_one(demo_db):  # noqa: F811
     assert len(statements) <= _statement_budget(len(student_ids)), len(statements)
 
 
-def test_peer_portrait_loop_avoids_n_plus_one(demo_db):  # noqa: F811
+def test_peer_portrait_loop_avoids_n_plus_one(demo_db):
     database, admin, student_ids = demo_db
     statements: list[str] = []
     portraits = []
@@ -54,7 +54,7 @@ def test_peer_portrait_loop_avoids_n_plus_one(demo_db):  # noqa: F811
     assert len(statements) <= _statement_budget(len(student_ids)), len(statements)
 
 
-def test_rag_retrieval_tokenizes_each_chunk_once(demo_db, monkeypatch: MonkeyPatch):  # noqa: F811
+def test_rag_retrieval_tokenizes_each_chunk_once(demo_db, monkeypatch: MonkeyPatch):
     database, _, _ = demo_db
     counter = {"calls": 0}
     original = kb._tokenize

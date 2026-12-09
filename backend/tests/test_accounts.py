@@ -10,7 +10,7 @@ from aqp.app import create_app
 from fastapi.testclient import TestClient
 
 
-@pytest.fixture
+@pytest.fixture(name="client")
 def client(tmp_path: Path) -> TestClient:
     database = tmp_path / "accounts.sqlite3"
     result = subprocess.run(

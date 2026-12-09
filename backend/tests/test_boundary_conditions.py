@@ -10,13 +10,14 @@ from aqp.app import create_app
 from aqp.store import connection, migrate
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from test_accounts import client, login_admin  # noqa: F401
+from test_accounts import client as client_fixture  # noqa: F401
+from test_accounts import login_admin
 
 ADMIN_PASSWORD = "Synthetic-boundary-pass1!"
 MEMBER_PASSWORD = "Synthetic-member-pass1!"
 
 
-@pytest.fixture
+@pytest.fixture(name="demo_db")
 def demo_db(tmp_path: Path) -> tuple[Path, int, list[int]]:
     database = tmp_path / "aqp.sqlite3"
     with ZipFile(Path(__file__).resolve().parents[2] / "demo/aqp-demo.zip") as archive:
@@ -76,7 +77,7 @@ def grant_triclass_export(client, headers):
     assert response.status_code == 200
 
 
-def test_empty_database_returns_graceful_boundaries(client):  # noqa: F811
+def test_empty_database_returns_graceful_boundaries(client):
     headers = login_admin(client)
 
     train = client.post("/api/triclass/train", headers=headers, json={})
@@ -108,7 +109,7 @@ def test_empty_database_returns_graceful_boundaries(client):  # noqa: F811
 # ---------------------------------------------------------------------------
 
 
-def test_knowledge_document_input_boundaries(client):  # noqa: F811
+def test_knowledge_document_input_boundaries(client):
     headers = login_admin(client)
 
     def post(data: dict | None = None, files: dict | None = None):
@@ -143,7 +144,7 @@ def test_knowledge_document_input_boundaries(client):  # noqa: F811
 # ---------------------------------------------------------------------------
 
 
-def test_triclass_request_and_export_param_validation(client):  # noqa: F811
+def test_triclass_request_and_export_param_validation(client):
     headers = login_admin(client)
 
     long_prompt = client.post(
@@ -182,7 +183,7 @@ def test_triclass_request_and_export_param_validation(client):  # noqa: F811
 # ---------------------------------------------------------------------------
 
 
-def test_non_admin_cannot_mutate_knowledge_or_journals(client, tmp_path):  # noqa: F811
+def test_non_admin_cannot_mutate_knowledge_or_journals(client, tmp_path):
     headers = login_admin(client)
     doc = client.post(
         "/api/knowledge/documents", headers=headers, data={"title": "权限测试文档", "content": "正文"}

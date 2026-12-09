@@ -75,8 +75,8 @@ def _active_output_rows(db: sqlite3.Connection, table: str) -> list[tuple[str, d
         for record in db.execute(f"SELECT business_key,payload FROM {table} WHERE active=1 ORDER BY id"):
             try:
                 payload = json.loads(record["payload"]) if isinstance(record["payload"], str) else {}
-            except Exception:
-                continue
+            except (ValueError, RecursionError):
+                payload = None
             if isinstance(payload, dict):
                 rows.append((str(record["business_key"]), payload))
         return rows

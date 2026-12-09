@@ -7,11 +7,13 @@ import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-from zipfile import ZipFile
+from typing import Annotated, Any
+from zipfile import BadZipFile, ZipFile
 
 from docx import Document
+from docx.oxml.exceptions import InvalidXmlError
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from lxml.etree import XMLSyntaxError
 
 from aqp.accounts import require_admin
 from aqp.store import audit, connection
@@ -121,9 +123,7 @@ def _extract_upload_text(filename: str, raw: bytes) -> str:
                 if len(entries) > 256 or sum(info.file_size for info in entries) > 20_000_000:
                     raise HTTPException(400, "docx 解压后内容过大")
             doc = Document(io.BytesIO(raw))
-        except HTTPException:
-            raise
-        except Exception:
+        except (BadZipFile, KeyError, ValueError, OSError, RuntimeError, InvalidXmlError, XMLSyntaxError):
             raise HTTPException(400, "无法解析上传的 .docx 文件，请确认文件未损坏")
         return "\n\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
     return raw.decode("utf-8-sig", errors="replace")
@@ -157,7 +157,7 @@ def register_knowledge_base(
         effective_from: str = Form("2025-01-01"),
         effective_to: str = Form(""),
         content: str = Form(""),
-        file: UploadFile | None = File(None),
+        file: Annotated[UploadFile | None, File()] = None,
     ) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)

@@ -623,7 +623,7 @@ def thesis_portrait(
         }
     fallback_score = (
         float(record["thesis_score"])
-        if "thesis_score" in record.keys() and record["thesis_score"] is not None
+        if dict(record).get("thesis_score") is not None
         else None
     )
 
