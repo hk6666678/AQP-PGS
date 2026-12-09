@@ -464,7 +464,20 @@ def register_triclass_model(
             + "\n知识库 RAG 片段："
             + json.dumps(rag_payload, ensure_ascii=False)
         )
-        raw = invoke_model(path, "review", prompt, external_review_text=prompt)
+        external_prompt = (
+            "你是高校研究生院拔尖与预警识别专家。请仅依据下方脱敏五维模拟得分特征，将该生归入「预警学生」「一般学生」「拔尖学生」三类之一。\n"
+            "请只返回 JSON 对象：{\"label\": \"预警学生|一般学生|拔尖学生\", \"confidence\": \"高|中|低\", \"reason\": \"2-3句中文依据\"}\n"
+            "学生特征："
+            + json.dumps(
+                {
+                    "stage": target["stage"],
+                    "major": target["major"],
+                    "features": dict(zip(FEATURE_NAMES.values(), target["features"])),
+                },
+                ensure_ascii=False,
+            )
+        )
+        raw = invoke_model(path, "review", prompt, external_review_text=external_prompt)
         try:
             parsed = json.loads(raw)
         except (json.JSONDecodeError, TypeError, ValueError):

@@ -281,7 +281,30 @@ def register_thesis_insights(
                 ensure_ascii=False,
             )
         )
-        raw = invoke_model(path, "review", prompt, external_review_text=prompt)
+        external_prompt = (
+            "你是高校学位评定委员会资深评审专家。请仅依据下方脱敏结构化统计事实，从「科学问题」「创新点」「撰写质量」「成果支撑度」四个维度给出模拟综合质量评价。\n"
+            "请只返回 JSON 对象：{\"overall_score\": 0-100数字, \"verdict\": \"优秀学位论文潜力|良好·同意答辩|合格·修改后答辩|需大修重审\", "
+            "\"summary\": \"3-4句综合评语\", \"dimensions\": ["
+            "{\"name\": \"科学问题\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"创新点\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"撰写质量\", \"score\": 0-100, \"comment\": \"...\"},"
+            "{\"name\": \"成果支撑度\", \"score\": 0-100, \"comment\": \"...\"}"
+            "]}\n"
+            + "脱敏模拟事实："
+            + json.dumps(
+                {
+                    "level": pv["level"],
+                    "major": pv["major"],
+                    "blind_review_score": blind_summary.get("overall_score") if isinstance(blind_summary, dict) else None,
+                    "published_paper_count": len(student_papers),
+                    "patent_count": len(student_patents),
+                    "related_literature_count": len(related_lit),
+                    "rag_standard_count": len(rag_hits),
+                },
+                ensure_ascii=False,
+            )
+        )
+        raw = invoke_model(path, "review", prompt, external_review_text=external_prompt)
         try:
             parsed = json.loads(raw)
         except (ValueError, RecursionError):

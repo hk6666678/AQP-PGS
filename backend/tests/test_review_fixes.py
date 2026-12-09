@@ -181,7 +181,7 @@ def test_comprehensive_review_requires_scope_before_any_model_call(client, tmp_p
     )
     monkeypatch.setattr(
         "aqp.thesis_insights.invoke_model",
-        lambda path, purpose, text: dispatched.append("model") or MODEL_REPLY,
+        lambda path, purpose, text, **_kwargs: dispatched.append("model") or MODEL_REPLY,
     )
     _grant_ops(db_path, uid, ("basic",), operations=("identity",))
     _grant_ops(db_path, uid, ("papers",), operations=("view",))
@@ -221,7 +221,7 @@ def test_comprehensive_review_recheck_revokes_before_and_after_model(client, tmp
         db.execute("DELETE FROM grants WHERE user_id=?", (uid,))
 
     monkeypatch.setattr("aqp.stage_scoring.stage_portrait", revoking_portrait)
-    monkeypatch.setattr("aqp.thesis_insights.invoke_model", lambda *args: dispatched.append("model") or MODEL_REPLY)
+    monkeypatch.setattr("aqp.thesis_insights.invoke_model", lambda *args, **_kwargs: dispatched.append("model") or MODEL_REPLY)
     blocked = viewer.post(f"/api/thesis-insights/comprehensive-review/{vid}", headers=headers)
     assert blocked.status_code == 403, blocked.text
     assert "未发送外部请求" in blocked.json()["detail"]
@@ -231,7 +231,7 @@ def test_comprehensive_review_recheck_revokes_before_and_after_model(client, tmp
     _grant_ops(db_path, uid, ("basic",), operations=("identity",))
     _grant_ops(db_path, uid, ("papers",), operations=("view", "analyze"))
 
-    def revoking_model(path, purpose, text):
+    def revoking_model(path, purpose, text, **_kwargs):
         with connection(path) as db:
             db.execute("DELETE FROM grants WHERE user_id=?", (uid,))
             db.commit()

@@ -148,6 +148,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     [filters, setFilters] = useState<Filters>({ majors: [], levels: [] });
   const [studentTotal, setStudentTotal] = useState<number>();
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const detailRequest = useRef(0);
   useEffect(() => { if (detail) detailHeading.current?.focus(); }, [detail]);
   const currentYear = new Date().getFullYear();
   const recentYears = Array.from({ length: 10 }, (_, index) => currentYear - index);
@@ -402,6 +403,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                     className="secondary"
                     onClick={() =>
                       void act(async () => {
+                        const reqId = ++detailRequest.current;
                         const archive = (await fetcher(
                           `/api/students/${student.id}`,
                         )) as ArchiveView;
@@ -417,6 +419,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                         } catch {
                           assessmentsNote = "盲审与答辩数据当前授权不可用，时间线不包含该段。";
                         }
+                        if (reqId !== detailRequest.current) return;
                         setDetail({
                           archive,
                           courses,
@@ -434,7 +437,8 @@ export function StudentPanel({ csrf, fetcher }: Props) {
           </tbody>
         </table>
         {studentTotal !== undefined && <PaginationBar label="学生档案" total={studentTotal} page={list.page} size={list.size}
-          onPage={page => setList({ ...list, page })} onSize={size => setList({ ...list, size, page: 1 })} />}
+          onPage={page => { detailRequest.current += 1; setDetail(null); setList({ ...list, page }); }}
+          onSize={size => { detailRequest.current += 1; setDetail(null); setList({ ...list, size, page: 1 }); }} />}
         {detail !== null && (
           <>
             <h3 className="cultivation-student" ref={detailHeading} tabIndex={-1}>培养时间线 · {detail.archive.name || detail.archive.research_id}</h3>

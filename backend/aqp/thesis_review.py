@@ -573,24 +573,32 @@ def _latest_official_review(
 def _official_blind_review_score(
     db: sqlite3.Connection, version_id: int
 ) -> tuple[float | None, int]:
-    """Return (mean_score, reviewer_count) for real imported blind reviews (excluding synthetic demo rows)."""
+    """Return (mean_100_score, reviewer_count) for real formal blind reviews (template simulation=0)."""
     rows = db.execute(
-        "SELECT scores FROM external_assessments "
-        "WHERE paper_version_id=? AND category='blind_reviews' AND source NOT LIKE '%合成%' "
-        "ORDER BY id",
+        "SELECT e.scores, t.items AS template_items "
+        "FROM external_assessments e "
+        "JOIN external_assessment_templates t ON t.version = e.template_version "
+        "WHERE e.paper_version_id=? AND e.category='blind_reviews' AND t.simulation=0 "
+        "ORDER BY e.id",
         (version_id,),
     ).fetchall()
     per_review: list[float] = []
     for row in rows:
         try:
             parsed = json.loads(row["scores"])
+            tmpl_items = json.loads(row["template_items"])
         except (json.JSONDecodeError, TypeError, ValueError):
             continue
-        if not isinstance(parsed, dict):
+        if not isinstance(parsed, dict) or not isinstance(tmpl_items, dict):
             continue
-        nums = [float(v) for v in parsed.values() if isinstance(v, (int, float))]
-        if nums:
-            per_review.append(sum(nums) / len(nums))
+        earned = 0.0
+        max_total = 0.0
+        for key, raw_max in tmpl_items.items():
+            if key in parsed and isinstance(parsed[key], (int, float)) and isinstance(raw_max, (int, float)) and float(raw_max) > 0:
+                earned += float(parsed[key])
+                max_total += float(raw_max)
+        if max_total > 0:
+            per_review.append(100.0 * earned / max_total)
     if not per_review:
         return None, 0
     return round(sum(per_review) / len(per_review), 2), len(per_review)
@@ -640,6 +648,29 @@ def thesis_portrait(
         }
 
     paper_meta = _paper_metadata(latest_paper) if latest_paper is not None else None
+    if (
+        latest_paper is not None
+        and student is not None
+        and allowed(db, actor, "blind_reviews", "view", student["college"], student["major"])
+        and allowed(db, actor, "blind_reviews", "analyze", student["college"], student["major"])
+    ):
+        official_score, official_count = _official_blind_review_score(
+            db, int(latest_paper["id"])
+        )
+        if official_score is not None:
+            return {
+                **base,
+                "thesis_status": "已计分",
+                "thesis_score": official_score,
+                "thesis_source": f"真实盲审专家评阅（{official_count} 份匿名意见均分）",
+                "thesis_model": None,
+                "thesis_summary": (
+                    f"已录入 {official_count} 份真实匿名盲审专家打分，按模板换算百分制均分 {official_score:g} 计入阶段评价"
+                    "（优先于大模型模拟预审）。"
+                ),
+                "thesis_items": [],
+                "thesis_paper": paper_meta,
+            }
     if rubric_version is None:
         return {
             **base,
@@ -683,25 +714,6 @@ def thesis_portrait(
             **base,
             "thesis_status": "必需材料待补",
             "thesis_summary": "当前处于论文评阅期，学位论文尚未完成本地解析（必需材料待补，暂缓生成阶段总分）。",
-            "thesis_paper": paper_meta,
-        }
-
-    # Prioritize real imported blind-review expert scores over LLM simulated reviews.
-    official_score, official_count = _official_blind_review_score(
-        db, int(latest_paper["id"])
-    )
-    if official_score is not None:
-        return {
-            **base,
-            "thesis_status": "已计分",
-            "thesis_score": official_score,
-            "thesis_source": f"真实盲审专家评阅（{official_count} 份匿名意见均分）",
-            "thesis_model": None,
-            "thesis_summary": (
-                f"已录入 {official_count} 份真实匿名盲审专家打分，按专家均分 {official_score:g} 计入阶段评价"
-                "（优先于大模型模拟预审）。"
-            ),
-            "thesis_items": [],
             "thesis_paper": paper_meta,
         }
 
