@@ -877,3 +877,200 @@ def register_mentor_groups(
             False,
             preview_id,
         )
+
+    @app.post("/api/mentor-groups/import-auto")
+    async def import_excel_auto(
+        request: Request,
+        file: Annotated[UploadFile, File()],
+        source_department: Annotated[str, Form(min_length=1, max_length=100)] = "研究生院培养办",
+    ) -> dict[str, Any]:
+        raw = await file.read(5 * 1024 * 1024 + 1)
+        if len(raw) > 5 * 1024 * 1024:
+            raise HTTPException(413, "文件超过5MB")
+        detected: Literal["mentors", "groups", "relations"] | None = None
+        try:
+            book = load_workbook(BytesIO(raw), read_only=True, data_only=False)
+            sheet = book.active
+            assert sheet is not None
+            rows = list(sheet.values)
+            if rows:
+                marker = list(rows[0])[:4]
+                if (
+                    len(marker) >= 3
+                    and marker[0] == "AQP-PGS"
+                    and marker[1] == "mentor_groups"
+                    and marker[2] in ("mentors", "groups", "relations")
+                ):
+                    detected = marker[2]  # type: ignore[assignment]
+            if detected is None and len(rows) >= 2:
+                mapped, _ = map_headers(
+                    rows[1],
+                    {**STUDENT_COLUMNS, "导师编号": "导师业务编号", "课题组代码": "课题组编号"},
+                )
+                for candidate_kind, expected in headers_by_kind.items():
+                    if list(mapped) == expected:
+                        detected = candidate_kind  # type: ignore[assignment]
+                        break
+        except Exception as exc:
+            raise HTTPException(422, "Excel 无法读取，请确认上传的是标准的 .xlsx 文件") from exc
+        if detected is None:
+            raise HTTPException(
+                422,
+                "未能识别此 Excel 属于「导师名录」「课题组」还是「学生指导关系」，请使用页面提供的任一标准模板。",
+            )
+        result = await import_excel(
+            detected,
+            request,
+            UploadFile(BytesIO(raw), filename=file.filename or "upload.xlsx"),
+            source_department,
+            True,
+            None,
+        )
+        return {**result, "detected_kind": detected}
+
+    def _compute_auto_matches(
+        db: sqlite3.Connection, actor: int
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        today = date.today().isoformat()
+        active_student_ids = {
+            int(r["student_id"])
+            for r in db.execute(
+                "SELECT student_id FROM mentor_group_relations "
+                "WHERE start_date <= ? AND (end_date IS NULL OR end_date >= ?)",
+                (today, today),
+            )
+        }
+        mentors = [dict(r) for r in db.execute("SELECT * FROM mentor_directory ORDER BY id")]
+        groups = [dict(r) for r in db.execute("SELECT * FROM research_groups ORDER BY id")]
+        mentor_by_num = {str(m["mentor_number"]).strip().upper(): m for m in mentors if m.get("mentor_number")}
+        # Map each mentor to the group they most recently/actively belong to
+        mentor_default_group: dict[int, int] = {}
+        for r in db.execute("SELECT mentor_id, group_id FROM mentor_group_relations ORDER BY id DESC"):
+            mentor_default_group.setdefault(int(r["mentor_id"]), int(r["group_id"]))
+        group_by_id = {int(g["id"]): g for g in groups}
+
+        matched: list[dict[str, Any]] = []
+        unmatched: list[dict[str, Any]] = []
+        for s in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
+            sid = int(s["id"])
+            if sid in active_student_ids:
+                continue
+            if not student_allowed(db, actor, sid) or not all(
+                allowed(db, actor, "mentor_groups", op, s["college"], s["major"])
+                for op in ("view", "identity", "maintain")
+            ):
+                continue
+            payload = json.loads(s["payload"]) if s["payload"] else {}
+            m_code = str(payload.get("导师标识") or "").strip().upper()
+            m_name = str(payload.get("导师姓名") or "").strip()
+            entry_date = str(payload.get("入学日期") or "").strip()
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", entry_date):
+                entry_year = str(s["entry_year"] or "").strip()
+                entry_date = f"{entry_year}-09-01" if re.fullmatch(r"\d{4}", entry_year) else today
+
+            mentor: dict[str, Any] | None = None
+            if m_code and m_code in mentor_by_num:
+                mentor = mentor_by_num[m_code]
+            elif m_name:
+                same_scope = [
+                    m for m in mentors
+                    if str(m["name"]).strip() == m_name
+                    and m["college"] == s["college"]
+                    and m["major"] == s["major"]
+                ]
+                if len(same_scope) == 1:
+                    mentor = same_scope[0]
+                else:
+                    any_name = [m for m in mentors if str(m["name"]).strip() == m_name]
+                    if len(any_name) == 1:
+                        mentor = any_name[0]
+
+            if mentor is None:
+                reason = (
+                    "学生基础档案未填写导师标识或姓名"
+                    if not (m_code or m_name)
+                    else f"档案中导师（{m_code or m_name}）尚未录入「导师名录」"
+                )
+                unmatched.append({
+                    "student_id": sid,
+                    "student_number": s["student_number"],
+                    "student_name": s["name"],
+                    "college": s["college"],
+                    "major": s["major"],
+                    "reason": reason,
+                })
+                continue
+
+            gid = mentor_default_group.get(int(mentor["id"]))
+            group = group_by_id.get(gid) if gid else None
+            if group is None:
+                same_major = [
+                    g for g in groups
+                    if g["college"] == mentor["college"] and g["major"] == mentor["major"]
+                ]
+                same_college = [g for g in groups if g["college"] == mentor["college"]]
+                group = same_major[0] if same_major else (same_college[0] if same_college else None)
+
+            if group is None:
+                unmatched.append({
+                    "student_id": sid,
+                    "student_number": s["student_number"],
+                    "student_name": s["name"],
+                    "college": s["college"],
+                    "major": s["major"],
+                    "reason": f"已找到导师 {mentor['name']}，但同学院暂无可用课题组",
+                })
+                continue
+
+            matched.append({
+                "student_id": sid,
+                "student_number": s["student_number"],
+                "student_name": s["name"],
+                "mentor_id": int(mentor["id"]),
+                "mentor_number": mentor["mentor_number"],
+                "mentor_name": mentor["name"],
+                "group_id": int(group["id"]),
+                "group_number": group["group_number"],
+                "group_name": group["name"],
+                "start_date": entry_date,
+            })
+        return matched, unmatched
+
+    @app.get("/api/mentor-groups/auto-match/preview")
+    def auto_match_preview(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            matched, unmatched = _compute_auto_matches(db, actor["id"])
+            return {"matched": matched, "unmatched": unmatched}
+
+    @app.post("/api/mentor-groups/auto-match/apply")
+    def auto_match_apply(request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor, _ = current(db, request)
+            matched, unmatched = _compute_auto_matches(db, actor["id"])
+            created = 0
+            skipped: list[dict[str, Any]] = []
+            for item in matched:
+                try:
+                    save_relation(
+                        db,
+                        actor["id"],
+                        RelationInput(
+                            student_id=item["student_id"],
+                            mentor_id=item["mentor_id"],
+                            group_id=item["group_id"],
+                            start_date=item["start_date"],
+                            end_date=None,
+                            source_department="智能自动关联",
+                            reason="依据学生基础档案导师信息自动匹配关联",
+                        ),
+                    )
+                    created += 1
+                except HTTPException as exc:
+                    skipped.append({**item, "reason": str(exc.detail)})
+            return {
+                "created": created,
+                "skipped": skipped,
+                "unmatched": unmatched,
+            }

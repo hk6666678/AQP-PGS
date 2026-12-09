@@ -291,6 +291,24 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
   const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("relationships");
   const [graphGroupFilter, setGraphGroupFilter] = useState("");
   const [importKind, setImportKind] = useState<ImportKind | null>(null);
+  const [autoMatch, setAutoMatch] = useState<{
+    matched: {
+      student_id: number;
+      student_number: string;
+      student_name: string;
+      mentor_number: string;
+      mentor_name: string;
+      group_number: string;
+      group_name: string;
+      start_date: string;
+    }[];
+    unmatched: {
+      student_id: number;
+      student_number: string;
+      student_name: string;
+      reason: string;
+    }[];
+  } | null>(null);
   const [maintainScopes, setMaintainScopes] = useState<MaintainScope[]>([]);
   const [schoolFull, setSchoolFull] = useState(false);
   const [snapshotDate, setSnapshotDate] = useState("");
@@ -433,6 +451,60 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       setFacts(null);
       await load();
       setNotice("关系已保存并保留版本历史");
+    });
+  }
+  async function importExcelAuto(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setImportResult(undefined);
+    setPreview(null);
+    const f = new FormData(e.currentTarget);
+    await act(async () => {
+      const r = await fetch("/api/mentor-groups/import-auto", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        body: f,
+      });
+      if (!r.ok) throw await responseError(r);
+      const d = (await r.json()) as NonNullable<typeof preview> & {
+        detected_kind: ImportKind;
+      };
+      setImportKind(d.detected_kind);
+      await load();
+      setPreview(d);
+      setNotice(
+        `已自动识别为【${importTypes[d.detected_kind].label}】，共预览 ${d.row_count} 行；请核对后点击下方「确认导入」。`,
+      );
+    });
+  }
+  async function previewAutoMatch() {
+    await act(async () => {
+      const d = await api<NonNullable<typeof autoMatch>>("auto-match/preview");
+      setAutoMatch(d);
+      if (d.matched.length === 0 && d.unmatched.length === 0) {
+        setNotice("✓ 当前所有在册学生均已绑定有效导师关系，无需补充。");
+      } else {
+        setNotice(
+          `扫描完成：发现 ${d.matched.length} 名未绑定学生可直接自动关联，${d.unmatched.length} 名需补充导师或课题组信息。`,
+        );
+      }
+    });
+  }
+  async function applyAutoMatch() {
+    await act(async () => {
+      const res = await api<{
+        created: number;
+        skipped: { student_name: string; reason: string }[];
+        unmatched: NonNullable<typeof autoMatch>["unmatched"];
+      }>("auto-match/apply", "POST");
+      setAutoMatch(null);
+      setFacts(null);
+      await load();
+      setNotice(
+        `✓ 智能自动关联完成！成功绑定 ${res.created} 名学生` +
+          (res.skipped.length ? `，跳过 ${res.skipped.length} 条冲突` : "") +
+          (res.unmatched.length ? `，仍有 ${res.unmatched.length} 名待手动处理` : "") +
+          "。",
+      );
     });
   }
   async function importExcel(e: React.FormEvent<HTMLFormElement>) {
@@ -649,18 +721,95 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           <div className="mentor-head">
             <h3>师生指导关系明细</h3>
             {canMaintain && (
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setRelationEdit(null);
-                  document.getElementById("mentor-relation-form")?.focus();
-                }}
-              >
-                手动绑定师生关系
-              </button>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void previewAutoMatch()}
+                >
+                  智能自动关联未绑定学生
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setRelationEdit(null);
+                    document.getElementById("mentor-relation-form")?.focus();
+                  }}
+                >
+                  手动绑定师生关系
+                </button>
+              </div>
             )}
           </div>
+          {autoMatch && (
+            <div className="mentor-form" style={{ marginBottom: "14px" }}>
+              <div className="mentor-head">
+                <h4>
+                  智能关联预览：可自动绑定 {autoMatch.matched.length} 人
+                  {autoMatch.unmatched.length > 0
+                    ? ` · 待补充 ${autoMatch.unmatched.length} 人`
+                    : ""}
+                </h4>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  {autoMatch.matched.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void applyAutoMatch()}
+                    >
+                      一键确认关联（{autoMatch.matched.length} 人）
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setAutoMatch(null)}
+                  >
+                    收起
+                  </button>
+                </div>
+              </div>
+              {autoMatch.matched.length > 0 && (
+                <div className="mentor-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>学生</th>
+                        <th>自动匹配导师</th>
+                        <th>自动匹配课题组</th>
+                        <th>生效日期</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {autoMatch.matched.map((item) => (
+                        <tr key={item.student_id}>
+                          <td>
+                            {item.student_name}（{item.student_number}）
+                          </td>
+                          <td>
+                            {item.mentor_name}（{item.mentor_number}）
+                          </td>
+                          <td>
+                            {item.group_name}（{item.group_number}）
+                          </td>
+                          <td>{item.start_date}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {autoMatch.unmatched.length > 0 && (
+                <p className="muted" style={{ marginTop: "8px" }}>
+                  暂无法自动匹配：
+                  {autoMatch.unmatched
+                    .map((u) => `${u.student_name}(${u.student_number})：${u.reason}`)
+                    .join("；")}
+                </p>
+              )}
+            </div>
+          )}
           <p className="muted">包含当前关系和历史记录。可按行查看变更历史。</p>
           {!relationPage.rows.length && (
             <p className="muted">当前授权范围内暂无指导关系。</p>
@@ -1049,7 +1198,46 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       {canMaintain && (
         <div {...tabPanel("import")}>
           <div className="mentor-block">
-            <h3>选择 Excel 导入类型</h3>
+            <h3>智能一键导入（推荐：不用选类型，自动识别 Excel）</h3>
+            <p className="muted">
+              直接上传手头的「导师名录」「课题组」或「学生指导关系」任意一种标准
+              Excel，系统自动识别文件类型并预览，无需担心选错入口。
+            </p>
+            <ValidatedForm
+              maxFileBytes={5 * 1024 * 1024}
+              onSubmit={importExcelAuto}
+              onChange={() => {
+                setPreview(null);
+                setImportResult(undefined);
+                setError("");
+                setNotice("");
+              }}
+            >
+              <label>
+                数据来源单位
+                <input
+                  name="source_department"
+                  defaultValue="研究生院培养办"
+                  placeholder="例如：研究生院培养办"
+                  required
+                  readOnly={busy}
+                />
+              </label>
+              <label>
+                任意导师/课题组/学生关系 Excel
+                <input
+                  type="file"
+                  name="file"
+                  accept=".xlsx"
+                  required
+                  disabled={busy}
+                />
+              </label>
+              <button disabled={busy}>自动识别并预览</button>
+            </ValidatedForm>
+          </div>
+          <div className="mentor-block">
+            <h3>按类型下载模板或指定类型导入</h3>
             <div
               className="mentor-import-types"
               role="group"

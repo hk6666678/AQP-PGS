@@ -123,7 +123,7 @@ test("mentor directories relationships facts and revocation", async ({
   });
   await page.getByRole("tab", { name: "批量导入" }).click();
   const importPanel = page.getByRole("tabpanel", { name: "批量导入" });
-  await expect(importPanel.locator('input[type="file"]')).toHaveCount(0);
+  await expect(importPanel.locator('input[type="file"]')).toHaveCount(1);
   const relationFile = {
     name: "02_导师与课题组关系导入.xlsx",
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
