@@ -301,8 +301,7 @@ def register_papers(
         with connection(path) as db:
             actor, _ = current(db, request)
             row = record(db, version_id)
-            access(db, actor["id"], row, ("view", "identity", "analyze", "download"))
-            read_version_blob(root, row)
+            access(db, actor["id"], row, ("view", "identity", "analyze"))
             items = [
                 {**json.loads(r["result"]), "id": r["id"], "created_at": r["created_at"]}
                 for r in db.execute(

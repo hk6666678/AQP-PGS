@@ -277,11 +277,15 @@ def register_candidates(
     @app.get("/api/candidate-results")
     def result_listing(request: Request) -> dict[str, Any]:
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             items = []
-            for row in db.execute(
+            rows = db.execute(
                 "SELECT id, comparison_id, result, created_at FROM candidate_results ORDER BY id DESC"
-            ):
+            ).fetchall()
+            for row in rows:
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
                 saved = json.loads(row["result"])
                 try:
                     _, _, stale = comparison(db, actor["id"], row["comparison_id"])
@@ -297,6 +301,8 @@ def register_candidates(
                         "stale": stale,
                     }
                 )
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             audit(db, actor["id"], "candidate.results.list", "scoped")
             db.commit()
             return {"items": items}
