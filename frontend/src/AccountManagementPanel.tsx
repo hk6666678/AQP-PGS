@@ -1,3 +1,4 @@
+import { PaginationBar, usePagedRows } from "./PaginationBar";
 import React, { useEffect, useRef, useState } from "react";
 import { AccessPanel } from "./AccessPanel";
 import { CollegeSelect } from "./CollegeSelect";
@@ -26,6 +27,20 @@ export function AccountManagementPanel({
   const [editingAccount, setEditingAccount] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
   const accountFormRef = useRef<HTMLElement>(null);
+
+  const [roleTab, setRoleTab] = useState("全部");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("全部");
+  function matchesRole(user: User, tab: string) {
+    if (tab === "导师") return user.roles.includes("mentor");
+    if (tab === "学生") return user.roles.includes("student");
+    if (tab === "管理员") return user.roles.some(role => role.endsWith("_admin"));
+    return true;
+  }
+  const accounts = usePagedRows(users.filter(user =>
+    matchesRole(user, roleTab) && user.username.toLowerCase().includes(search.trim().toLowerCase()) &&
+    (status === "全部" || user.active === (status === "正常"))
+  ).sort((a, b) => b.id - a.id));
 
   async function refresh() {
     try {
@@ -71,6 +86,12 @@ export function AccountManagementPanel({
         },
         session.csrf_token,
       );
+      if (!account) {
+        setRoleTab("全部");
+        setSearch("");
+        setStatus("全部");
+        accounts.bar.onPage(1);
+      }
       setUsername("");
       setPassword("");
       setEditingAccount(null);
@@ -199,6 +220,19 @@ export function AccountManagementPanel({
         <h2>
           账号列表 <span className="muted">{users.length}</span>
         </h2>
+        <div className="account-filters">
+          <div className="account-role-tabs" role="group" aria-label="账号角色">
+            {["全部", "管理员", "导师", "学生"].map(tab => <button type="button" key={tab}
+              className="secondary" aria-pressed={roleTab === tab}
+              onClick={() => { setRoleTab(tab); accounts.bar.onPage(1); }}>
+              {tab}（{users.filter(user => matchesRole(user, tab)).length}）
+            </button>)}
+          </div>
+          <label>搜索用户名<input type="search" value={search} onChange={e => { setSearch(e.target.value); accounts.bar.onPage(1); }} /></label>
+          <label>账号状态<select value={status} onChange={e => { setStatus(e.target.value); accounts.bar.onPage(1); }}>
+            {["全部", "正常", "已停用"].map(value => <option key={value}>{value}</option>)}
+          </select></label>
+        </div>
         <div className="table-wrap">
           <table className="accounts-table">
             <thead>
@@ -210,7 +244,7 @@ export function AccountManagementPanel({
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => (
+              {accounts.rows.map((user) => (
                 <tr key={user.id}>
                   <td>
                     <strong>{user.username}</strong>
@@ -236,7 +270,7 @@ export function AccountManagementPanel({
                       {user.active ? "正常" : "已停用"}
                     </span>
                   </td>
-                  <td>
+                  <td><div className="account-actions">
                     <button
                       className="secondary"
                       disabled={busy}
@@ -300,12 +334,14 @@ export function AccountManagementPanel({
                     >
                       {user.active ? "停用" : "启用"}
                     </button>
-                  </td>
+                  </div></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {accounts.bar.total === 0 && <p>没有匹配的账号。</p>}
+        <PaginationBar label="账号列表" {...accounts.bar} />
       </section>
       <details className="card">
         <summary>高级授权</summary>

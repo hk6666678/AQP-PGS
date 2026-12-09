@@ -704,7 +704,7 @@ td button { padding: 7px 11px; }
 .mobile-nav-toggle { display: none; }
 .accounts-table { min-width: 700px; }
 .accounts-table td:first-child, .accounts-table td:nth-child(3), .accounts-table td:last-child { white-space: nowrap; }
-.accounts-table td:nth-child(2) { display: grid; grid-template-columns: repeat(2, minmax(140px, 1fr)); gap: 5px 14px; }
+
 .accounts-table .check { margin: 0; white-space: nowrap; }
 summary { cursor: pointer; font-weight: 600; color: #20584d; }
 .task-details { margin-block: 12px; }
@@ -3766,4 +3766,27 @@ label { margin-bottom: 16px; }
 @media (prefers-reduced-motion: reduce) {
   .btn-spinner, .page-skeleton i, .diagnosis-loading::before { animation: none; }
   .ev-ref-drawer { animation: none; }
+}
+
+.account-role-tabs, .account-filters, .account-actions, .pagination-bar,
+.pagination-step, .pagination-bar label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.account-filters, .account-role-tabs, .pagination-bar { flex-wrap: wrap; }
+.account-filters { align-items: end; gap: 1rem; margin-bottom: 1rem; }
+.account-filters label, .pagination-bar label { margin: 0; }
+.account-actions { flex-wrap: wrap; }
+.workspace .accounts-table td { padding-block: 0.35rem; vertical-align: middle; }
+.accounts-table td:nth-child(2) small { display: inline; margin-inline-start: 0.5rem; }
+.account-actions button, .account-actions summary, .pagination-bar button,
+.account-role-tabs button { padding: 0.3rem 0.65rem; min-height: 0; white-space: nowrap; }
+.account-actions details { margin: 0; }
+.account-actions details[open] { flex-basis: 100%; white-space: normal; }
+.pagination-bar { margin-top: 0.75rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pagination-bar label { margin-inline-start: auto; }
+.pagination-bar select { width: auto; }
+.pagination-bar button[aria-current="page"], .account-role-tabs button[aria-pressed="true"] {
+  background: var(--accent-deep); color: var(--paper);
 }

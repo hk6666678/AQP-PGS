@@ -1,3 +1,4 @@
+import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { CollegeSelect } from "./CollegeSelect";
 import { MentorResearch } from "./MentorResearch";
 import { useEffect, useState } from "react";
@@ -257,6 +258,8 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     column_mapping?: Record<string, string>;
     source_department: string;
   } | null>(null);
+  const relationPage = usePagedRows(relations);
+  const directory = usePagedRows(kind === "mentors" ? mentors : groups);
   async function api<T>(
     url: string,
     method = "GET",
@@ -583,6 +586,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
         <select
           value={kind}
           onChange={(e) => {
+            directory.bar.onPage(1);
             setKind(e.target.value);
             setEdit(null);
           }}
@@ -602,7 +606,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           </tr>
         </thead>
         <tbody>
-          {(kind === "mentors" ? mentors : groups).map((row) => (
+          {directory.rows.map((row) => (
             <tr key={row.id}>
               <td>{row.mentor_number ?? row.group_number ?? "身份权限限制"}</td>
               <td>{row.name ?? "身份权限限制"}</td>
@@ -617,6 +621,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           ))}
         </tbody>
       </table>
+          <PaginationBar label="目录" {...directory.bar} />
       <form key={`${kind}-${edit?.id ?? "new"}`} onSubmit={saveDirectory}>
         <h4>{edit ? "更正目录" : "新增目录"}</h4>
         <label>
@@ -664,7 +669,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           </tr>
         </thead>
         <tbody>
-          {relations.map((r) => (
+          {relationPage.rows.map((r) => (
             <tr key={r.id}>
               <td>{r.id}</td>
               <td>
@@ -707,6 +712,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           ))}
         </tbody>
       </table>
+          <PaginationBar label="指导关系" {...relationPage.bar} />
       <form
         key={
           relationEdit

@@ -1,6 +1,7 @@
+import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { StagePortrait } from "./StagePortrait";
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { tongjiMajors } from "./tongjiMajors";
 type Props = {
   csrf: string;
@@ -151,19 +152,32 @@ export function StudentPanel({ csrf, fetcher }: Props) {
   const currentYear = new Date().getFullYear();
   const recentYears = Array.from({ length: 10 }, (_, index) => currentYear - index);
   const otherMajors = filters.majors.filter((name) => !tongjiMajorNames.has(name));
-  const refreshFilters = useCallback(async (showStudents = false) => {
-    const result = (await fetcher(`/api/students?include_filters=true&limit=${showStudents ? 50 : 1}`)) as {
-      filters: Filters; items: Row[]; total: number;
-    };
-    setFilters(result.filters);
-    if (showStudents) {
+  const [list, setList] = useState({ page: 1, size: 10, query: "", revision: 0 });
+  const preview = usePagedRows(batch?.rows ?? []);
+  useEffect(() => {
+    let current = true;
+    const query = new URLSearchParams(list.query);
+    if (mobilityOnly) query.set("mobility_only", "true");
+    query.set("limit", String(list.size));
+    query.set("offset", String((list.page - 1) * list.size));
+    query.set("include_filters", "true");
+    setStudents([]);
+    setStudentTotal(undefined);
+    setDetail(null);
+    void fetcher("/api/students?" + query).then(data => {
+      if (!current) return;
+      const result = data as { filters: Filters; items: Row[]; total: number };
+      const last = Math.max(1, Math.ceil(result.total / list.size));
+      if (list.page > last) {
+        setList({ ...list, page: last });
+        return;
+      }
+      setFilters(result.filters);
       setStudents(result.items);
       setStudentTotal(result.total);
-    }
-  }, [fetcher]);
-  useEffect(() => {
-    void refreshFilters(true).catch((err) => setError(err instanceof Error ? err.message : String(err)));
-  }, [refreshFilters]);
+    }).catch(err => { if (current) setError((err as Error).message); });
+    return () => { current = false; };
+  }, [fetcher, list, mobilityOnly]);
   async function act(action: () => Promise<void>) {
     setError("");
     setBusy(true);
@@ -179,6 +193,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     if (!file) return;
     await act(async () => {
       setBatch(null);
+      preview.bar.onPage(1);
       const body = new FormData();
       body.append("file", file);
       body.append("source_department", department);
@@ -204,16 +219,9 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     if (level) query.set("level", level);
     return query;
   }
-  async function load() {
-    await act(async () => {
-      const result = (await fetcher("/api/students?" + studentFilters())) as {
-        items: Row[];
-        total: number;
-      };
-      setStudents(result.items);
-      setStudentTotal(result.total);
-      setDetail(null);
-    });
+  function load() {
+    setError("");
+    setList({ ...list, page: 1, query: studentFilters().toString() });
   }
   const exportFilters = studentFilters();
   if (mobilityOnly) exportFilters.set("mobility_only", "true");
@@ -286,7 +294,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                       csrf,
                     )) as Batch,
                   );
-                  await refreshFilters().catch(() => {});
+                  setList(current => ({ ...current, revision: current.revision + 1 }));
                 })
               }
             >
@@ -303,7 +311,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {batch.rows.map((row) => (
+                  {preview.rows.map((row) => (
                     <tr key={row.id}>
                       <td>{row.row_number}</td>
                       <td>{evidenceValue(row.state)}</td>
@@ -314,6 +322,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
                 </tbody>
               </table>
             </div>
+            <PaginationBar label="导入预览" {...preview.bar} />
           </>
         )}
       </details>
@@ -362,7 +371,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
               style={{ width: "auto" }}
               type="checkbox"
               checked={mobilityOnly}
-              onChange={(e) => setMobilityOnly(e.target.checked)}
+              onChange={(e) => { setMobilityOnly(e.target.checked); setList({ ...list, page: 1 }); }}
             />
             仅看有学籍异动记录的学生
           </label>
@@ -371,9 +380,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
           查询学生档案
         </button>
         </details>
-        {studentTotal !== undefined && (studentTotal > students.length
-          ? <p>当前显示前 {students.length} 人，共 {studentTotal} 人。可通过筛选缩小范围。</p>
-          : studentTotal === 0 ? <p>当前范围暂无学生档案。</p> : null)}
+        {studentTotal === 0 && <p>当前范围暂无学生档案。</p>}
         <table className="student-roster">
           <thead>
             <tr>
@@ -384,14 +391,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             </tr>
           </thead>
           <tbody>
-            {(mobilityOnly
-              ? students.filter(
-                  (student) =>
-                    student.data &&
-                    (student.data as Record<string, string>)["学籍异动类型"],
-                )
-              : students
-            ).map((student) => (
+            {students.map((student) => (
               <tr key={student.id}>
                 <td>{student.name && <strong>{student.name}</strong>}<span className="student-research-id">{student.research_id}</span></td>
                 <td>{[student.data["所属学院"], student.data["专业"]].filter(Boolean).join(" · ") || "—"}</td>
@@ -433,6 +433,8 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             ))}
           </tbody>
         </table>
+        {studentTotal !== undefined && <PaginationBar label="学生档案" total={studentTotal} page={list.page} size={list.size}
+          onPage={page => setList({ ...list, page })} onSize={size => setList({ ...list, size, page: 1 })} />}
         {detail !== null && (
           <>
             <h3 className="cultivation-student" ref={detailHeading} tabIndex={-1}>培养时间线 · {detail.archive.name || detail.archive.research_id}</h3>

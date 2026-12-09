@@ -70,3 +70,33 @@ test("basic Excel preview then confirmed archive", async ({ page }) => {
   await page.getByText("来源与原始依据", { exact: true }).click();
   await expect(page.getByText("原始导入内容", { exact: true })).toBeVisible();
 });
+
+test("student page requests retain the submitted search and reset offset on resize", async ({ page }) => {
+  await page.route(/\/api\/students\?/, route => {
+    const query = new URL(route.request().url()).searchParams;
+    const offset = Number(query.get("offset"));
+    const limit = Number(query.get("limit"));
+    const total = query.get("q") === "合成" ? 23 : 41;
+    const items = Array.from({ length: Math.min(limit, total - offset) }, (_, i) => ({
+      id: offset + i + 1, research_id: `R-${offset + i + 1}`, data: {},
+    }));
+    return route.fulfill({ json: { items, total, filters: { majors: [], levels: [] } } });
+  });
+  await page.goto("/");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
+  await page.getByRole("button", { name: "登录平台" }).click();
+  await page.getByRole("button", { name: "基础导入与学生档案" }).click();
+  const pager = page.getByRole("navigation", { name: "学生档案分页" });
+  await expect(pager).toContainText("共 41 条 · 第 1 / 5 页");
+  await pager.getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".student-roster tbody tr").first()).toContainText("R-11");
+  await page.getByLabel("查找学生档案").fill("合成");
+  await page.getByRole("button", { name: "查找学生" }).click();
+  await expect(pager).toContainText("共 23 条 · 第 1 / 3 页");
+  await pager.getByRole("button", { name: "第 3 页" }).click();
+  await expect(page.locator(".student-roster tbody tr")).toHaveCount(3);
+  await pager.getByLabel("每页条数").selectOption("50");
+  await expect(page.locator(".student-roster tbody tr")).toHaveCount(23);
+  await expect(pager).toContainText("共 23 条 · 第 1 / 1 页");
+});

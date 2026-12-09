@@ -14,6 +14,9 @@ test("personal account lifecycle through the browser", async ({
     .fill("Synthetic-password-123!");
   await page.getByRole("button", { name: "登录平台" }).click();
   await page.getByRole("button", { name: "个人账号管理" }).click();
+  const pager = page.getByRole("navigation", { name: "账号列表分页" });
+  await expect(pager.getByLabel("每页条数")).toHaveValue("10");
+  await expect(pager.getByRole("button", { name: "上一页" })).toBeDisabled();
   await page.getByLabel("新账号用户名").fill("synthetic-member");
   await page.getByLabel("初始密码").fill("Synthetic-member-password!");
   await page.getByLabel("账号权限").selectOption("ordinary");
@@ -70,4 +73,34 @@ test("personal account lifecycle through the browser", async ({
   await expect(
     page.getByRole("heading", { name: "登录工作平台" }),
   ).toBeVisible();
+});
+
+test("45 accounts paginate, stay compact and return to page one on filtering", async ({ page }) => {
+  const users = Array.from({ length: 45 }, (_, i) => ({
+    id: i + 100, username: `roster-${i + 1}`, active: i % 2 === 0, version: 1,
+    roles: [i < 20 ? "mentor" : "student"], business_permissions: [],
+  }));
+  await page.route("**/api/users", route => route.fulfill({ json: users }));
+  await page.goto("/");
+  await page.getByLabel("学号 / 工号 / 管理员账号", { exact: true }).fill("synthetic-admin");
+  await page.getByLabel("密码", { exact: true }).fill("Synthetic-password-123!");
+  await page.getByRole("button", { name: "登录平台" }).click();
+  await page.getByRole("button", { name: "个人账号管理" }).click();
+  const pager = page.getByRole("navigation", { name: "账号列表分页" });
+  const rows = page.locator(".accounts-table tbody tr");
+  await expect(rows).toHaveCount(10);
+  const height = await rows.first().evaluate(row => row.getBoundingClientRect().height);
+  expect(height).toBeLessThan(55);
+  await pager.getByRole("button", { name: "第 5 页" }).click();
+  await expect(rows).toHaveCount(5);
+  await pager.getByLabel("每页条数").selectOption("20");
+  await expect(rows).toHaveCount(20);
+  await pager.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: "导师（20）" }).click();
+  await expect(pager).toContainText("共 20 条 · 第 1 / 1 页");
+  await page.getByLabel("账号状态").selectOption("已停用");
+  await expect(rows).toHaveCount(10);
+  await page.getByLabel("搜索用户名").fill("roster-20");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("roster-20");
 });

@@ -1,9 +1,11 @@
+import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { useEffect, useState } from "react";
 
 type Feedback = { id: number; message: string; reply: string | null; name?: string };
 
 export function FeedbackPanel({ student, csrf }: { student: boolean; csrf: string }) {
   const [items, setItems] = useState<Feedback[] | null>(null);
+  const feedback = usePagedRows(items ?? []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
@@ -50,9 +52,10 @@ export function FeedbackPanel({ student, csrf }: { student: boolean; csrf: strin
         {student ? "暂无反馈记录，可在上方提交事实异议或补充说明。" : "暂无待处理反馈。"}
       </p>
     )}
-    {items?.map(item => <article key={item.id}><strong>{item.name} {item.reply ? "已处理" : "待处理"}</strong>
+    {feedback.rows.map(item => <article key={item.id}><strong>{item.name} {item.reply ? "已处理" : "待处理"}</strong>
       <p>{item.message}</p>{item.reply && <p>回复：{item.reply}</p>}
       {!student && !item.reply && form(item.id)}
     </article>)}
+    {items && <PaginationBar label="培养事实反馈" {...feedback.bar} />}
   </section>;
 }

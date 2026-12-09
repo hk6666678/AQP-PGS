@@ -1,3 +1,4 @@
+import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { useEffect, useState, type FormEvent } from "react";
 
 type JournalItem = {
@@ -40,6 +41,8 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
+  const paperPage = usePagedRows(papers);
+  const journalPage = usePagedRows(journals);
   async function loadJournals(q = query) {
     const res = await fetch(`/api/journal-knowledge?q=${encodeURIComponent(q)}`);
     if (!res.ok) {
@@ -47,6 +50,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
       throw Error(typeof data.detail === "string" ? data.detail : "期刊列表加载失败，请刷新重试");
     }
     const data = await res.json();
+    journalPage.bar.onPage(1);
     setJournals(data.items ?? []);
   }
 
@@ -225,7 +229,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
                 </tr>
               </thead>
               <tbody>
-                {journals.map((j) => {
+                {journalPage.rows.map((j) => {
                   const tier = tierFromPoints(j.importance_points);
                   return (
                     <tr key={j.id}>
@@ -249,6 +253,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               </tbody>
             </table>
           </div>
+          <PaginationBar label="期刊目录" {...journalPage.bar} />
         </div>
       )}
 
@@ -265,7 +270,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               </tr>
             </thead>
             <tbody>
-              {papers.map((p) => (
+              {paperPage.rows.map((p) => (
                 <tr key={p.id}>
                   <td><strong>{p.title}</strong></td>
                   <td>{[p.journal, p.year].filter(Boolean).join(" · ") || "—"}</td>
@@ -290,6 +295,7 @@ export function JournalKnowledgePanel({ csrf }: { csrf: string }) {
               ))}
             </tbody>
           </table>
+          <PaginationBar label="论文引用" {...paperPage.bar} />
         </div>
       )}
     </section>
