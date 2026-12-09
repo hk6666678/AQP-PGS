@@ -464,7 +464,7 @@ def register_triclass_model(
             + "\n知识库 RAG 片段："
             + json.dumps(rag_payload, ensure_ascii=False)
         )
-        raw = invoke_model(path, "review", prompt)
+        raw = invoke_model(path, "review", prompt, external_review_text=prompt)
         try:
             parsed = json.loads(raw)
         except (json.JSONDecodeError, TypeError, ValueError):

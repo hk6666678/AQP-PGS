@@ -281,7 +281,7 @@ def register_thesis_insights(
                 ensure_ascii=False,
             )
         )
-        raw = invoke_model(path, "review", prompt)
+        raw = invoke_model(path, "review", prompt, external_review_text=prompt)
         try:
             parsed = json.loads(raw)
         except (ValueError, RecursionError):

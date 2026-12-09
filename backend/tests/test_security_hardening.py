@@ -118,7 +118,7 @@ def test_llm_classify_recheck_and_name_masking(
     assert cohort, "demo 库应包含阶段评价样本"
     sid = cohort[0]["student_id"]
 
-    def revoke_invoke(_path: str, _purpose: str, _prompt: str) -> str:
+    def revoke_invoke(_path: str, _purpose: str, _prompt: str, **_kwargs: object) -> str:
         with connection(database) as db:
             db.execute("UPDATE students SET active=0 WHERE id=?", (sid,))
             db.commit()
@@ -144,7 +144,7 @@ def test_llm_classify_recheck_and_name_masking(
             "SELECT research_id, name FROM students WHERE id=?", (sid,)
         ).fetchone()
 
-    def ok_invoke(_path: str, _purpose: str, _prompt: str) -> str:
+    def ok_invoke(_path: str, _purpose: str, _prompt: str, **_kwargs: object) -> str:
         return '{"label": "拔尖学生", "confidence": "高", "reason": "合成"}'
 
     monkeypatch.setattr("aqp.triclass_model.invoke_model", ok_invoke)
