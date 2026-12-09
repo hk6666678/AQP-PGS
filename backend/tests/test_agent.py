@@ -898,4 +898,40 @@ def test_agent_correlation_computed_by_tool_with_limits(
         json={"question": "最后一次分析课程通过比例与专利数的关系"},
     )
     assert denied.status_code == 403
+
+
+def test_agent_query_stream_emits_status_deltas_and_done(client, monkeypatch):  # noqa: F811
+    headers = login_admin(client)
+    agent_grants(client, headers, ["basic"], ["view"])
+    enable_agent(client, headers, monkeypatch)
+    monkeypatch.setattr(
+        model_connection,
+        "default_runner",
+        lambda config, text: json.dumps({"tool": "student_counts", "college": "synthetic"}),
+    )
+    monkeypatch.setattr(
+        model_connection,
+        "default_stream_runner",
+        lambda config, text: iter(["第一段", "，第二段总结。"]),
+    )
+    response = client.post(
+        "/api/agent/query/stream",
+        headers=headers,
+        json={"question": "按学院统计一下合成样本人数"},
+    )
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    events = [
+        json.loads(line[5:].strip())
+        for line in response.text.splitlines()
+        if line.startswith("data:")
+    ]
+    types = [e["type"] for e in events]
+    assert "status" in types
+    assert [e["content"] for e in events if e["type"] == "delta"] == ["第一段", "，第二段总结。"]
+    done = [e for e in events if e["type"] == "done"]
+    assert len(done) == 1
+    assert "第一段，第二段总结。" in done[0]["result"]["answer"]
+    assert done[0]["result"]["plan"]["tool"] == "student_counts"
+
  

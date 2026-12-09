@@ -26,6 +26,8 @@ export function AgentPanel({ csrf }: { csrf: string }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState("");
+  const [streamStatus, setStreamStatus] = useState("");
+  const [streamText, setStreamText] = useState("");
   const [clarification, setClarification] = useState("");
   const latest = useRef<HTMLDivElement>(null);
   const questionField = useRef<HTMLTextAreaElement>(null);
@@ -45,8 +47,8 @@ export function AgentPanel({ csrf }: { csrf: string }) {
   }, []);
 
   useEffect(() => {
-    if (turns.length || pending) latest.current?.scrollIntoView({ block: "end" });
-  }, [turns, pending]);
+    if (turns.length || pending || streamText) latest.current?.scrollIntoView({ block: "end" });
+  }, [turns, pending, streamText]);
 
   async function ask() {
     const prompt = question.trim();
@@ -55,11 +57,13 @@ export function AgentPanel({ csrf }: { csrf: string }) {
     const original = followUp ? clarification : prompt;
     if (!followUp) setClarification("");
     setPending(prompt);
+    setStreamStatus("正在连接 Agent…");
+    setStreamText("");
     setQuestion("");
     const request = {question:original, ...(followUp && {student_number:prompt})};
     const history = turns.filter(turn => turn.result && !turn.stale).slice(-3);
     try {
-      const response = await fetch("/api/agent/query", {
+      const response = await fetch("/api/agent/query/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify({
@@ -69,14 +73,74 @@ export function AgentPanel({ csrf }: { csrf: string }) {
             .map(({ tool, college, major }) => ({ tool, college: college ?? "", major: major ?? "" })),
         }),
       });
-      const value = await response.json().catch(() => null);
-      if (!response.ok) throw Error(typeof value?.detail === "string" ? value.detail : "暂时无法完成查询。");
-      setClarification(value.needs_student_number ? original : "");
-      setTurns((previous) => [...previous, { question: prompt, request, result: value }]);
+      if (!response.ok) {
+        const value = await response.json().catch(() => null);
+        throw Error(typeof value?.detail === "string" ? value.detail : "暂时无法完成查询。");
+      }
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.includes("text/event-stream") || !response.body) {
+        const value = await response.json().catch(() => null);
+        if (!value) throw Error("暂时无法解析 Agent 响应。");
+        setClarification(value.needs_student_number ? original : "");
+        setTurns((previous) => [...previous, { question: prompt, request, result: value }]);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult: Turn["result"] | undefined;
+      let streamError = "";
+
+      const handleEventBlock = (block: string) => {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart());
+        if (!dataLines.length) return;
+        const payload = JSON.parse(dataLines.join("\n")) as {
+          type?: string;
+          message?: string;
+          content?: string;
+          detail?: string;
+          result?: Turn["result"];
+        };
+        if (payload.type === "status" && payload.message) {
+          setStreamStatus(payload.message);
+        } else if (payload.type === "delta" && payload.content) {
+          setStreamStatus("");
+          setStreamText((prev) => prev + payload.content);
+        } else if (payload.type === "done" && payload.result) {
+          finalResult = payload.result;
+        } else if (payload.type === "error") {
+          streamError = payload.detail || "暂时无法完成查询。";
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: !done });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() ?? "";
+        for (const part of parts) {
+          if (part.trim()) handleEventBlock(part);
+        }
+        if (done) {
+          if (buffer.trim()) handleEventBlock(buffer);
+          break;
+        }
+      }
+
+      if (streamError) throw Error(streamError);
+      if (!finalResult) throw Error("流式响应未正常结束，请重试。");
+      setClarification(finalResult.needs_student_number ? original : "");
+      setTurns((previous) => [...previous, { question: prompt, request, result: finalResult }]);
     } catch (err) {
       setTurns((previous) => [...previous, { question: prompt, error: err instanceof Error ? err.message : String(err) }]);
     } finally {
       setPending("");
+      setStreamStatus("");
+      setStreamText("");
     }
   }
 
@@ -162,7 +226,16 @@ export function AgentPanel({ csrf }: { csrf: string }) {
           ))}
           {pending && <article className="agent-turn">
             <p className="agent-question">{pending}</p>
-            <p role="status">正在查询…</p>
+            <div className="agent-answer">
+              {streamText ? (
+                <>
+                  <h3>Agent 回答（流式生成中…）</h3>
+                  <p style={{ whiteSpace: "pre-wrap" }}>{streamText}</p>
+                </>
+              ) : (
+                <p role="status">{streamStatus || "正在查询…"}</p>
+              )}
+            </div>
           </article>}
         </div>
       )}

@@ -4,7 +4,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
@@ -142,8 +142,37 @@ def default_runner(config: ModelConfig, text: str) -> str:
             return output.content
 
 
-def invoke_model(path: Path, purpose: str, text: str, *, external_review_text: str | None = None) -> str:
-    """No fallback and no unapproved network calls. No raw payload in errors."""
+def default_stream_runner(config: ModelConfig, text: str) -> Iterator[str]:
+    if len(text) > config.max_input_chars:
+        raise HTTPException(413, "模型输入超过长度限制；未发送，请缩小材料范围")
+    from langchain_openai import ChatOpenAI
+    from langsmith import tracing_context
+
+    key = os.environ.get(config.key_env)
+    if not key:
+        raise HTTPException(503, "模型凭证未配置")
+    with httpx.Client(  # noqa: SIM117
+        follow_redirects=False, trust_env=False, timeout=config.timeout_seconds
+    ) as client:
+        with tracing_context(enabled=False):
+            model = ChatOpenAI(
+                model=config.model,
+                base_url=config.endpoint,
+                api_key=SecretStr(key),
+                http_client=client,
+                timeout=config.timeout_seconds,
+                max_completion_tokens=config.max_output_tokens,
+                max_retries=2,
+            )
+            for chunk in model.stream(text, config={"callbacks": []}):
+                content = getattr(chunk, "content", "")
+                if isinstance(content, str) and content:
+                    yield content
+
+
+def _validated_model_call(
+    path: Path, purpose: str, text: str, *, external_review_text: str | None = None
+) -> tuple[ModelConfig, str]:
     with connection(path) as db:
         config, _ = config_from(db)
     if (
@@ -158,8 +187,31 @@ def invoke_model(path: Path, purpose: str, text: str, *, external_review_text: s
         if external_review_text is None:
             raise HTTPException(403, "外部评审仅允许发送获准的模拟计分事实")
         text = external_review_text
+    return config, text
+
+
+def invoke_model(path: Path, purpose: str, text: str, *, external_review_text: str | None = None) -> str:
+    """No fallback and no unapproved network calls. No raw payload in errors."""
+    config, payload = _validated_model_call(
+        path, purpose, text, external_review_text=external_review_text
+    )
     try:
-        return default_runner(config, text)
+        return default_runner(config, payload)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 -- never expose provider exceptions or credentials
+        raise HTTPException(502, "模型连接失败或超时，请检查获准服务") from None
+
+
+def stream_model(
+    path: Path, purpose: str, text: str, *, external_review_text: str | None = None
+) -> Iterator[str]:
+    """Streaming counterpart of invoke_model with identical boundary checks."""
+    config, payload = _validated_model_call(
+        path, purpose, text, external_review_text=external_review_text
+    )
+    try:
+        yield from default_stream_runner(config, payload)
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001 -- never expose provider exceptions or credentials
