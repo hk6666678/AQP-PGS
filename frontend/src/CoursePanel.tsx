@@ -18,10 +18,12 @@ type Batch = {
 export function CoursePanel({ csrf }: { csrf: string }) {
   const [batch, setBatch] = useState<Batch | null>(null),
     [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
-  async function call(url: string, body?: FormData) {
+  async function call(url: string, body?: FormData, isConfirm = false) {
     setBusy(true);
     setError("");
+    if (!isConfirm) setNotice("");
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -34,7 +36,15 @@ export function CoursePanel({ csrf }: { csrf: string }) {
         throw new Error(
           typeof result.detail === "string" ? result.detail : "请求失败",
         );
-      setBatch(result);
+      if (isConfirm) {
+        const summary = Object.entries((result as Batch).counts ?? {})
+          .map(([k, v]) => `${evidenceValue(k)} ${v} 条`)
+          .join(" / ");
+        setNotice(`✓ 课程导入成功！批次 ${(result as Batch).id}（${summary}）。`);
+        setBatch(null);
+      } else {
+        setBatch(result);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -51,6 +61,22 @@ export function CoursePanel({ csrf }: { csrf: string }) {
       {error && (
         <p role="alert" className="error">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p
+          role="status"
+          style={{
+            background: "#ecfdf5",
+            border: "1px solid #10b981",
+            color: "#065f46",
+            padding: "10px 14px",
+            borderRadius: "8px",
+            fontWeight: 600,
+            marginBottom: "12px",
+          }}
+        >
+          {notice}
         </p>
       )}
       <form
@@ -94,7 +120,7 @@ export function CoursePanel({ csrf }: { csrf: string }) {
           <button
             disabled={busy}
             onClick={() =>
-              void call(`/api/imports/courses/${batch.id}/confirm`)
+              void call(`/api/imports/courses/${batch.id}/confirm`, undefined, true)
             }
           >
             确认课程有效及待关联行

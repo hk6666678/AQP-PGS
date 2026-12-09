@@ -29,6 +29,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
   const [college, setCollege] = useState("");
   const [sourceMajor, setSourceMajor] = useState("");
   const [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
     [department, setDepartment] = useState(""),
     [file, setFile] = useState<File | null>(null),
     [batch, setBatch] = useState<Batch | null>(null),
@@ -47,6 +48,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
   async function upload() {
     if (!file) return;
     await act(async () => {
+      setNotice("");
       setBatch(null);
       const body = new FormData();
       body.append("file", file);
@@ -78,7 +80,8 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             value={category}
             onChange={(e) => {
               setCategory(e.target.value);
-              setBatch(null);
+              setNotice("");
+      setBatch(null);
             }}
           >
             <option value="topic">选题</option>
@@ -91,6 +94,22 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
         {error && (
           <p className="error" role="alert">
             {error}
+          </p>
+        )}
+        {notice && (
+          <p
+            role="status"
+            style={{
+              background: "#ecfdf5",
+              border: "1px solid #10b981",
+              color: "#065f46",
+              padding: "10px 14px",
+              borderRadius: "8px",
+              fontWeight: 600,
+              marginBottom: "12px",
+            }}
+          >
+            {notice}
           </p>
         )}
         <a href={`/api/templates/milestones/${category}`}>下载环节模板 v1</a>
@@ -149,16 +168,20 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             <button
               disabled={busy}
               onClick={() =>
-                void act(async () =>
-                  setBatch(
-                    (await fetcher(
-                      `/api/milestone-imports/${batch.id}/confirm`,
-                      "POST",
-                      undefined,
-                      csrf,
-                    )) as Batch,
-                  ),
-                )
+                void act(async () => {
+                  const confirmed = (await fetcher(
+                    `/api/milestone-imports/${batch.id}/confirm`,
+                    "POST",
+                    undefined,
+                    csrf,
+                  )) as Batch;
+                  const summary = Object.entries(confirmed.counts)
+                    .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
+                    .join(" / ");
+                  setNotice(`✓ 导入成功！批次 ${confirmed.id}（${summary}）。`);
+                  setBatch(null);
+                  setFile(null);
+                })
               }
             >
               确认导入有效行

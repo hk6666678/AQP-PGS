@@ -134,6 +134,7 @@ function timelineEvents(detail: Detail): TimelineEvent[] {
 const tongjiMajorNames = new Set(tongjiMajors);
 export function StudentPanel({ csrf, fetcher }: Props) {
   const [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
     [department, setDepartment] = useState(""),
     [file, setFile] = useState<File | null>(null),
     [batch, setBatch] = useState<Batch | null>(null),
@@ -148,6 +149,8 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     [filters, setFilters] = useState<Filters>({ majors: [], levels: [] });
   const [studentTotal, setStudentTotal] = useState<number>();
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const importDetails = useRef<HTMLDetailsElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const detailRequest = useRef(0);
   useEffect(() => { if (detail) detailHeading.current?.focus(); }, [detail]);
   const currentYear = new Date().getFullYear();
@@ -193,6 +196,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
   async function upload() {
     if (!file) return;
     await act(async () => {
+      setNotice("");
       setBatch(null);
       preview.bar.onPage(1);
       const body = new FormData();
@@ -233,7 +237,23 @@ export function StudentPanel({ csrf, fetcher }: Props) {
             {error}
           </p>
         )}
-      <details className="card">
+        {notice && (
+          <p
+            role="status"
+            style={{
+              background: "#ecfdf5",
+              border: "1px solid #10b981",
+              color: "#065f46",
+              padding: "10px 14px",
+              borderRadius: "8px",
+              fontWeight: 600,
+              marginBottom: "12px",
+            }}
+          >
+            {notice}
+          </p>
+        )}
+      <details className="card" ref={importDetails}>
         <summary>导入学生档案</summary>
         <p>
           标准模板第1行记录类型与版本、第2行为字段名。导入预览不创建正式档案；学号必须以文本保存。
@@ -262,6 +282,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
           <label>
             基础信息 Excel
             <input
+              ref={fileInput}
               required
               type="file"
               accept=".xlsx"
@@ -287,14 +308,20 @@ export function StudentPanel({ csrf, fetcher }: Props) {
               disabled={busy}
               onClick={() =>
                 void act(async () => {
-                  setBatch(
-                    (await fetcher(
-                      `/api/imports/${batch.id}/confirm`,
-                      "POST",
-                      undefined,
-                      csrf,
-                    )) as Batch,
-                  );
+                  const confirmed = (await fetcher(
+                    `/api/imports/${batch.id}/confirm`,
+                    "POST",
+                    undefined,
+                    csrf,
+                  )) as Batch;
+                  const summary = Object.entries(confirmed.counts)
+                    .map(([state, count]) => `${evidenceValue(state)} ${count} 条`)
+                    .join(" / ");
+                  setNotice(`✓ 导入成功！批次 ${confirmed.id}（${summary}），下方学生档案列表已自动刷新。`);
+                  setBatch(null);
+                  setFile(null);
+                  if (fileInput.current) fileInput.current.value = "";
+                  if (importDetails.current) importDetails.current.open = false;
                   setList(current => ({ ...current, revision: current.revision + 1 }));
                 })
               }
