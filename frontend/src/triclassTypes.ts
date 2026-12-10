@@ -106,7 +106,7 @@ export function badgeTone(label: string) {
 export const ALGORITHMS = {
   softmax_logistic: "Softmax 逻辑回归",
   decision_tree: "三分类浅层决策树",
-  mlp: "小型神经网络（5→10→3）",
+  mlp: "多层感知机 MLP",
 };
 export type Algorithm = keyof typeof ALGORITHMS;
 export function algorithmName(key: string) {

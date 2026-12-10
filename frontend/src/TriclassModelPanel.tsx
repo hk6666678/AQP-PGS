@@ -9,6 +9,12 @@ const STAGES = ["train", "validate", "analyze"] as const;
 type Stage = typeof STAGES[number];
 const STAGE_LABELS = { train: "① 模型训练", validate: "② 验证测试", analyze: "③ 使用分析" };
 
+const STAGE_DESCRIPTIONS = {
+  train: "选算法、切分样本并固化版本",
+  validate: "混淆矩阵、校准图与跨届/留组检验",
+  analyze: "全院预测、单生归因与三方复核",
+};
+
 function hashStage(): Stage {
   const stage = window.location.hash.split("/").at(-1);
   return STAGES.find(key => key === stage) ?? "train";
@@ -104,20 +110,30 @@ export function TriclassModelPanel({ csrf, onOpenPortrait }: { csrf: string; onO
   }
 
   return <section className="card cockpit-stage-enter triclass-workbench" aria-label="三分类自训练小模型与大模型RAG三方比对">
-    <h3>三分类模型与三方比对</h3>
+    <header className="triclass-header">
+      <div>
+        <h3>三分类模型与三方比对</h3>
+        <p>五维特征建模 → 校准与外推体检 → 全院预测与三方分歧复核</p>
+      </div>
+      {result?.persisted ? <div className="triclass-status is-active">
+        <strong>当前生效模型 v{result.version} · {algorithmName(result.algorithm)}</strong>
+        <span>训练 {result.train_size} / 测试 {result.test_size} · {trainingTime(result.trained_at)} · 已持久化</span>
+      </div> : result && <div className="triclass-status">
+        <strong>默认预览试算</strong><span>训练并保存后可在全系统复用</span>
+      </div>}
+    </header>
+    {result?.params_stale && <p role="status" className="triclass-stale">评价参数已变更，当前模型已过期，建议重新训练。</p>}
     <div className="triclass-tabs" role="tablist" aria-label="三分类模型三阶段">
-      {STAGES.map(key => <button type="button" key={key} id={"triclass-tab-" + key} role="tab"
-        aria-selected={stage === key} tabIndex={stage === key ? 0 : -1} aria-controls="triclass-stage"
-        className={stage === key ? undefined : "secondary"} onClick={() => open(key)} onKeyDown={event => onTabKey(event, key)}>
-        {STAGE_LABELS[key]}
+      {STAGES.map((key, index) => <button type="button" key={key} id={"triclass-tab-" + key} role="tab"
+        aria-label={STAGE_LABELS[key]} aria-selected={stage === key} tabIndex={stage === key ? 0 : -1} aria-controls="triclass-stage"
+        onClick={() => open(key)} onKeyDown={event => onTabKey(event, key)}>
+        <span className="triclass-step" aria-hidden="true">0{index + 1}</span>
+        <span><strong>{STAGE_LABELS[key].slice(2)}</strong><small>{STAGE_DESCRIPTIONS[key]}</small></span>
       </button>)}
     </div>
     {error && <p role="alert" className="error">{error}</p>}
-    {result?.persisted ? <p className="notice">当前生效模型 v{result.version} · {algorithmName(result.algorithm)} · 训练 {result.train_size} / 测试 {result.test_size} · {trainingTime(result.trained_at)} · 已持久化</p>
-      : result && <p className="notice">当前为默认预览试算，点击「训练并保存模型版本」即可固化入库供全系统复用。</p>}
-    {result?.params_stale && <p role="status" className="notice">评价参数已变更，当前模型已过期，建议重新训练。</p>}
     {busy && !result && <p role="status">正在加载模型与验证数据…</p>}
-    <div role="tabpanel" id="triclass-stage" aria-labelledby={"triclass-tab-" + stage} style={{ marginTop: 16 }}>
+    <div role="tabpanel" id="triclass-stage" aria-labelledby={"triclass-tab-" + stage}>
       {stage === "train" && <TriclassTrainView result={result} history={history} busy={busy}
         onTrain={(algorithm, ratio, seed) => void perform(async () => {
           await train(algorithm, ratio, seed, true);

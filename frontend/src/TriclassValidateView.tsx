@@ -1,4 +1,4 @@
-import { LABELS, temporalStatus, trainingTime, type TrainResult } from "./triclassTypes";
+import { badgeTone, LABELS, temporalStatus, trainingTime, type TrainResult } from "./triclassTypes";
 import { ReliabilityDiagram } from "./TriclassReliabilityDiagram";
 
 function downloadResearchValidationMarkdown(result: TrainResult) {
@@ -62,20 +62,28 @@ function downloadResearchValidationMarkdown(result: TrainResult) {
   URL.revokeObjectURL(url);
 }
 
+function MetricBar({ value, percent = false }: { value: number; percent?: boolean }) {
+  return <span className="triclass-metric">
+    <span>{percent ? Math.round(value * 100) + "%" : value}</span>
+    <span aria-hidden="true"><i style={{ width: value * 100 + "%" }} /></span>
+  </span>;
+}
+
 export function TriclassValidateView({ result, onAnalyze }: { result: TrainResult; onAnalyze: () => void }) {
+  const temporal = result.temporal_validation;
   return <>
-    <h4>当前评估模型 {result.version ? "v" + result.version : "预览试算"}</h4>
-    <div className="cockpit-kpi-strip">
+    <h4 className="triclass-stage-heading">当前评估模型 {result.version ? "v" + result.version : "预览试算"}</h4>
+    <div className="cockpit-kpi-strip triclass-kpis">
       <div className="cockpit-kpi-tile">
         <span className="cockpit-kpi-label">总样本 / 训练 / 测试</span>
         <strong className="cockpit-kpi-val">{result.sample_size} / {result.train_size} / {result.test_size}</strong>
       </div>
-      <div className="cockpit-kpi-tile">
+      <div className="cockpit-kpi-tile is-pine">
         <span className="cockpit-kpi-label">测试集三分类准确率</span>
         <strong className="cockpit-kpi-val">{(result.metrics.accuracy * 100).toFixed(1)}%</strong>
       </div>
       {result.metrics.per_class.map((m) => (
-        <div key={m.label} className="cockpit-kpi-tile">
+        <div key={m.label} className={"cockpit-kpi-tile " + ["is-amber", "is-slate", "is-pine"][LABELS.indexOf(m.label)]}>
           <span className="cockpit-kpi-label">{m.label} F1</span>
           <strong className="cockpit-kpi-val">{(m.f1 * 100).toFixed(1)}%</strong>
           <span className="cockpit-kpi-sub">P {(m.precision * 100).toFixed(0)}% · R {(m.recall * 100).toFixed(0)}%</span>
@@ -83,26 +91,29 @@ export function TriclassValidateView({ result, onAnalyze }: { result: TrainResul
       ))}
     </div>
 
-    <div className="sr-two-col" style={{ marginBottom: 16 }}>
+    <div className="sr-two-col">
       <div className="sr-card">
         <h4>3×3 混淆矩阵（测试集）</h4>
         <div className="table-wrap">
           <table className="cm-matrix">
             <thead>
               <tr>
-                <th>真实 \ 预测</th>
+                <th>真实类别 ↓<br />模型预测 →</th>
                 {LABELS.map((l) => <th key={l}>{l}</th>)}
               </tr>
             </thead>
             <tbody>
               {result.metrics.confusion_matrix.map((row, ri) => (
                 <tr key={LABELS[ri]}>
-                  <td><strong>{LABELS[ri]}</strong></td>
+                  <th scope="row">{LABELS[ri]}</th>
                   {row.map((val, ci) => (
                     <td
                       key={ci}
                       title={LABELS[ri] + " → " + LABELS[ci] + "：" + val + " 人"}
-                      className={`cm-cell${ri === ci ? " cm-diag" : val ? " cm-off" : ""}`}
+                      className="cm-cell triclass-heat"
+                      style={{ backgroundColor: val
+                        ? `rgba(${ri === ci ? "14, 92, 70" : "180, 83, 9"}, ${.08 + .32 * val / row.reduce((sum, count) => sum + count, 0)})`
+                        : "#f6f8fb" }}
                     >
                       <strong>{val}</strong>
                     </td>
@@ -116,15 +127,17 @@ export function TriclassValidateView({ result, onAnalyze }: { result: TrainResul
 
       <div className="sr-card">
         <h4>各类别验证指标</h4>
+        <p className="hint">Precision 看判得准不准，Recall 看漏掉多少，F1 综合两项表现。</p>
         <div className="table-wrap"><table>
-          <thead><tr><th>类别</th><th>Support</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+          <thead><tr><th>类别</th><th>样本</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
           <tbody>{result.metrics.per_class.map(m => <tr key={m.label}>
-            <th>{m.label}</th><td>{m.support}</td><td>{m.precision}</td><td>{m.recall}</td><td>{m.f1}</td>
+            <th scope="row"><span className={badgeTone(m.label)}>{m.label}</span></th><td>{m.support}</td>
+            {[m.precision, m.recall, m.f1].map((value, index) => <td key={index}><MetricBar value={value} /></td>)}
           </tr>)}</tbody>
         </table></div>
       </div>
     </div>
-    <div className="sr-card" style={{ marginBottom: 14 }}>
+    <div className="sr-card">
       <div className="sr-card-head">
         <h4>科研验证与校准报告（TRIPOD+AI 透明评估）</h4>
         <button
@@ -138,21 +151,31 @@ export function TriclassValidateView({ result, onAnalyze }: { result: TrainResul
       {result.governance_notice && <p className="hint" style={{ marginTop: 4 }}>{result.governance_notice}</p>}
       <div className="sr-two-col" style={{ marginTop: 10 }}>
         <div>
-          <strong>概率校准与跨届时间外验证</strong>
-          <ul style={{ margin: "6px 0 0 18px", padding: 0, lineHeight: 1.7 }}>
-            <li>
-              测试集多分类 Brier Score：<strong>{result.calibration?.brier_score ?? "—"}</strong>（越低越准） · ECE 期望校准误差：<strong>{result.calibration?.ece ?? "—"}</strong>
-            </li>
-            {result.temporal_validation?.available ? (
-              <li>
-                跨届时间外验证（训练集 {result.temporal_validation.train_grades?.join("/")} 级 {result.temporal_validation.train_size} 人 → 验证集 {result.temporal_validation.test_grade} 级 {result.temporal_validation.test_size} 人）：准确率{" "}
-                <strong>{Math.round((result.temporal_validation.metrics?.accuracy ?? 0) * 100)}%</strong> · Brier{" "}
-                <strong>{result.temporal_validation.calibration?.brier_score ?? "—"}</strong> · ECE <strong>{result.temporal_validation.calibration?.ece ?? "—"}</strong>
-              </li>
-            ) : (
-              <li>跨届时间外验证：{temporalStatus(result)}</li>
-            )}
-          </ul>
+          <div className="triclass-validation-summaries">
+            <section className="triclass-summary">
+              <h5>概率校准指标</h5>
+              <div className="triclass-labels">
+                <span>Brier <strong>{result.calibration?.brier_score ?? "—"}</strong></span>
+                <span>ECE <strong>{result.calibration?.ece ?? "—"}</strong></span>
+              </div>
+              <p className="hint">预测概率与实际结果越吻合，两项指标就越接近 0。</p>
+            </section>
+            <section className="triclass-summary">
+              <h5>跨届时间外验证</h5>
+              {temporal?.available ? <>
+                <div className="triclass-labels">
+                  <span className="triclass-chip">{temporal.train_grades?.join("/")} 级 · {temporal.train_size} 人</span>
+                  <span aria-hidden="true">→</span>
+                  <span className="triclass-chip">{temporal.test_grade} 级 · {temporal.test_size} 人</span>
+                </div>
+                <div className="triclass-labels">
+                  <span className="triclass-chip">准确率 <b>{temporal.metrics ? Math.round(temporal.metrics.accuracy * 100) + "%" : "—"}</b></span>
+                  <span className="triclass-chip">Brier <b>{temporal.calibration?.brier_score ?? "—"}</b></span>
+                  <span className="triclass-chip">ECE <b>{temporal.calibration?.ece ?? "—"}</b></span>
+                </div>
+              </> : <p className="hint">{temporalStatus(result)}</p>}
+            </section>
+          </div>
           <ReliabilityDiagram bins={result.calibration?.bins ?? []} />
           {!!result.calibration?.bins.length && <div className="table-wrap"><table>
             <thead><tr><th>区间</th><th>样本</th><th>平均置信度</th><th>实测准确率</th><th>偏差</th></tr></thead>
@@ -180,7 +203,7 @@ export function TriclassValidateView({ result, onAnalyze }: { result: TrainResul
                   <tr key={g.group_id ?? g.group_name}>
                     <td>{g.group_name}</td>
                     <td>{g.support}</td>
-                    <td>{g.accuracy == null ? "—" : Math.round(g.accuracy * 100) + "%"}</td>
+                    <td>{g.accuracy == null ? "—" : <MetricBar value={g.accuracy} percent />}</td>
                     <td>{g.brier_score ?? "—"}</td><td>{g.ece ?? "—"}</td>
                   </tr>
                 ))}
@@ -191,6 +214,6 @@ export function TriclassValidateView({ result, onAnalyze }: { result: TrainResul
       </div>
     </div>
 
-    <button type="button" onClick={onAnalyze}>进入阶段 3 · 使用分析</button>
+    <div className="triclass-actions"><button type="button" onClick={onAnalyze}>进入阶段 3 · 使用分析</button></div>
   </>;
 }

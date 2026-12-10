@@ -3945,26 +3945,425 @@ label { margin-bottom: 16px; }
 .group-radar figcaption { color: #576b8a; text-align: center; }
 [aria-label="课题组排行"] progress { display: block; width: 5rem; accent-color: #068176; }
 
-.triclass-workbench .sr-two-col > * { min-width: 0; }
+.workspace section.card.triclass-workbench {
+  --tc-ink: #172c50;
+  --tc-pine: #0e5c46;
+  --tc-teal: #0f766e;
+  --tc-slate: #5b6b82;
+  --tc-amber: #b45309;
+  --tc-paper: #fff;
+  --tc-well: #f6f8fb;
+  --tc-line: rgba(23, 44, 80, .10);
+  color: var(--tc-ink);
+  background: var(--tc-well);
+  border-color: var(--tc-line);
+  font-variant-numeric: tabular-nums;
+}
+.triclass-workbench h3, .triclass-workbench h4, .triclass-workbench h5 { color: var(--tc-ink); }
+.triclass-workbench h4 { margin: 0 0 12px; font-size: 1.05rem; }
+.triclass-workbench h5 { margin: 0 0 8px; font-size: .92rem; }
+.triclass-workbench .hint, .triclass-workbench .sr-muted-note { color: var(--tc-slate); }
+.triclass-workbench .sr-two-col > *, .triclass-workbench .sr-card { min-width: 0; }
+.triclass-workbench .sr-card {
+  background: var(--tc-paper);
+  border: 1px solid var(--tc-line);
+  border-radius: 12px;
+}
+.triclass-workbench .sr-card-head { align-items: center; }
+.triclass-workbench .sr-card-head h4 { margin: 0; }
+.triclass-workbench [role="tabpanel"] { display: grid; gap: 16px; margin-top: 16px; }
+.triclass-workbench [role="tabpanel"] > * { min-width: 0; }
+.triclass-workbench :is(button, a, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--tc-teal);
+  outline-offset: 3px;
+}
+.triclass-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.triclass-header h3 { margin: 0; font-size: clamp(1.3rem, 2.2vw, 1.85rem); line-height: 1.25; }
+.triclass-header p { margin: 6px 0 0; color: var(--tc-slate); font-size: .88rem; }
+.triclass-status {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 8px 14px;
+  background: var(--tc-paper);
+  border: 1px solid var(--tc-line);
+  border-radius: 12px;
+  font-size: .79rem;
+}
+.triclass-status span { color: var(--tc-slate); }
+.triclass-status.is-active { padding-inline-start: 30px; background: #edf7f2; color: var(--tc-pine); }
+.triclass-status.is-active::before {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: 13px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tc-teal);
+  animation: triclass-status-pulse 2.8s ease-out infinite;
+}
+@keyframes triclass-status-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(15, 118, 110, .2); }
+  55% { box-shadow: 0 0 0 5px rgba(15, 118, 110, 0); }
+}
+.triclass-stale {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  color: #85400d;
+  background: #fff6e9;
+  border-inline-start: 3px solid var(--tc-amber);
+  border-radius: 5px;
+}
 .triclass-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding-block: 4px 12px;
+  gap: 12px;
 }
-.triclass-tabs [role="tab"] { min-height: 44px; padding-inline: 8px; }
+.triclass-tabs [role="tab"] {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 65px;
+  padding: 9px 12px;
+  color: var(--tc-ink);
+  background: #edf1f6;
+  border: 1px solid var(--tc-line);
+  border-radius: 9px;
+  box-shadow: none;
+  text-align: start;
+}
+.triclass-tabs [role="tab"][aria-selected="true"] {
+  background: var(--tc-paper);
+  box-shadow: inset 0 -3px var(--tc-pine), 0 2px 4px rgba(23, 44, 80, .05);
+}
+.triclass-tabs [role="tab"]:hover { background: #fff; }
+.triclass-step {
+  flex: none;
+  min-width: 32px;
+  padding: 4px;
+  border-radius: 5px;
+  color: var(--tc-slate);
+  background: #e2e9f1;
+  text-align: center;
+  font-size: .9rem;
+}
+.triclass-tabs [aria-selected="true"] .triclass-step { color: #fff; background: var(--tc-pine); }
+.triclass-tabs small, .triclass-algorithms small, .triclass-features small {
+  display: block;
+  color: var(--tc-slate);
+  font-size: .76rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.triclass-workbench .triclass-train-grid { grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); }
 .triclass-train-config {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   align-items: start;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
-.triclass-train-config legend { margin-bottom: 12px; font-weight: 700; }
-.triclass-algorithms { display: flex; flex-wrap: wrap; gap: 8px; }
-.triclass-algorithms label { cursor: pointer; }
-.triclass-algorithms label:has(:checked) { box-shadow: inset 0 0 0 1px #0f766e; }
-.triclass-workbench .table-wrap { max-width: 100%; }
-.triclass-tree-inputs { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-left: 18px; }
+.triclass-train-config legend { margin-bottom: 12px; font-size: 1.05rem; font-weight: 700; }
+.triclass-train-config > button { justify-self: start; }
+.triclass-algorithms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.triclass-algorithms label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  margin: 0;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--tc-line);
+  cursor: pointer;
+  background: var(--tc-well);
+  font-size: .84rem;
+}
+.triclass-algorithms label:has(:checked) { background: #edf7f2; border-color: var(--tc-teal); }
+.triclass-workbench input:is([type="radio"], [type="checkbox"], [type="range"]) { accent-color: var(--tc-teal); }
+.triclass-workbench .triclass-algorithms input { width: 16px; height: 16px; margin: 0 0 2px; }
+.triclass-workbench input[type="range"] { padding: 0; min-height: 20px; width: 100%; }
+.triclass-split-track, .triclass-stack {
+  display: flex;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e9eef4;
+}
+.triclass-split-track { height: 9px; }
+.triclass-split-track span:first-child { background: var(--tc-pine); transition: width 160ms ease-out; }
+.triclass-split-track span:last-child { flex: 1; background: var(--tc-slate); }
+.triclass-split-labels { display: flex; justify-content: space-between; gap: 8px; color: var(--tc-slate); font-size: .82rem; }
+.triclass-split-labels span:first-child { color: var(--tc-pine); font-weight: 700; }
+.triclass-seed { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; }
+.triclass-seed input { width: 7rem; }
+.triclass-seed small { color: var(--tc-slate); padding-bottom: 7px; }
+.triclass-features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.triclass-features li {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 8px;
+  background: var(--tc-well);
+  border: 1px solid var(--tc-line);
+  border-radius: 7px;
+  font-size: .84rem;
+}
+.triclass-features li > span { color: var(--tc-pine); background: #e4f1eb; padding: 2px 5px; border-radius: 4px; font-weight: 700; }
+.triclass-labels, .triclass-chart-legend, .triclass-pagination, .triclass-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.triclass-chip {
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid var(--tc-line);
+  border-radius: 999px;
+  background: var(--tc-well);
+  color: var(--tc-ink);
+  font-size: .77rem;
+  font-weight: 500;
+}
+.triclass-actions { justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--tc-line); }
+.triclass-calibration-overview { display: flex; align-items: end; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.triclass-accuracy { display: grid; color: var(--tc-pine); }
+.triclass-accuracy span { font-size: .82rem; color: var(--tc-slate); }
+.triclass-accuracy strong { font-size: 2.15rem; line-height: 1.1; }
+.triclass-loss, .triclass-reliability { margin: 8px 0 12px; }
+.triclass-loss figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.triclass-loss svg, .triclass-reliability svg { display: block; width: 100%; margin-inline: auto; }
+.triclass-loss svg { max-width: 430px; }
+.triclass-reliability svg { max-width: 410px; }
+.triclass-workbench svg text { fill: var(--tc-slate); font-size: 11px; }
+.triclass-gridline { stroke: #dfe6ef; }
+.triclass-axis { fill: none; stroke: #8b9ab0; }
+.triclass-chart-line { stroke: var(--tc-teal); stroke-width: 2.25; fill: none; stroke-linejoin: round; }
+.triclass-chart-dot { fill: var(--tc-teal); stroke: white; stroke-width: 1.5; }
+.triclass-chart-legend { justify-content: center; color: var(--tc-slate); font-size: .75rem; }
+.triclass-chart-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  margin-inline-end: 5px;
+  vertical-align: middle;
+  border-top: 2px solid var(--tc-teal);
+}
+.triclass-chart-legend .is-ideal::before { border-top: 2px dashed var(--tc-slate); }
+.triclass-chart-legend .is-band::before { border-top: 7px solid #cfe6da; }
+.workspace .triclass-workbench .table-wrap { max-width: 100%; border-color: var(--tc-line); }
+.workspace .triclass-workbench table th { background: var(--tc-well); color: var(--tc-ink); }
+.workspace .triclass-workbench table :is(th, td) { padding: 8px 10px; border-color: var(--tc-line); }
+.workspace .triclass-weights :is(th, td):not(:first-child) { text-align: right; }
+.workspace .triclass-weights td.is-positive { background: #edf7f2; color: var(--tc-pine); }
+.workspace .triclass-weights td.is-negative { background: #fff5e9; color: #85400d; }
+.workspace .triclass-versions .is-current > * { background: #edf7f2; }
+.workspace .triclass-versions .is-current th { box-shadow: inset 3px 0 var(--tc-pine); }
+.triclass-versions td:last-child { white-space: nowrap; }
+.triclass-workbench .cw-imp-row { grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr) auto; }
+.triclass-workbench .cw-imp-row > :last-child { min-width: 3ch; text-align: right; }
+.triclass-workbench .cw-imp-track { background: #e9eef4; border-radius: 999px; }
+.triclass-workbench .cw-imp-fill { background: var(--tc-teal); border-radius: inherit; transition: width 160ms ease-out; }
+.triclass-workbench .is-pine { --tc-series: var(--tc-teal); }
+.triclass-workbench .is-amber { --tc-series: var(--tc-amber); }
+.triclass-workbench .is-slate { --tc-series: var(--tc-slate); }
+.triclass-workbench .sr-badge--ok { background: #e5f3eb; color: var(--tc-pine); }
+.triclass-workbench .sr-badge--warn { background: #fff1dc; color: #85400d; }
+.triclass-workbench .sr-badge--muted { background: #edf1f6; color: #495b74; }
+.triclass-workbench .triclass-stage-heading { margin: 0; }
+.triclass-workbench .triclass-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.triclass-workbench .triclass-analysis-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.triclass-kpis .cockpit-kpi-tile {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  min-height: 100px;
+  padding: 10px 12px;
+  background: var(--tc-paper);
+  border: 1px solid var(--tc-line);
+  border-top: 2px solid var(--tc-series, var(--tc-ink));
+  border-radius: 8px;
+}
+.triclass-kpis .cockpit-kpi-tile strong { color: var(--tc-ink); font-size: clamp(1.06rem, 1.8vw, 1.48rem); }
+.triclass-kpis .cockpit-kpi-sub, .triclass-analysis-kpis .cockpit-kpi-tile > span { color: var(--tc-slate); font-size: .76rem; }
+.workspace .triclass-workbench .cm-matrix .triclass-heat { text-align: center; color: var(--tc-ink); font-size: 1.12rem; }
+.workspace .triclass-workbench .cm-matrix thead th { text-align: center; white-space: normal; }
+.triclass-metric { display: grid; gap: 4px; min-width: 3ch; text-align: right; }
+.triclass-metric > span[aria-hidden] { display: block; height: 3px; background: #e9eef4; border-radius: 8px; }
+.triclass-metric i { display: block; height: 100%; border-radius: inherit; background: var(--tc-teal); }
+.triclass-validation-summaries {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  gap: 8px;
+}
+.triclass-summary { border: 1px solid var(--tc-line); border-radius: 8px; background: var(--tc-well); padding: 10px; }
+.triclass-summary .triclass-labels + .triclass-labels { margin-top: 7px; }
+.triclass-summary > .triclass-labels > span > strong { display: block; font-size: 1.28rem; color: var(--tc-pine); }
+.triclass-summary p:last-child { margin-bottom: 0; }
+.triclass-workbench .triclass-filters {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1fr) minmax(0, 1.25fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--tc-line);
+  border-radius: 9px;
+  background: #edf1f6;
+}
+.triclass-filters select, .triclass-filters input:not([type="checkbox"]) { width: 100%; min-width: 0; height: 44px; }
+.triclass-dispute-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--tc-line);
+  border-radius: 999px;
+  background: var(--tc-paper);
+  font-size: .82rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.triclass-dispute-toggle:has(:checked) { background: #fff6e9; border-color: #e3b78d; }
+.triclass-dispute-toggle input {
+  appearance: none;
+  margin: 0;
+  width: 26px;
+  height: 15px;
+  flex: none;
+  border: 1px solid var(--tc-slate);
+  border-radius: 999px;
+  background: #e5ebf2;
+  cursor: pointer;
+}
+.triclass-dispute-toggle input::before {
+  content: "";
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin: 2px;
+  border-radius: 50%;
+  background: var(--tc-slate);
+}
+.triclass-dispute-toggle input:checked { background: var(--tc-amber); border-color: var(--tc-amber); }
+.triclass-dispute-toggle input:checked::before { margin-inline-start: auto; background: white; }
+.triclass-legend-dot { color: var(--tc-slate); font-size: .8rem; white-space: nowrap; }
+.triclass-legend-dot::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px; border-radius: 50%; background: var(--tc-series); }
+.triclass-distribution { display: grid; gap: 8px; }
+.triclass-distribution-row { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr) auto; align-items: center; gap: 10px; font-size: .84rem; }
+.triclass-stack { height: 10px; }
+.triclass-stack > span { flex-basis: 0; background: var(--tc-series); }
+.triclass-distribution-counts { display: grid; grid-template-columns: repeat(3, 3ch); gap: 5px; text-align: right; color: var(--tc-slate); }
+.triclass-workbench .triclass-explanation { border-inline-start: 3px solid var(--tc-pine); scroll-margin: 16px; }
+.triclass-explanation-grid { padding-top: 10px; border-top: 1px solid var(--tc-line); }
+.triclass-probability { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 10px; margin-top: 8px; font-size: .84rem; }
+.triclass-probability strong { text-align: right; font-size: 1.06rem; color: var(--tc-series); }
+.triclass-probability meter { width: 100%; height: 13px; appearance: none; }
+.triclass-probability meter::-webkit-meter-bar { height: 9px; background: #e9eef4; border: 0; border-radius: 999px; }
+.triclass-probability meter::-webkit-meter-optimum-value { background: var(--tc-series); border-radius: 999px; }
+.triclass-probability meter::-moz-meter-bar { background: var(--tc-series); border-radius: 999px; }
+.triclass-attributions { position: relative; }
+.triclass-attribution-axis { display: flex; justify-content: space-between; color: var(--tc-slate); font-size: .74rem; }
+.triclass-workbench .triclass-attributions .cw-imp-row, .triclass-attribution-axis { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 6.5rem; gap: 8px; }
+.triclass-attribution-axis span:nth-child(2) { text-align: center; }
+.triclass-attribution-axis span:last-child { text-align: right; }
+.triclass-attributions .cw-imp-track { position: relative; overflow: visible; }
+.triclass-attributions .cw-imp-track::after { content: ""; position: absolute; left: 50%; inset-block: -4px; border-left: 1px dashed var(--tc-slate); }
+.triclass-attributions .cw-imp-fill { position: absolute; background: var(--tc-series); }
+.triclass-attributions .is-pine { left: 50%; }
+.triclass-attributions .is-amber { right: 50%; }
+.triclass-tree-path { counter-reset: triclass-path; list-style: none; margin: 8px 0; padding: 0; }
+.triclass-tree-path li { position: relative; counter-increment: triclass-path; padding: 5px 0 8px 30px; border-bottom: 1px solid var(--tc-line); }
+.triclass-tree-path li::before { content: counter(triclass-path); position: absolute; left: 0; top: 4px; width: 21px; border-radius: 50%; text-align: center; color: var(--tc-pine); background: #e5f3eb; font-weight: 700; }
+.triclass-tree-inputs { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.triclass-tree-inputs li { border: 1px solid var(--tc-line); border-radius: 999px; padding: 3px 6px; font-size: .78rem; }
+.triclass-prompt summary { cursor: pointer; color: var(--tc-slate); font-size: .86rem; }
+.triclass-pagination { justify-content: flex-end; font-size: .81rem; color: var(--tc-slate); }
+.workspace .triclass-workbench .triclass-comparison { max-height: 590px; overflow: auto; border-radius: 9px; background: var(--tc-paper); }
+.triclass-comparison table { min-width: 810px; }
+.triclass-comparison thead th { position: sticky; top: 0; z-index: 1; box-shadow: 0 1px var(--tc-line); }
+.workspace .triclass-comparison tbody tr.is-disagreement td { background: #fff9ef; }
+.workspace .triclass-comparison tbody tr.is-disagreement:hover td { background: #fff3df; }
+.triclass-comparison .is-disagreement td:first-child { box-shadow: inset 3px 0 var(--tc-amber); }
+.triclass-comparison .triclass-stack { max-width: 145px; height: 4px; margin-top: 5px; }
+.triclass-comparison .triclass-stack + .sr-muted-note { white-space: nowrap; }
+.triclass-comparison .triclass-student-link { color: var(--tc-pine); font-weight: 700; padding-inline: 0; text-align: left; }
+.triclass-student-link:hover { text-decoration: underline; }
+.triclass-row-actions { display: flex; align-items: center; gap: 6px; }
+.triclass-workbench :is(.triclass-row-actions, .triclass-pagination, .triclass-versions) button { font-size: .76rem; white-space: nowrap; padding: 5px 8px; min-height: 32px; }
+
+.workspace .triclass-workbench .triclass-labels select,
+.workspace .triclass-workbench .triclass-pagination select {
+  width: auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: .8rem;
+}
+.triclass-workbench .triclass-comparison-head { margin-bottom: 0; }
+.triclass-comparison-head .triclass-pagination { margin-inline-start: auto; }
+.workspace .triclass-workbench button.triclass-student-link {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  min-height: 30px;
+  padding: 3px 0;
+}
+.triclass-student-link::after { content: " ↗" / ""; color: var(--tc-slate); }
+.triclass-distribution-counts { grid-template-columns: repeat(3, 4.5ch); }
+.triclass-distribution-counts span { color: var(--tc-series); white-space: nowrap; }
+.triclass-workbench .triclass-importance-title { margin-top: 12px; }
+.triclass-workbench .triclass-quick-calibration { display: flex; flex-direction: column; }
+.triclass-quick-calibration .triclass-actions { margin-top: auto; }
+
+@media (max-width: 1070px) {
+  .triclass-algorithms { grid-template-columns: 1fr; }
+  .triclass-algorithms label { grid-template-columns: auto 1fr; align-items: center; }
+  .triclass-algorithms small { grid-column: 2; }
+  .triclass-validation-summaries { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .triclass-workbench .triclass-train-grid { grid-template-columns: 1fr; }
+  .triclass-workbench .triclass-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .triclass-workbench .triclass-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .triclass-tabs { gap: 5px; }
+  .triclass-tabs [role="tab"] { display: grid; justify-items: start; gap: 4px; padding: 6px; font-size: .79rem; }
+  .triclass-tabs small { display: none; }
+  .triclass-workbench .triclass-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .triclass-workbench .triclass-filters { grid-template-columns: 1fr; }
+  .triclass-dispute-toggle { justify-self: start; }
+  .triclass-features { grid-template-columns: 1fr; }
+  .triclass-distribution-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .triclass-distribution-row .triclass-stack { grid-column: 1 / -1; grid-row: 2; }
+  .triclass-workbench .triclass-attributions .cw-imp-row, .triclass-attribution-axis { grid-template-columns: 5rem minmax(0, 1fr) 5rem; font-size: .73rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .triclass-status.is-active::before { animation: none; }
+  .triclass-split-track span, .triclass-workbench .cw-imp-fill { transition: none; }
+}
