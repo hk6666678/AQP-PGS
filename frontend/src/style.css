@@ -3890,3 +3890,57 @@ label { margin-bottom: 16px; }
   border-color: #d97706;
   color: #78350f;
 }
+
+.evaluation-panel { grid-template-columns: minmax(0, 1fr); }
+.evaluation-views, .portrait-summary-strip, .portrait-guide ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.evaluation-views button[aria-pressed="false"] {
+  background: #fff;
+  border-color: #9dbcb6;
+  color: #18534c;
+}
+.evaluation-views button[aria-pressed="true"] {
+  background: #036b65;
+  border-color: #036b65;
+  color: #fff;
+}
+.evaluation-panel > *, .group-detail-grid > *, .portrait-module { min-width: 0; }
+.evaluation-panel .evaluation-toolbar-row > * { max-width: 100%; min-width: 0; }
+.evaluation-panel .evaluation-toolbar-row select { max-width: 100%; }
+#student-portrait-card, #institute-profile-section { scroll-margin-top: 20px; }
+.evaluation-overview-link { justify-self: start; }
+.portrait-guide { padding-top: 10px; }
+.portrait-guide ul { list-style: none; padding: 0; }
+.portrait-guide li { border-left: 2px solid #68a49e; padding-left: 8px; }
+.portrait-summary-strip { padding: 12px; background: #eff7f5; border-radius: 8px; }
+.portrait-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+}
+.portrait-module {
+  padding: 14px;
+  border: 1px solid var(--hairline, #dfe6ee);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.portrait-module h5, .group-detail-grid h5 { margin: 0 0 8px; font-size: 1rem; }
+.portrait-module dl { display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.portrait-module dt { color: #576b8a; font-size: .85em; }
+.portrait-module dd { margin: 0; font-weight: 650; }
+.portrait-status-warning { color: #923709; }
+.portrait-status-restricted { background: #edf0f5; color: #41526a; }
+.portrait-stack { display: flex; height: 8px; border-radius: 6px; overflow: hidden; background: #edf0f5; }
+.portrait-stack-0 { background: #cb7841; }
+.portrait-stack-1 { background: #638ab5; }
+.portrait-stack-2 { background: #068176; }
+.portrait-stack-3 { background: #b3bfcc; }
+.group-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; }
+.group-radar { margin: 0; max-width: 420px; }
+.group-radar svg { display: block; width: 100%; }
+.group-radar figcaption { color: #576b8a; text-align: center; }
+[aria-label="课题组排行"] progress { display: block; width: 5rem; accent-color: #068176; }

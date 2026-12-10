@@ -13,15 +13,20 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from aqp.authorization import allowed, has_category_grant, stage_read_allowed
+from aqp.authorization import (
+    allowed,
+    has_category_grant,
+    school_operation_allowed,
+    stage_read_allowed,
+)
 from aqp.candidate_warning import _course_mean_score
 from aqp.eval_params import thresholds
 from aqp.exports import table_excel_report
 from aqp.knowledge_base import retrieve_rag_context
 from aqp.model_connection import invoke_model
-from aqp.stage_scoring import stage_portrait
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
+GOVERNANCE_NOTICE = "本模型输出及校准/分组指标仅用于教育教学研究与辅助预警，不直接作为正式评价或学位决定依据（参考 TRIPOD+AI 透明报告规范）。"
 CLASS_LABELS = ["预警学生", "一般学生", "拔尖学生"]
 FEATURE_KEYS = ["mentor_score", "course_mean", "progress_score", "research_score", "thesis_score"]
 FEATURE_NAMES = {
@@ -39,6 +44,7 @@ class TrainRequest(BaseModel):
     algorithm: str = Field(default="softmax_logistic", pattern="^(softmax_logistic|mlp|decision_tree)$")
     train_ratio: float = Field(default=0.7, ge=0.5, le=0.85)
     seed: int = Field(default=42, ge=1, le=9999)
+    persist: bool = True
 
 
 class LlmClassifyRequest(BaseModel):
@@ -47,21 +53,23 @@ class LlmClassifyRequest(BaseModel):
     custom_prompt: str = Field(default="", max_length=1200)
 
 
-def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False, student_id: int | None = None) -> list[dict[str, Any]]:
+def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = False,
+                    student_id: int | None = None, cycle: str | None = None) -> list[dict[str, Any]]:
+    from aqp.portrait_aggregator import (
+        _group_directory,
+        _groups_for_student,
+        load_effective_stage_portrait,
+    )
+
     top_thr, warn_thr = thresholds(db)
-    student_filter = " AND id=?" if student_id is not None else ""
-    params = (student_id,) if student_id is not None else ()
-    students = db.execute(
-        "SELECT id, active, student_number, name, college, major, level, entry_year FROM students WHERE active=1"
-        + student_filter + " ORDER BY id", params
-    ).fetchall()
-    relations: dict[int, list[sqlite3.Row]] = {}
-    group_filter = " WHERE r.student_id=?" if student_id is not None else ""
-    for relation in db.execute(
-        """SELECT r.student_id,r.group_id,r.start_date,r.end_date,g.name FROM mentor_group_relations r
-           JOIN research_groups g ON g.id=r.group_id""" + group_filter, params
-    ):
-        relations.setdefault(relation["student_id"], []).append(relation)
+    if student_id is None:
+        students = db.execute("SELECT * FROM students WHERE active=1 ORDER BY id").fetchall()
+    else:
+        student = memo(db, ("student_row_any", student_id), lambda: db.execute(
+            "SELECT * FROM students WHERE id=?", (student_id,),
+        ).fetchone())
+        students = [student] if student and student["active"] else []
+    group_directory = _group_directory(db)
     rows: list[dict[str, Any]] = []
     for s in students:
         sid = int(s["id"])
@@ -70,15 +78,13 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
         if exporting and not allowed(db, actor_id, "talent_evaluation", "export", s["college"], s["major"]):
             continue
         try:
-            p = stage_portrait(db, actor_id, sid)
+            p = load_effective_stage_portrait(db, actor_id, sid, cycle)
         except PermissionError:
             continue
         if not p:
             continue
-        groups = {
-            r["group_id"]: r["name"] for r in relations.get(sid, [])
-            if r["start_date"] <= p["cutoff"] and (r["end_date"] is None or r["end_date"] >= p["cutoff"])
-        }
+        groups = {row["group_id"]: group_directory[row["group_id"]]["name"]
+                  for row in _groups_for_student(db, actor_id, sid, p["cutoff"])}
         group_name = next(iter(groups.values())) if len(groups) == 1 else "未归属课题组"
         if len(groups) > 1:
             group_name = "多个课题组"
@@ -86,19 +92,28 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
         mentor_sc = float(items_by_name["导师组实力"]) if items_by_name.get("导师组实力") is not None else 75.0
         prog_sc = float(items_by_name["课程成绩与培养进展"]) if items_by_name.get("课程成绩与培养进展") is not None else 75.0
         res_sc = float(items_by_name["科研成果"]) if items_by_name.get("科研成果") is not None else 70.0
-        thesis_sc = float(items_by_name["学位论文"]) if items_by_name.get("学位论文") is not None else prog_sc
+        can_read_blind = all(
+            allowed(db, actor_id, "blind_reviews", op, s["college"], s["major"])
+            for op in ("view", "analyze")
+        )
+        thesis_sc = float(items_by_name["学位论文"]) if can_read_blind and items_by_name.get("学位论文") is not None else prog_sc
         can_analyze_courses = all(
             allowed(db, actor_id, "courses", op, s["college"], s["major"])
             for op in ("view", "analyze")
         )
         c_mean = _course_mean_score(db, sid) if can_analyze_courses else None
         course_sc = float(c_mean) if c_mean is not None else prog_sc
+        can_read_nodes = all(
+            allowed(db, actor_id, category, op, s["college"], s["major"])
+            for category in ("topic", "midterm") for op in ("view", "analyze")
+        )
+        warning_triggered = can_read_nodes and p.get("warning_triggered")
         total = p.get("total")
         if total is None:
-            rule_cls = 0 if p.get("warning_triggered") else 1
+            rule_cls = 0 if warning_triggered else 1
         elif float(total) >= top_thr:
             rule_cls = 2
-        elif float(total) < warn_thr or p.get("warning_triggered"):
+        elif float(total) < warn_thr or warning_triggered:
             rule_cls = 0
         else:
             rule_cls = 1
@@ -111,6 +126,10 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
                 "level": s["level"],
                 "grade": str(s["entry_year"] or ""),
                 "group_name": group_name,
+                "group_id": next(iter(groups)) if len(groups) == 1 else None,
+                "group_ids": list(groups),
+                "rag_visible": can_read_blind and can_analyze_courses and not p["thesis_restricted"] and not p["research_restricted"],
+                "research_id": s["research_id"],
                 "stage": p.get("stage", ""),
                 "total": total,
                 "rule_class": rule_cls,
@@ -126,7 +145,7 @@ def _softmax(z: np.ndarray) -> np.ndarray:
     return e / e.sum(axis=1, keepdims=True)
 
 
-def _train_softmax(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+def _train_softmax(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[dict[str, Any], np.ndarray, dict[str, Any]]:
     rng = np.random.default_rng(seed)
     n, d = X.shape
     W = rng.normal(0, 0.2, (d, 3))
@@ -135,21 +154,30 @@ def _train_softmax(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[n
     mean = X.mean(axis=0)
     std = np.where(X.std(axis=0) > 1e-6, X.std(axis=0), 1.0)
     Xn = (X - mean) / std
-    for _ in range(400):
+    loss_history = []
+    sample_epochs = set(np.linspace(0, 399, 20, dtype=int))
+    for epoch in range(400):
         probs = _softmax(Xn @ W + b)
+        if epoch in sample_epochs:
+            loss_history.append({"epoch": epoch + 1, "loss": float(-np.log(np.clip(probs[np.arange(n), y], 1e-15, 1)).mean())})
         grad = (probs - Y_oh) / max(n, 1)
         W -= 0.15 * (Xn.T @ grad + 0.01 * W)
         b -= 0.15 * grad.sum(axis=0)
     imp = np.abs(W).mean(axis=1)
     imp = imp / (imp.sum() or 1.0)
 
-    def predict(X_in: np.ndarray) -> np.ndarray:
-        return _softmax(((X_in - mean) / std) @ W + b)
+    artifact = {"type": "softmax_logistic", "mean": mean.tolist(), "std": std.tolist(), "W": W.tolist(), "b": b.tolist()}
+    summary = {
+        "epochs": 400, "learning_rate": 0.15, "l2_reg": 0.01, "loss_history": loss_history,
+        "weights_matrix": [
+            {"feature": key, "label": FEATURE_NAMES[key], **dict(zip(CLASS_LABELS, row))}
+            for key, row in zip(FEATURE_KEYS, artifact["W"])
+        ],
+    }
+    return artifact, imp, summary
 
-    return predict, imp
 
-
-def _train_mlp3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+def _train_mlp3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[dict[str, Any], np.ndarray, dict[str, Any]]:
     rng = np.random.default_rng(seed)
     n, d = X.shape
     W1 = rng.normal(0, 0.35, (d, 10))
@@ -160,9 +188,13 @@ def _train_mlp3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.n
     mean = X.mean(axis=0)
     std = np.where(X.std(axis=0) > 1e-6, X.std(axis=0), 1.0)
     Xn = (X - mean) / std
-    for _ in range(450):
+    loss_history = []
+    sample_epochs = set(np.linspace(0, 449, 20, dtype=int))
+    for epoch in range(450):
         h = np.tanh(Xn @ W1 + b1)
         probs = _softmax(h @ W2 + b2)
+        if epoch in sample_epochs:
+            loss_history.append({"epoch": epoch + 1, "loss": float(-np.log(np.clip(probs[np.arange(n), y], 1e-15, 1)).mean())})
         g2 = (probs - Y_oh) / max(n, 1)
         g1 = (g2 @ W2.T) * (1.0 - h**2)
         W2 -= 0.12 * (h.T @ g2 + 0.005 * W2)
@@ -172,14 +204,12 @@ def _train_mlp3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.n
     imp = np.abs(W1).mean(axis=1)
     imp = imp / (imp.sum() or 1.0)
 
-    def predict(X_in: np.ndarray) -> np.ndarray:
-        h = np.tanh(((X_in - mean) / std) @ W1 + b1)
-        return _softmax(h @ W2 + b2)
-
-    return predict, imp
+    artifact = {"type": "mlp", "mean": mean.tolist(), "std": std.tolist(),
+                "W1": W1.tolist(), "b1": b1.tolist(), "W2": W2.tolist(), "b2": b2.tolist()}
+    return artifact, imp, {"architecture": "5 → 10 (tanh) → 3 (softmax)", "epochs": 450, "loss_history": loss_history}
 
 
-def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]:
+def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[dict[str, Any], np.ndarray, dict[str, Any]]:
     # Lightweight 2-level Gini tree for 3 classes
     def gini(labels: np.ndarray) -> float:
         if len(labels) == 0:
@@ -193,7 +223,7 @@ def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.
         counts = np.bincount(y_sub, minlength=3)
         probs = counts / max(len(y_sub), 1)
         if depth >= 2 or len(y_sub) < 5 or gini(y_sub) < 1e-6:
-            return {"leaf": True, "probs": probs}
+            return {"leaf": True, "probs": probs.tolist(), "samples": len(y_sub)}
         best_gain, best_f, best_t = 0.0, None, None
         pg = gini(y_sub)
         for f in range(X_sub.shape[1]):
@@ -206,11 +236,13 @@ def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.
                 if gain > best_gain:
                     best_gain, best_f, best_t = gain, f, float(t)
         if best_f is None or best_t is None:
-            return {"leaf": True, "probs": probs}
+            return {"leaf": True, "probs": probs.tolist(), "samples": len(y_sub)}
         imp_raw[best_f] += best_gain
         m = X_sub[:, best_f] < best_t
         return {
             "leaf": False,
+            "probs": probs.tolist(),
+            "samples": len(y_sub),
             "f": best_f,
             "t": best_t,
             "left": fit(X_sub[m], y_sub[m], depth + 1),
@@ -220,16 +252,66 @@ def _train_tree3(X: np.ndarray, y: np.ndarray, seed: int) -> tuple[Callable[[np.
     root = fit(X, y, 0)
     imp = imp_raw / (imp_raw.sum() or 1.0)
 
-    def predict(X_in: np.ndarray) -> np.ndarray:
-        out = np.zeros((len(X_in), 3), dtype=np.float64)
-        for i, row in enumerate(X_in):
-            node = root
-            while not node["leaf"]:
-                node = node["left"] if row[node["f"]] < node["t"] else node["right"]
-            out[i] = node["probs"]
-        return out
+    def rules(node, conditions):
+        if node["leaf"]:
+            result = int(np.argmax(node["probs"]))
+            return [f"{' 且 '.join(conditions) or '全部样本'} → {CLASS_LABELS[result]} (p={node['probs'][result]:.2f})"]
+        label = FEATURE_NAMES[FEATURE_KEYS[node["f"]]]
+        return [
+            *rules(node["left"], [*conditions, f"{label} < {node['t']:.2f}"]),
+            *rules(node["right"], [*conditions, f"{label} ≥ {node['t']:.2f}"]),
+        ]
 
-    return predict, imp
+    return {"type": "decision_tree", "max_depth": 2, "tree": root}, imp, {"max_depth": 2, "rules": rules(root, [])}
+
+
+def _tree_prediction(tree, row):
+    path = []
+    node = tree
+    while not node["leaf"]:
+        key = FEATURE_KEYS[node["f"]]
+        value = float(row[node["f"]])
+        threshold = node["t"]
+        left = value < threshold
+        op = "<" if left else ">="
+        path.append({"feature": key, "label": FEATURE_NAMES[key], "value": value, "threshold": threshold,
+                     "op": op, "text": f"{FEATURE_NAMES[key]} {value:g} {op} {threshold:g}"})
+        node = node["left" if left else "right"]
+    return node["probs"], path
+
+
+def predict_from_artifact(artifact, features):
+    X = np.asarray(features, dtype=float)
+    if artifact["type"] == "decision_tree":
+        return np.asarray([_tree_prediction(artifact["tree"], row)[0] for row in X])
+    normalized = (X - artifact["mean"]) / artifact["std"]
+    if artifact["type"] == "mlp":
+        hidden = np.tanh(normalized @ artifact["W1"] + artifact["b1"])
+        return _softmax(hidden @ artifact["W2"] + artifact["b2"])
+    return _softmax(normalized @ artifact["W"] + artifact["b"])
+
+
+def explain_prediction(artifact, features, probabilities):
+    predicted = int(np.argmax(probabilities))
+    if artifact["type"] == "decision_tree":
+        path = _tree_prediction(artifact["tree"], features)[1]
+        if path:
+            return [], path
+        contributions = np.zeros(len(FEATURE_KEYS))
+    elif artifact["type"] == "softmax_logistic":
+        normalized = (np.asarray(features) - artifact["mean"]) / artifact["std"]
+        contributions = normalized * np.asarray(artifact["W"])[:, predicted]
+    else:
+        baseline = np.tile(features, (len(FEATURE_KEYS), 1))
+        np.fill_diagonal(baseline, artifact["mean"])
+        contributions = probabilities[predicted] - predict_from_artifact(artifact, baseline)[:, predicted]
+    magnitude = float(np.abs(contributions).sum()) or 1.0
+    return [
+        {"feature": key, "label": FEATURE_NAMES[key], "value": value, "contribution": float(delta),
+         "share": abs(float(delta)) / magnitude,
+         "direction": "拉高" if delta > 0 else "拖累" if delta < 0 else "无变化"}
+        for key, value, delta in zip(FEATURE_KEYS, features, contributions)
+    ], []
 
 
 def _metrics_3x3(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
@@ -288,7 +370,7 @@ def _calibration_metrics(y_true: np.ndarray, probs: np.ndarray, n_bins: int = 5)
 
 def _temporal_validation(
     cohort: list[dict[str, Any]],
-    trainer: Callable[[np.ndarray, np.ndarray, int], tuple[Callable[[np.ndarray], np.ndarray], np.ndarray]],
+    trainer: Callable[[np.ndarray, np.ndarray, int], tuple[dict[str, Any], np.ndarray, dict[str, Any]]],
     seed: int,
 ) -> dict[str, Any]:
     """Out-of-time validation: train on earlier grades, evaluate on the latest grade."""
@@ -302,8 +384,8 @@ def _temporal_validation(
         return {"available": False, "reason": "按年级切分后训练或测试样本不足"}
     X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
     y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
-    predict, _ = trainer(X[tr_idx], y[tr_idx], seed)
-    te_probs = predict(X[te_idx])
+    artifact, _, _ = trainer(X[tr_idx], y[tr_idx], seed)
+    te_probs = predict_from_artifact(artifact, X[te_idx])
     te_pred = te_probs.argmax(axis=1)
     return {
         "available": True,
@@ -356,15 +438,15 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
         "mlp": _train_mlp3,
         "decision_tree": _train_tree3,
     }[algorithm]
-    predict, imp = trainer(X[tr_idx], y[tr_idx], seed)
+    artifact, imp, training_summary = trainer(X[tr_idx], y[tr_idx], seed)
 
     if len(te_idx):
-        te_probs = predict(X[te_idx])
+        te_probs = predict_from_artifact(artifact, X[te_idx])
         te_pred = te_probs.argmax(axis=1)
     else:
         te_probs = np.zeros((0, 3), dtype=np.float64)
         te_pred = np.zeros(0, dtype=int)
-    all_probs = predict(X)
+    all_probs = predict_from_artifact(artifact, X)
     all_pred = all_probs.argmax(axis=1)
 
     metrics = _metrics_3x3(y[te_idx], te_pred)
@@ -401,15 +483,137 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
             }
         )
     return {
+        "artifact": artifact,
+        "training_summary": training_summary,
+        "class_distribution": dict(zip(CLASS_LABELS, np.bincount(y, minlength=3).tolist())),
         "train_size": len(tr_idx),
         "test_size": len(te_idx),
         "metrics": metrics,
         "calibration": calibration,
         "temporal_validation": temporal,
         "group_validation": by_group,
-        "governance_notice": "本模型输出及校准/分组指标仅用于教育教学研究与辅助预警，不直接作为正式评价或学位决定依据（参考 TRIPOD+AI 透明报告规范）。",
+        "governance_notice": GOVERNANCE_NOTICE,
         "feature_importance": importance,
         "predictions": predictions,
+    }
+
+
+def params_version(db: sqlite3.Connection) -> int:
+    return memo(db, "triclass_params_version", lambda: db.execute(
+        "SELECT COALESCE(MAX(version),0) FROM evaluation_param_versions"
+    ).fetchone()[0])
+
+
+def model_scope(db: sqlite3.Connection, actor_id: int) -> str:
+    def scope() -> str:
+        row = db.execute("SELECT roles FROM users WHERE id=?", (actor_id,)).fetchone()
+        constrained = row is None or bool({"mentor", "student"} & set(json.loads(row["roles"])))
+        return "school" if not constrained and school_operation_allowed(db, actor_id, "analyze") else f"user:{actor_id}"
+    return memo(db, ("triclass_scope", actor_id), scope)
+
+
+def load_active_model(db: sqlite3.Connection, actor_id: int, model_id: int | None = None) -> sqlite3.Row | None:
+    scope = model_scope(db, actor_id)
+    if model_id is not None:
+        return db.execute(
+            "SELECT * FROM triclass_model_runs WHERE id=? AND (scope_key=? OR (scope_key='school' AND is_active=1))",
+            (model_id, scope),
+        ).fetchone()
+    return memo(db, ("triclass_active", scope), lambda: db.execute(
+        """SELECT * FROM triclass_model_runs WHERE scope_key IN (?, 'school') AND is_active=1
+           ORDER BY (scope_key=?) DESC LIMIT 1""", (scope, scope),
+    ).fetchone())
+
+
+def _model_report(db, actor_id, model):
+    report = {key: model[key] for key in (
+        "id", "version", "algorithm", "train_ratio", "seed", "params_version",
+        "sample_size", "train_size", "test_size", "scope_key", "created_at", "is_active",
+    )}
+    report.update(model_id=model["id"], trained_at=model["created_at"],
+                  params_stale=model["params_version"] != params_version(db), persisted=True)
+    own_scope = model_scope(db, actor_id) == model["scope_key"]
+    can_read_full_report = own_scope and (
+        model["scope_key"] != "school" or school_operation_allowed(db, actor_id, "identity")
+    )
+    for key in ("metrics", "training_summary", "calibration", "temporal_validation",
+                "group_validation", "feature_importance", "feature_keys"):
+        if can_read_full_report or key == "metrics":
+            report[key] = json.loads(model[f"{key}_json"])
+    report["governance_notice"] = GOVERNANCE_NOTICE
+    if can_read_full_report:
+        if model["scope_key"] != "school":
+            group_names = memo(db, ("triclass_report_visible_groups", actor_id), lambda: {
+                row["group_name"] for row in _extract_cohort(db, actor_id)
+            })
+            report["group_validation"] = [row for row in report["group_validation"] if row["group_name"] in group_names]
+        report["class_distribution"] = report["training_summary"].pop("class_distribution", {})
+    return report
+
+
+def _llm_results(db):
+    def load():
+        results = {}
+        for row in db.execute("SELECT * FROM triclass_llm_results"):
+            result = dict(row)
+            try:
+                result["rag_refs"] = json.loads(result.pop("rag_refs_json") or "[]")
+            except (ValueError, TypeError):
+                result["rag_refs"] = []
+            results[row["student_id"]] = result
+        return results
+    return memo(db, "triclass_llm_results", load)
+
+
+def _predict_rows(db, model, cohort, *, explain=True):
+    if not cohort:
+        return []
+    artifact = memo(db, ("triclass_artifact", model["id"]), lambda: json.loads(model["model_artifact_json"]))
+    llm = _llm_results(db)
+    probabilities = predict_from_artifact(artifact, [row["features"] for row in cohort])
+    predictions = []
+    for row, probs in zip(cohort, probabilities):
+        model_label = CLASS_LABELS[int(np.argmax(probs))]
+        llm_result = llm.get(row["student_id"]) if row["rag_visible"] else None
+        labels = {row["rule_label"], model_label}
+        if llm_result:
+            labels.add(llm_result["llm_label"])
+        attributions, path = explain_prediction(artifact, row["features"], probs) if explain else ([], [])
+        predictions.append({
+            **{key: value for key, value in row.items() if key not in ("features", "rule_class", "rag_visible", "group_ids")},
+            "model_label": model_label, "probs": dict(zip(CLASS_LABELS, np.round(probs, 3).tolist())),
+            "llm_result": llm_result, "disagreement": len(labels) > 1,
+            "three_way_status": "存在分歧" if len(labels) > 1 else "三方一致" if llm_result else "规则与模型一致",
+            "feature_attributions": attributions, "decision_path": path,
+        })
+    return predictions
+
+
+def infer_student_from_latest(
+    db: sqlite3.Connection, actor_id: int, student_id: int, *, explain: bool = True, cycle: str | None = None,
+) -> dict[str, Any]:
+    cohort = _extract_cohort(db, actor_id, student_id=student_id, cycle=cycle)
+    if not cohort:
+        return {"model_available": False, "llm_rag": None}
+    model = load_active_model(db, actor_id)
+    if model is None:
+        rule_label = cohort[0]["rule_label"]
+        rag = _llm_results(db).get(student_id) if cohort[0]["rag_visible"] else None
+        return {
+            "model_available": False, "llm_rag": rag, "rule_label": rule_label,
+            "three_way_consistency": "存在分歧" if rag and rag["llm_label"] != rule_label else "待小模型比对",
+            "governance_notice": GOVERNANCE_NOTICE,
+        }
+    prediction = _predict_rows(db, model, cohort, explain=explain)[0]
+    return {
+        "model_available": True, "model_id": model["id"], "model_version": model["version"],
+        "algorithm": model["algorithm"], "trained_at": model["created_at"],
+        "params_stale": model["params_version"] != params_version(db),
+        "rule_label": prediction["rule_label"], "predicted_label": prediction["model_label"],
+        "probabilities": prediction["probs"], "llm_rag": prediction["llm_result"],
+        "feature_contributions": prediction["feature_attributions"], "decision_path": prediction["decision_path"],
+        "three_way_consistency": prediction["three_way_status"], "disagreement": prediction["disagreement"],
+        "governance_notice": GOVERNANCE_NOTICE,
     }
 
 
@@ -421,17 +625,121 @@ def register_triclass_model(
     @app.post("/api/triclass/train")
     def train_triclass(body: TrainRequest, request: Request) -> dict[str, Any]:
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE" if body.persist else "BEGIN")
             actor, _ = current(db, request)
             cohort = _extract_cohort(db, actor["id"])
-        if len(cohort) < 6:
-            raise HTTPException(400, "当前有效样本数不足 6 人，无法划分训练/测试集")
-        run = _run_training(cohort, body.algorithm, body.train_ratio, body.seed)
+            if len(cohort) < 6:
+                raise HTTPException(400, "当前有效样本数不足 6 人，无法划分训练/测试集")
+            run = _run_training(cohort, body.algorithm, body.train_ratio, body.seed)
+            artifact = run.pop("artifact")
+            model_id = version = trained_at = None
+            param_version = params_version(db)
+            if body.persist:
+                scope = model_scope(db, actor["id"])
+                version = db.execute(
+                    "SELECT COALESCE(MAX(version),0)+1 FROM triclass_model_runs WHERE scope_key=?", (scope,),
+                ).fetchone()[0]
+                trained_at = int(time.time())
+                db.execute("UPDATE triclass_model_runs SET is_active=0 WHERE scope_key=? AND is_active=1", (scope,))
+                serialized = [FEATURE_KEYS, artifact, {**run["training_summary"], "class_distribution": run["class_distribution"]},
+                              run["metrics"], run["calibration"], run["temporal_validation"],
+                              run["group_validation"], run["feature_importance"]]
+                model_id = db.execute(
+                    """INSERT INTO triclass_model_runs
+                       (version, scope_key, algorithm, train_ratio, seed, params_version, sample_size,
+                        train_size, test_size, feature_keys_json, model_artifact_json, training_summary_json,
+                        metrics_json, calibration_json, temporal_validation_json, group_validation_json,
+                        feature_importance_json, created_by, created_by_name, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (version, scope, body.algorithm, body.train_ratio, body.seed, param_version, len(cohort),
+                     run["train_size"], run["test_size"], *(json.dumps(value, ensure_ascii=False) for value in serialized),
+                     actor["id"], actor["username"], trained_at),
+                ).lastrowid
+                audit(db, actor["id"], "triclass.train", str(model_id), details={"version": version})
+                db.commit()
         return {
-            "algorithm": body.algorithm,
-            "sample_size": len(cohort),
-            **run,
+            "algorithm": body.algorithm, "sample_size": len(cohort), **run,
+            "model_id": model_id, "version": version, "trained_at": trained_at,
+            "persisted": body.persist, "params_version": param_version, "params_stale": False,
             "notice": f"当前演示库有效样本共 {len(cohort)} 人，指标用于教学与方法演示，正式上线需接入多届真实专家标注。",
         }
+
+    def model_actor(db, request):
+        actor, _ = current(db, request)
+        if not has_category_grant(db, actor["id"], "talent_evaluation", "analyze"):
+            raise HTTPException(403, "缺少人才评价分析权限")
+        return actor["id"]
+
+    @app.get("/api/triclass/models")
+    def list_models(request: Request):
+        with connection(path) as db:
+            db.execute("BEGIN")
+            actor_id = model_actor(db, request)
+            scope = model_scope(db, actor_id)
+            active = load_active_model(db, actor_id)
+            items = [_model_report(db, actor_id, model) for model in db.execute(
+                "SELECT * FROM triclass_model_runs WHERE scope_key=? ORDER BY id DESC", (scope,),
+            )]
+            return {"items": items, "active_model_id": active["id"] if active else None}
+
+    @app.get("/api/triclass/models/latest")
+    def latest_model(request: Request, model_id: int | None = None):
+        with connection(path) as db:
+            db.execute("BEGIN")
+            actor_id = model_actor(db, request)
+            model = load_active_model(db, actor_id, model_id)
+            if model_id is not None and model is None:
+                raise HTTPException(404, "未找到授权模型")
+            return {"model": _model_report(db, actor_id, model) if model else None}
+
+    @app.post("/api/triclass/models/{model_id}/activate")
+    def activate_model(model_id: int, request: Request):
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor_id = model_actor(db, request)
+            scope = model_scope(db, actor_id)
+            model = db.execute(
+                "SELECT * FROM triclass_model_runs WHERE id=? AND scope_key=?", (model_id, scope),
+            ).fetchone()
+            if model is None:
+                raise HTTPException(404, "未找到可切换的模型")
+            db.execute("UPDATE triclass_model_runs SET is_active=0 WHERE scope_key=? AND is_active=1", (scope,))
+            db.execute("UPDATE triclass_model_runs SET is_active=1 WHERE id=?", (model_id,))
+            audit(db, actor_id, "triclass.activate", str(model_id), details={"version": model["version"]})
+            db.commit()
+            return {"active_model_id": model_id}
+
+    @app.get("/api/triclass/predict")
+    def predict_saved(request: Request, model_id: int | None = None, major: str | None = None,
+                      group_id: int | None = None, student_id: int | None = None, only_disagreement: bool = False):
+        with connection(path) as db:
+            db.execute("BEGIN")
+            actor_id = model_actor(db, request)
+            model = load_active_model(db, actor_id, model_id)
+            if model_id is not None and model is None:
+                raise HTTPException(404, "未找到授权模型")
+            cohort = [
+                row for row in _extract_cohort(db, actor_id, student_id=student_id)
+                if (major is None or row["major"] == major) and (group_id is None or group_id in row["group_ids"])
+            ] if model else []
+            predictions = _predict_rows(db, model, cohort) if model else []
+            if only_disagreement:
+                predictions = [row for row in predictions if row["disagreement"]]
+            summary = {"counts": dict.fromkeys(CLASS_LABELS, 0), "by_major": {}, "by_group": {},
+                       "disagreement_count": 0, "three_way_consistency_rate": None}
+            three_way_count = three_way_agree = 0
+            for row in predictions:
+                label = row["model_label"]
+                summary["counts"][label] += 1
+                for field, key in (("by_major", "major"), ("by_group", "group_name")):
+                    summary[field].setdefault(row[key], dict.fromkeys(CLASS_LABELS, 0))[label] += 1
+                summary["disagreement_count"] += row["disagreement"]
+                three_way_count += bool(row["llm_result"])
+                three_way_agree += row["three_way_status"] == "三方一致"
+            if three_way_count:
+                summary["three_way_consistency_rate"] = three_way_agree / three_way_count
+            return {"model_meta": _model_report(db, actor_id, model) if model else None,
+                    "summary": summary, "predictions": predictions}
 
     @app.post("/api/triclass/llm-classify/{student_id}")
     def llm_rag_classify(student_id: int, body: LlmClassifyRequest, request: Request) -> dict[str, Any]:
@@ -556,18 +864,27 @@ def register_triclass_model(
         algorithm: str = Query(default="softmax_logistic", pattern="^(softmax_logistic|mlp|decision_tree)$"),
         train_ratio: float = Query(default=0.7, ge=0.5, le=0.85),
         seed: int = Query(default=42, ge=1, le=9999),
+        model_id: int | None = None,
     ) -> Response:
         with connection(path) as db:
+            db.execute("BEGIN")
             actor, _ = current(db, request)
             if not has_category_grant(db, actor["id"], "talent_evaluation", "export"):
                 raise HTTPException(403, "缺少人才评价导出权限")
             cohort = _extract_cohort(db, actor["id"], exporting=True)
-            llm_rows = {
+            model_labels: dict[int, str] = {}
+            if model_id is not None:
+                model = load_active_model(db, actor["id"], model_id)
+                if model is None:
+                    raise HTTPException(404, "未找到授权模型")
+                saved_predictions = _predict_rows(db, model, cohort, explain=False)
+                model_labels = {p["student_id"]: p["model_label"] for p in saved_predictions}
+                saved_llm = {p["student_id"]: p["llm_result"] for p in saved_predictions}
+            llm_rows = saved_llm if model_id is not None else {
                 int(r["student_id"]): dict(r)
                 for r in db.execute("SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results")
             }
-        model_labels: dict[int, str] = {}
-        if cohort:
+        if cohort and model_id is None:
             run = _run_training(cohort, algorithm, train_ratio, seed)
             model_labels = {int(p["student_id"]): str(p["model_label"]) for p in run["predictions"]}
         rows = []

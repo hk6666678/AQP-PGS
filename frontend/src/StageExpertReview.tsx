@@ -317,14 +317,6 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         )}
       </div>
       <div className="diagnosis-actions">
-        <a
-          className="diagnosis-export-btn"
-          href={`/api/students/${studentId}/stage-evaluation/dossier`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          导出评审意见书（Word）
-        </a>
         <button type="button" disabled={explanationBusy} onClick={() => void loadExplanation(true)}>
           {explanationBusy && <span className="btn-spinner" aria-hidden="true" />}
           {explanationBusy ? "正在以评审专家视角生成解读…" : explanation ? "重新生成解释" : "生成模型解释"}

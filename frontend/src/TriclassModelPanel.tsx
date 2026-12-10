@@ -219,7 +219,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
     ragDrawerRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
   }, [activeRag]);
 
-  async function runTrain(algo = algorithm, ratio = trainRatio) {
+  async function runTrain(algo = algorithm, ratio = trainRatio, persist = true) {
     if (busy) return;
     if (!Number.isFinite(ratio) || ratio < 0.5 || ratio > 0.85) {
       setError("训练集比例须在 50%～85% 之间");
@@ -231,7 +231,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
       const res = await fetch("/api/triclass/train", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ algorithm: algo, train_ratio: ratio, seed: 42 }),
+        body: JSON.stringify({ algorithm: algo, train_ratio: ratio, seed: 42, persist }),
       });
       if (!res.ok) throw await responseError(res, "训练失败");
       const data = await res.json();
@@ -249,7 +249,7 @@ export function TriclassModelPanel({ csrf }: { csrf: string }) {
   }
 
   useEffect(() => {
-    void runTrain("softmax_logistic", 0.7);
+    void runTrain("softmax_logistic", 0.7, false);
     void (async () => {
       try {
         const res = await fetch("/api/triclass/llm-results");

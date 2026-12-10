@@ -16,7 +16,7 @@ type Stage = {
   tier_distribution?: (Ratio & { tier: string })[];
   tier_students?: TierStudent[];
 };
-type TierStudent = { id: number; name: string; total: number | null; tier: string; candidate: boolean; warning: boolean };
+export type TierStudent = { id: number; name: string; total: number | null; tier: string; candidate: boolean; warning: boolean; groups?: { group_id: number; name: string }[] };
 const TIERS = [
   { tier: "拔尖学生", label: "拔尖学生", className: "tier-tone--top" },
   { tier: "普通学生", label: "普通学生", className: "tier-tone--normal" },
@@ -43,7 +43,10 @@ function StudentChip({ student, onSelect }: { student: TierStudent; onSelect?: S
     {student.warning && <span className="tier-alert" aria-label="培养进度预警">⚠</span>}
   </button>;
 }
-export function InstituteProfile({ onSelectStudent }: { onSelectStudent?: (id: number) => void } = {}) {
+export function InstituteProfile({ onSelectStudent, onStudentsLoaded }: {
+  onSelectStudent?: SelectStudent;
+  onStudentsLoaded?: (students: TierStudent[]) => void;
+} = {}) {
   const [scope, setScope] = useState<Scope>("evaluated");
   const [profile, setProfile] = useState<Profile>();
   const [error, setError] = useState("");
@@ -57,14 +60,17 @@ export function InstituteProfile({ onSelectStudent }: { onSelectStudent?: (id: n
           throw new Error(response.status === 403 ? "阶段评价查看授权不足。" : "无法加载研究院总体画像。");
         }
         const next: Profile = await response.json();
-        if (!request.signal.aborted) setProfile(next);
+        if (!request.signal.aborted) {
+          setProfile(next);
+          onStudentsLoaded?.(next.stages.flatMap(stage => stage.tier_students ?? []));
+        }
       } catch (reason) {
         if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : "无法加载研究院总体画像。");
       }
     }
     void load();
     return () => request.abort();
-  }, [scope]);
+  }, [scope, onStudentsLoaded]);
 
   const stages = profile?.stages ?? [];
   const students = stages.flatMap(stage => stage.tier_students ?? []);

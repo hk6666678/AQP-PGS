@@ -662,6 +662,7 @@ def thesis_portrait(
                 **base,
                 "thesis_status": "已计分",
                 "thesis_score": official_score,
+                "thesis_official_blind_count": official_count,
                 "thesis_source": f"真实盲审专家评阅（{official_count} 份匿名意见均分）",
                 "thesis_model": None,
                 "thesis_summary": (

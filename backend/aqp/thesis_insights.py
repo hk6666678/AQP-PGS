@@ -19,7 +19,7 @@ from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.knowledge_base import retrieve_rag_context
 from aqp.mentor_groups import relation_allowed
 from aqp.model_connection import invoke_model
-from aqp.store import audit, connection
+from aqp.store import audit, connection, memo
 
 REVIEW_OPERATIONS = (("papers", "view"), ("papers", "analyze"), ("basic", "identity"))
 
@@ -58,6 +58,75 @@ def _search_related_literature(title: str, top_k: int = 3) -> list[dict[str, Any
         return []
 
 
+def _blind_evidence(db):
+    def load():
+        group_scores = {
+            int(r["group_id"]): float(r["score"])
+            for r in db.execute(
+                "SELECT group_id, AVG(score) AS score FROM stage_simulation_group_scores GROUP BY group_id"
+            )
+        }
+        # Latest standard blind review per student
+        rev_rows = db.execute(
+            """SELECT pv.student_id, pv.covered_student_ids, r.overall_score, r.result
+               FROM paper_thesis_reviews r
+               JOIN paper_versions pv ON pv.id = r.version_id
+               WHERE r.status = 'succeeded' AND r.overall_score IS NOT NULL
+               ORDER BY r.id DESC"""
+        ).fetchall()
+        student_blind = {}
+        for r in rev_rows:
+            try:
+                res_obj = json.loads(r["result"]) if isinstance(r["result"], str) else {}
+            except (ValueError, RecursionError):
+                res_obj = {}
+            role = res_obj.get("review_role") if isinstance(res_obj, dict) else None
+            if role and role != "standard":
+                continue
+            sid = int(r["student_id"])
+            if sid not in student_blind:
+                student_blind[sid] = (float(r["overall_score"]), r["covered_student_ids"])
+        return group_scores, student_blind
+    return memo(db, "mentor_group_blind_evidence", load)
+
+
+def visible_student_blind_score(db, actor, student, student_id):
+    evidence = _blind_evidence(db)[1].get(student_id)
+    if not evidence or not allowed(db, actor, "blind_reviews", "view", student["college"], student["major"]):
+        return None
+    score, coverage = evidence
+    try:
+        covered = json.loads(coverage)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(covered, list):
+        return None
+    # Legacy single-student reviews may have an empty coverage list.
+    for sid in covered or [student_id]:
+        if type(sid) is not int or not student_allowed(db, actor, sid):
+            return None
+        row = memo(db, ("active_student_row", sid), lambda sid=sid: db.execute(
+            "SELECT * FROM students WHERE id=? AND active=1", (sid,),
+        ).fetchone())
+        if row is None or not allowed(db, actor, "blind_reviews", "view", row["college"], row["major"]):
+            return None
+    return score
+
+
+def compute_mentor_group_blind_ability(db, group_id, visible_scores):
+    group_scores, _ = _blind_evidence(db)
+    scores = [score for score in visible_scores if score is not None]
+    mean = round(sum(scores) / len(scores), 1) if scores else None
+    base = group_scores.get(group_id, 80.0)
+    index = round(0.65 * mean + 0.35 * base if mean is not None else base, 1)
+    return {
+        "base_group_score": base, "reviewed_count": len(scores), "mean_blind_score": mean,
+        "excellent_rate": round(sum(score >= 85 for score in scores) / len(scores) * 100, 1) if scores else None,
+        "ability_index": index,
+        "potential_tag": "高发展潜力导师组" if index >= 86 else "稳健发展导师组" if index >= 78 else "需重点帮扶导师组",
+    }
+
+
 def register_thesis_insights(
     app: FastAPI,
     path: Path,
@@ -79,33 +148,6 @@ def register_thesis_insights(
                 int(r["id"]): dict(r)
                 for r in db.execute("SELECT id, group_number, name, college, major FROM research_groups")
             }
-            group_scores = {
-                int(r["group_id"]): float(r["score"])
-                for r in db.execute(
-                    "SELECT group_id, AVG(score) AS score FROM stage_simulation_group_scores GROUP BY group_id"
-                )
-            }
-            # Latest standard blind review per student
-            rev_rows = db.execute(
-                """SELECT pv.student_id, r.overall_score, r.result
-                   FROM paper_thesis_reviews r
-                   JOIN paper_versions pv ON pv.id = r.version_id
-                   WHERE r.status = 'succeeded' AND r.overall_score IS NOT NULL
-                   ORDER BY r.id DESC"""
-            ).fetchall()
-            student_blind: dict[int, float] = {}
-            for r in rev_rows:
-                try:
-                    res_obj = json.loads(r["result"]) if isinstance(r["result"], str) else {}
-                except (ValueError, RecursionError):
-                    res_obj = {}
-                role = res_obj.get("review_role")
-                if role and role != "standard":
-                    continue
-                sid = int(r["student_id"])
-                if sid not in student_blind:
-                    student_blind[sid] = float(r["overall_score"])
-
             rel_rows = db.execute(
                 """SELECT r.group_id, r.mentor_id, s.id AS student_id,
                           s.name, s.student_number, s.level, s.college, s.major
@@ -127,16 +169,13 @@ def register_thesis_insights(
                 show_identity = allowed(
                     db, actor["id"], "basic", "identity", row["college"], row["major"]
                 )
-                show_blind = allowed(
-                    db, actor["id"], "blind_reviews", "view", row["college"], row["major"]
-                )
                 group_students[gid].append(
                     {
                         "student_id": sid,
                         "name": row["name"] if show_identity else "",
                         "student_number": row["student_number"] if show_identity else "",
                         "level": row["level"],
-                        "blind_score": student_blind.get(sid) if show_blind else None,
+                        "blind_score": visible_student_blind_score(db, actor["id"], row, sid),
                     }
                 )
 
@@ -145,17 +184,7 @@ def register_thesis_insights(
                 if not allowed(db, actor["id"], "mentor_groups", "view", g["college"], g["major"]):
                     continue
                 stus = group_students.get(gid, [])
-                scores = [s["blind_score"] for s in stus if s["blind_score"] is not None]
-                mean_blind = round(sum(scores) / len(scores), 1) if scores else None
-                exc_rate = round(sum(1 for x in scores if x >= 85) / len(scores) * 100, 1) if scores else None
-                base_group_score = group_scores.get(gid, 80.0)
-                ability_index = round(
-                    (0.65 * mean_blind + 0.35 * base_group_score) if mean_blind is not None else base_group_score,
-                    1,
-                )
-                potential_tag = (
-                    "高发展潜力导师组" if ability_index >= 86 else "稳健发展导师组" if ability_index >= 78 else "需重点帮扶导师组"
-                )
+                ability = compute_mentor_group_blind_ability(db, gid, [student["blind_score"] for student in stus])
                 ranked.append(
                     {
                         "group_id": gid,
@@ -164,11 +193,7 @@ def register_thesis_insights(
                         "college": g["college"],
                         "major": g["major"],
                         "student_count": len(stus),
-                        "reviewed_count": len(scores),
-                        "mean_blind_score": mean_blind,
-                        "excellent_rate": exc_rate,
-                        "ability_index": ability_index,
-                        "potential_tag": potential_tag,
+                        **{key: value for key, value in ability.items() if key != "base_group_score"},
                         "students": stus,
                     }
                 )
@@ -240,7 +265,7 @@ def register_thesis_insights(
                     res_obj = json.loads(rev["result"]) if isinstance(rev["result"], str) else {}
                 except (ValueError, RecursionError):
                     res_obj = {}
-                role = res_obj.get("review_role")
+                role = res_obj.get("review_role") if isinstance(res_obj, dict) else None
                 if role and role != "standard":
                     continue
                 blind_summary = {"overall_score": rev["overall_score"], "summary": rev["summary"]}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { InstituteProfile } from "./InstituteProfile";
+import { InstituteProfile, type TierStudent } from "./InstituteProfile";
+import { GroupProfilePanel } from "./GroupProfilePanel";
+import { moduleLabels } from "./MultiSourceSummaryMatrix";
 import { StagePortrait } from "./StagePortrait";
 import { tongjiMajors } from "./tongjiMajors";
 
@@ -7,12 +9,19 @@ const tongjiMajorNames = new Set(tongjiMajors);
 
 type Student = { id: number; research_id: string; name?: string | null };
 
-export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
+export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, onOpenTriclass }: {
   csrf: string;
   /** Student sent over from another page (e.g. the thesis workbench); shown once, then cleared by the caller. */
   focusStudentId?: number | null;
   onPortraitFocused?: () => void;
+  onOpenTriclass?: () => void;
 }) {
+  const [view, setView] = useState<"student" | "group">("student");
+  const [groupId, setGroupId] = useState<number | null>(null);
+  const [groupFilter, setGroupFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [profileStudents, setProfileStudents] = useState<TierStudent[]>([]);
+  const [selectedName, setSelectedName] = useState("");
   const [students, setStudents] = useState<Student[]>([]);
   const [studentTotal, setStudentTotal] = useState<number>();
   const [studentMajor, setStudentMajor] = useState("");
@@ -65,24 +74,43 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
     (name) => !tongjiMajorNames.has(name),
   );
 
-  function selectStudent(id: number) {
+  function selectStudent(id: number, name = "") {
+    setView("student");
     setPortraitStudent(String(id));
-    window.requestAnimationFrame(() =>
-      document.getElementById("student-portrait-card")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-    );
+    setSelectedName(name);
+    window.requestAnimationFrame(() => {
+      document.getElementById("student-portrait-card")?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        block: "start",
+      });
+    });
+  }
+
+  function openGroup(id: number | null) {
+    setGroupId(id);
+    setView("group");
+    window.requestAnimationFrame(() => {
+      document.getElementById("evaluation-views")?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   useEffect(() => {
     if (!focusStudentId) return;
     selectStudent(focusStudentId);
     onPortraitFocused?.();
-    // The profile block above the portrait is still loading right after a page switch and
-    // shifts the card down once it renders, so bring the portrait back into view afterwards.
-    // No cleanup on purpose: consuming the target changes the dependencies right away.
-    window.setTimeout(() => {
-      document.getElementById("student-portrait-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 450);
   }, [focusStudentId, onPortraitFocused]);
+
+  const profilesById = new Map(profileStudents.map(student => [student.id, student]));
+  const groups = new Map(profileStudents.flatMap(student => (student.groups ?? []).map(group => [group.group_id, group.name] as const)));
+  const visibleStudents = students.filter(student => {
+    const matchGroup = !groupFilter || profilesById.get(student.id)?.groups?.some(group => String(group.group_id) === groupFilter);
+    return matchGroup && `${student.name ?? ""} ${student.research_id}`.toLowerCase().includes(search.trim().toLowerCase());
+  });
+  const representatives = [
+    { label: "拔尖代表", student: profileStudents.find(student => student.tier === "拔尖学生") },
+    { label: "预警重点", student: profileStudents.find(student => student.warning || student.tier === "预警学生") },
+    { label: "待补材料", student: profileStudents.find(student => student.tier === "待补材料") },
+  ];
 
   return (
     <section className="evaluation-panel">
@@ -91,60 +119,88 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused }: {
       </p>
       {error && <p role="alert">{error}</p>}
 
-      <InstituteProfile onSelectStudent={selectStudent} />
+      <div id="evaluation-views" className="evaluation-views" role="group" aria-label="拔尖人才评价视图">
+        <button type="button" aria-pressed={view === "student"} onClick={() => setView("student")}>学生画像评价（核心）与总体概览</button>
+        <button type="button" aria-pressed={view === "group"} onClick={() => openGroup(null)}>课题组画像评价</button>
+      </div>
 
-      <article className="card" id="student-portrait-card">
-        <h3>学生个人画像</h3>
-        <p className="evaluation-subtitle">缺必需材料暂缓出分。点击学生自动生成 AI 专家解读。</p>
-        <div className="evaluation-toolbar-row">
-          <label>
-            学生研究编号
-            <select aria-label="学生研究编号" name="student_id" value={portraitStudent}
-              onChange={e => setPortraitStudent(e.target.value)}>
-              <option value="">请选择已读取的授权学生</option>
-              {students.map((student) => (
-                <option key={student.id} value={student.id}>
-                  {student.name ? `${student.name} · ${student.research_id}` : student.research_id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <details className="task-details"><summary>按专业缩小学生列表</summary>
+      {view === "group" ? <GroupProfilePanel groupId={groupId} onSelectStudent={selectStudent} /> : <>
+        <article className="card" id="student-portrait-card">
+          <h3>学生个人画像</h3>
+          <p className="evaluation-subtitle">缺必需材料暂缓出分。点击学生自动生成 AI 专家解读。</p>
+          <div className="evaluation-toolbar-row">
             <label>
-              学生列表专业筛选
-              <select
-                aria-label="学生列表专业筛选"
-                value={studentMajor}
-                onChange={(e) => {
-                  setStudentMajor(e.target.value);
-                  setPortraitStudent("");
-                  void fetchStudents(e.target.value);
-                }}
-              >
-                <option value="">全部专业（超过200人时请选择具体专业）</option>
-                <optgroup label="同济大学硕士招生专业">
-                  {tongjiMajors.map((option) => (
-                    <option key={option}>{option}</option>
-                  ))}
-                </optgroup>
-                {otherMajors.length > 0 && (
-                  <optgroup label="其他已导入专业">
-                    {otherMajors.map((option) => (
+              学生研究编号
+              <select aria-label="学生研究编号" name="student_id" value={portraitStudent}
+                onChange={e => setPortraitStudent(e.target.value)}>
+                <option value="">请选择已读取的授权学生</option>
+                {portraitStudent && !visibleStudents.some(student => String(student.id) === portraitStudent) ? (
+                  <option value={portraitStudent}>{selectedName || profilesById.get(Number(portraitStudent))?.name || "当前学生"}</option>
+                ) : null}
+                {visibleStudents.map((student) => (
+                  <option key={student.id} value={student.id}>
+                    {student.name ? `${student.name} · ${student.research_id}` : student.research_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>搜索姓名或研究编号<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+            {groups.size ? <label>学生列表课题组筛选
+              <select value={groupFilter} onChange={event => setGroupFilter(event.target.value)}>
+                <option value="">全部课题组</option>
+                {[...groups].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label> : null}
+            <details className="task-details"><summary>按专业缩小学生列表</summary>
+              <label>
+                学生列表专业筛选
+                <select
+                  aria-label="学生列表专业筛选"
+                  value={studentMajor}
+                  onChange={(e) => {
+                    setStudentMajor(e.target.value);
+                    setPortraitStudent("");
+                    void fetchStudents(e.target.value);
+                  }}
+                >
+                  <option value="">全部专业（超过200人时请选择具体专业）</option>
+                  <optgroup label="同济大学硕士招生专业">
+                    {tongjiMajors.map((option) => (
                       <option key={option}>{option}</option>
                     ))}
                   </optgroup>
-                )}
-              </select>
-            </label>
-          </details>
-        </div>
-        {studentTotal !== undefined && studentTotal > students.length && (
-          <p className="evaluation-subtitle">目前显示前 {students.length} 人，可按专业缩小范围。</p>
-        )}
-        {portraitStudent
-          ? <StagePortrait key={portraitStudent} studentId={Number(portraitStudent)} csrf={csrf} />
-          : <p className="muted">请在上方学生列表中选择学生，查看个人画像与 AI 专家解读。</p>}
-      </article>
+                  {otherMajors.length > 0 && (
+                    <optgroup label="其他已导入专业">
+                      {otherMajors.map((option) => (
+                        <option key={option}>{option}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            </details>
+          </div>
+          {studentTotal !== undefined && studentTotal > students.length && (
+            <p className="evaluation-subtitle">目前显示前 {students.length} 人，可按专业缩小范围。</p>
+          )}
+          {portraitStudent
+            ? <StagePortrait key={portraitStudent} studentId={Number(portraitStudent)} csrf={csrf} onOpenGroup={openGroup} onOpenTriclass={onOpenTriclass} />
+            : <div className="portrait-guide">
+              <h4>选择学生，查看七类评价证据</h4>
+              <ul>{Object.values(moduleLabels).map(label => <li key={label}>{label}</li>)}</ul>
+              <div className="portrait-summary-strip">{representatives.map(({ label, student }) => student ? (
+                <button type="button" className="tier-chip" key={label} onClick={() => selectStudent(student.id, student.name)}>
+                  {label} · {student.name}
+                </button>
+              ) : null)}</div>
+            </div>}
+        </article>
+        <a className="evaluation-overview-link" href="#institute-profile-section" onClick={event => {
+          event.preventDefault();
+          document.getElementById("institute-profile-section")?.scrollIntoView({ block: "start" });
+        }}>查看研究院总体画像 ↓</a>
+        <div id="institute-profile-section"><InstituteProfile onSelectStudent={selectStudent} onStudentsLoaded={setProfileStudents} /></div>
+      </>}
     </section>
   );
 }

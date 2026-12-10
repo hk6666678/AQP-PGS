@@ -15,8 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aqp.analysis import Scope, credit_progress, outcome, sources
 from aqp.authorization import allowed, stage_read_allowed, student_allowed
-from aqp.exports import excel_report
+from aqp.exports import excel_report, table_excel_report
+from aqp.mentor_groups import relation_allowed
 from aqp.model_connection import invoke_model
+from aqp.portrait_aggregator import (
+    MODULE_LABELS,
+    StagePortraitMissing,
+    aggregate_group_profiles,
+    aggregate_student_multi_source,
+    load_effective_stage_portrait,
+)
 from aqp.research_outputs import current_participant
 from aqp.stage_expert_review import (
     StageReview,
@@ -26,12 +34,9 @@ from aqp.stage_expert_review import (
     score_tier,
 )
 from aqp.stage_publication import (
-    current_publication,
-    live_stage_portrait,
     publication_block,
     publish_stage_evaluation,
 )
-from aqp.stage_scoring import stage_portrait
 from aqp.store import audit, connection
 
 
@@ -348,13 +353,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             deny(db, actor, str(student_id), "学生当前范围或阶段评价授权不足")
         scope = student["college"], student["major"]
         try:
-            result = stage_portrait(db, actor, student_id)
-            if result and result["params_version"] and not (
-                result["thesis_restricted"] or result["research_restricted"]
-            ):
-                publication = current_publication(db, student_id, result["cycle"])
-                if publication and publication["snapshot"].get("params_version", 0) != result["params_version"]:
-                    result = live_stage_portrait(db, actor, student_id, result, publication)
+            result = load_effective_stage_portrait(db, actor, student_id, published_scores=False)
         except PermissionError:
             deny(db, actor, str(student_id), "导师或课题组不在授权范围")
         return result, allowed(db, actor, "talent_evaluation", "maintain", *scope)
@@ -384,8 +383,6 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
     def export_institute_profile(
         request: Request, scope: Literal["evaluated", "due"] = "evaluated",
     ) -> Response:
-        from aqp.exports import table_excel_report
-
         profile = load_institute_profile(request, scope, exporting=True)
         return table_excel_report(
             "研究院总体画像", ["评价周期", "培养阶段", "姓名", "综合分", "分档", "拔尖候选", "培养进度预警"],
@@ -397,6 +394,52 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             ),
             "institute-profile",
         )
+
+    @app.get("/api/evaluation/students/{student_id}/multi-source")
+    def student_multi_source(student_id: int, request: Request, include_attribution: bool = True):
+        with connection(path) as db:
+            db.execute("BEGIN")
+            actor, _ = current(db, request)
+            try:
+                return aggregate_student_multi_source(db, actor["id"], student_id, include_attribution=include_attribution)
+            except PermissionError:
+                db.rollback()
+                deny(db, actor["id"], str(student_id), "学生当前范围或阶段评价授权不足")
+            except StagePortraitMissing as error:
+                raise HTTPException(404, "暂无阶段试算") from error
+
+    def load_group_profiles(request, scope, group_id=None, *, exporting=False):
+        with connection(path) as db:
+            db.execute("BEGIN")
+            actor, _ = current(db, request)
+            try:
+                profile = aggregate_group_profiles(db, actor["id"], group_id=group_id, scope=scope, exporting=exporting)
+            except PermissionError:
+                db.rollback()
+                deny(db, actor["id"], "group-profile", "课题组画像查看或导出授权不足")
+            if group_id is not None and not profile["items"]:
+                raise HTTPException(404, "未找到授权课题组画像")
+            return profile
+
+    @app.get("/api/evaluation/group-profile")
+    def group_profiles(request: Request, scope: Literal["evaluated", "due"] = "evaluated"):
+        return load_group_profiles(request, scope)
+
+    @app.get("/api/evaluation/group-profile/export.xlsx")
+    def export_group_profiles(request: Request, scope: Literal["evaluated", "due"] = "evaluated"):
+        profile = load_group_profiles(request, scope, exporting=True)
+        return table_excel_report(
+            "课题组画像评价", ["周期", "课题组", "在读", "已评", "均分", "拔尖率 (%)", "盲审能力指数", "人均顶刊", "人均引用", "培养等级"],
+            ([profile["cycle"], row["group_name"], row["student_count"], row["evaluated_count"],
+              row["mean_total_score"], row["top_rate"], row["blind_ability"]["ability_index"],
+              row["research_summary"]["per_capita_top_journal"], row["research_summary"]["avg_citations"],
+              row["group_tier_label"]] for row in profile["items"]),
+            "group-profile",
+        )
+
+    @app.get("/api/evaluation/group-profile/{group_id}")
+    def group_profile_detail(group_id: int, request: Request, scope: Literal["evaluated", "due"] = "evaluated"):
+        return load_group_profiles(request, scope, group_id)
 
     @app.get("/api/students/{student_id}/stage-evaluation")
     def student_stage_evaluation(
@@ -413,19 +456,10 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                     db, student_id, result["cycle"],
                     restricted=restricted,
                 )
-                current_pub = pub["publication_current"]
-                if current_pub is not None and (
-                    current_pub["snapshot"].get("params_version", 0) == result["params_version"]
-                ):
-                    snap = current_pub["snapshot"]
-                    result["total"] = snap.get("total", result["total"])
-                    result["research_weighted_total"] = snap.get(
-                        "research_weighted_total", result["research_weighted_total"]
-                    )
-                    result["items"] = snap.get("items", result["items"])
+                result = dict(load_effective_stage_portrait(db, actor["id"], student_id) or result)
                 result.update(
                     score_tier=score_tier(result["total"], result["top_threshold"], result["warning_threshold"]),
-                    mentor_group=_student_mentor_group(db, student_id, result["cycle"]),
+                    mentor_group=_student_mentor_group(db, actor["id"], student_id, result["cycle"]),
                     review_comparison=snapshot["comparison"],
                     review_context=review_context(snapshot),
                     review_can_write=can_write and not restricted,
@@ -575,6 +609,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
         from docx import Document
 
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             result, _ = authorized_stage(db, actor["id"], student_id)
             if result is None:
@@ -587,7 +622,7 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             if not allowed(db, actor["id"], "talent_evaluation", "export", stu["college"], stu["major"]):
                 deny(db, actor["id"], str(student_id), "缺少阶段评价导出授权")
             _, context_hash = _review_context_for(db, actor["id"], student_id, result)
-            mg = _student_mentor_group(db, student_id, result["cycle"])
+            mg = _student_mentor_group(db, actor["id"], student_id, result["cycle"])
             history = (
                 []
                 if result["thesis_restricted"] or result["research_restricted"]
@@ -599,6 +634,8 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
                 (student_id, result["cycle"], context_hash),
             ).fetchone()
             snapshot = comparison_snapshot(result)
+            multi_source = aggregate_student_multi_source(db, actor["id"], student_id, include_attribution=False)
+            result = load_effective_stage_portrait(db, actor["id"], student_id) or result
             report_no = f"AQP-REV-{student_id}-{result['cycle']}-{review_context(snapshot)[:8].upper()}"
 
         doc = Document()
@@ -643,6 +680,18 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             r[2].text = f"{item.get('weight', 0)}%"
             r[3].text = str(item.get("status", ""))
             r[4].text = str(item.get("basis", ""))
+
+        summary = doc.add_table(rows=1, cols=3)
+        for cell, heading in zip(summary.rows[0].cells, ("多源模块", "状态", "结论")):
+            cell.text = heading
+        for key, module in multi_source["modules"].items():
+            for cell, value in zip(summary.add_row().cells, (MODULE_LABELS[key], module["status"], module["headline"])):
+                cell.text = value
+        inference = multi_source["modules"]["triclass_inference"]["metrics"]
+        if inference.get("probabilities"):
+            doc.add_paragraph("小模型预测 · " + " / ".join(f"{label} {value:.1%}" for label, value in inference["probabilities"].items()))
+        if rag := inference.get("llm_rag"):
+            doc.add_paragraph(f"大模型 RAG 识别 · {rag['llm_label']}（置信度 {rag['confidence']}）")
 
         doc.add_heading("三、AI 评审专家详评报告", level=1)
         if exp_row:
@@ -1416,9 +1465,9 @@ class ScoreInput(BaseModel):
     rule_id: int | None = Field(default=None, ge=1)
 
 
-def _student_mentor_group(db: sqlite3.Connection, student_id: int, cycle: str) -> dict[str, Any] | None:
+def _student_mentor_group(db: sqlite3.Connection, actor: int, student_id: int, cycle: str) -> dict[str, Any] | None:
     rows = db.execute(
-        """SELECT r.group_id, r.start_date, r.end_date,
+        """SELECT r.student_id, r.mentor_id, r.group_id, r.start_date, r.end_date,
                   g.name AS group_name, g.group_number, g.college AS group_college, g.major AS group_major,
                   m.name AS mentor_name,
                   p.title AS mentor_title, p.direction AS mentor_direction
@@ -1430,6 +1479,7 @@ def _student_mentor_group(db: sqlite3.Connection, student_id: int, cycle: str) -
            ORDER BY (r.end_date IS NOT NULL), r.start_date DESC, r.id DESC""",
         (student_id,),
     ).fetchall()
+    rows = [row for row in rows if all(relation_allowed(db, actor, op, row) for op in ("view", "identity", "analyze"))]
     if not rows:
         return None
     first = rows[0]

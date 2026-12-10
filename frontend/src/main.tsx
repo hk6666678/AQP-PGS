@@ -429,6 +429,8 @@ function App() {
               csrf={session.csrf_token}
               focusStudentId={portraitTarget}
               onPortraitFocused={() => setPortraitTarget(null)}
+              onOpenTriclass={navGroups.some(group => group.items.some(([key]) => key === "triclass"))
+                ? () => navigate("triclass", resolveTitle("triclass", session.user.roles, "三分类模型与三方比对")) : undefined}
             />
           ) : page === "reports" ? (
             <ReportsPanel csrf={session.csrf_token} />

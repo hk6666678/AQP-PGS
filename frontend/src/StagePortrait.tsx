@@ -1,3 +1,4 @@
+import { MultiSourceSummaryMatrix, type JournalMatch, type MultiSource } from "./MultiSourceSummaryMatrix";
 import { CandidateWarningBlock, CandidateWarningPortrait } from "./CandidateWarningPortrait";
 import { useEffect, useState } from "react";
 import { StageExpertReview, type StageExpertReviewBlock } from "./StageExpertReview";
@@ -293,7 +294,13 @@ function LongitudinalTimeline({ studentId }: { studentId: number }) {
   );
 }
 
-export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: string }) {
+export function StagePortrait({ studentId, csrf, onOpenGroup, onOpenTriclass }: {
+  studentId: number;
+  csrf: string;
+  onOpenGroup?: (id: number) => void;
+  onOpenTriclass?: () => void;
+}) {
+  const [multiSource, setMultiSource] = useState<MultiSource>();
   const [portrait, setPortrait] = useState<Portrait | null>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
@@ -311,10 +318,17 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "阶段评价读取失败");
       }
     }
+    void fetch(`/api/evaluation/students/${studentId}/multi-source`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() as Promise<MultiSource> : undefined)
+      .then(data => { if (!controller.signal.aborted) setMultiSource(data); })
+      .catch(() => { if (!controller.signal.aborted) setMultiSource(undefined); });
     void load();
     return () => controller.abort();
   }, [studentId, revision]);
 
+  const journalMatches = (multiSource?.modules.research.metrics.journal_matches ?? []) as JournalMatch[];
+  const journalsByKey = new Map(journalMatches.map(match => [match.key, match]));
+  const groupId = multiSource?.modules.mentor_group.metrics.group_id;
   const researchItemScore = portrait?.research_score
     ?? portrait?.items.find((item) => item.name === "科研成果")?.score
     ?? null;
@@ -352,12 +366,18 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
             <span className="hero-metric-val">{portrait.warning_triggered ? "已触发预警" : "正常"}</span>
           </div>
         </div>
+        <a className="diagnosis-export-btn" href={`/api/students/${studentId}/stage-evaluation/dossier`} target="_blank" rel="noreferrer">
+          导出评审意见书（Word）
+        </a>
       </div>
 
+      {multiSource ? <MultiSourceSummaryMatrix data={multiSource} onOpenGroup={onOpenGroup} onOpenTriclass={onOpenTriclass} /> : null}
+
       {portrait.mentor_group && (
-        <section className="portrait-mentor-card" aria-label="所属导师组">
+        <section id="portrait-mentor" className="portrait-mentor-card" aria-label="所属导师组">
           <div className="portrait-mentor-head">
             <h4>所属导师组</h4>
+            {typeof groupId === "number" && onOpenGroup ? <button type="button" onClick={() => onOpenGroup(groupId)}>查看该课题组画像 →</button> : null}
             {portrait.mentor_group.score != null && (
               <span className="sr-pill">导师组实力 {portrait.mentor_group.score} 分</span>
             )}
@@ -392,7 +412,7 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         </section>
       )}
 
-      <div className="portrait-section-card">
+      <div id="portrait-dimensions" className="portrait-section-card">
         <h4>多维权重与分项得分</h4>
         <div className="cockpit-dimensions-grid">
           <DimensionRadar items={portrait.items} />
@@ -423,24 +443,31 @@ export function StagePortrait({ studentId, csrf }: { studentId: number; csrf: st
         </div>
       </div>
 
-      <div className="portrait-section-card">
+      <div id="portrait-research" className="portrait-section-card">
         <h4>科研成果明细 · 小论文与发明专利</h4>
         {portrait.research_version !== null ? <>
           <p>已核定成果明细小计 {portrait.research_confirmed_points ?? 0} 分 · 科研维度计分 {researchItemScore ?? "待核"} 分（满分 {portrait.research_cap ?? 100} 分，已直接计入上方综合分）</p>
           {portrait.research_restricted.length > 0 ? <p>{portrait.research_restricted.join("、")}评分查看权限不足</p> : null}
           {portrait.research_scores.length > 0 ? <div className="evaluation-table"><div className="table-wrap"><table><thead><tr>
-            <th>成果</th><th>署名</th><th>状态</th><th className="num">基础分</th><th className="num">个人实得分</th><th>计分依据</th>
-          </tr></thead><tbody>{portrait.research_scores.map(row => <tr key={row.kind + row.key}>
+            <th>成果</th><th>署名</th><th>状态</th><th className="num">基础分</th><th className="num">个人实得分</th><th>计分依据</th><th>期刊级别 / IF</th><th className="num">最新引用</th>
+          </tr></thead><tbody>{portrait.research_scores.map(row => {
+            const journal = row.kind === "论文" ? journalsByKey.get(row.key) : undefined;
+            return <tr key={row.kind + row.key}>
             <td>{row.title}<br/>{row.kind} · {row.key}</td><td>{row.role}</td><td>{row.status}</td>
             <td className="num">{row.base ?? "待核"}</td><td className="num">{row.personal ?? "待核"}</td>
             <td>{row.basis}{row.matches.length > 0 ? <div>目录命中 · {row.matches.join("、")}</div> : null}</td>
-          </tr>)}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果明细</p>}
+            <td>{[journal?.cas_quartile, journal?.ccf_rank, journal?.impact_factor != null ? `IF ${journal.impact_factor}` : ""].filter(Boolean).join(" / ") || "—"}</td>
+            <td className="num">{journal?.citation_count ?? "—"}</td>
+          </tr>;
+          })}</tbody></table></div></div> : <p>截至 {portrait.cutoff} 暂无可见计分成果明细</p>}
         </> : <p>当前阶段规则尚未配置科研成果模拟计分参数</p>}
       </div>
 
-      <LongitudinalTimeline key={studentId} studentId={studentId} />
-      <ThesisReviewPortrait portrait={portrait} csrf={csrf} onReviewed={() => setRevision((value) => value + 1)} />
-      <CandidateWarningPortrait portrait={portrait} />
+      <div id="portrait-timeline"><LongitudinalTimeline key={studentId} studentId={studentId} /></div>
+      <div id="portrait-thesis">
+        <ThesisReviewPortrait portrait={portrait} csrf={csrf} onReviewed={() => setRevision((value) => value + 1)} />
+      </div>
+      <div id="portrait-warning"><CandidateWarningPortrait portrait={portrait} /></div>
       <StageExpertReview key={portrait.review_context} portrait={portrait} studentId={studentId} csrf={csrf} />
     </> : <p>{portrait === null ? "该档案暂无阶段试算材料" : "正在读取阶段评价…"}</p>}
   </section>;

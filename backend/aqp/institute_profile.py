@@ -6,9 +6,12 @@ from typing import Any
 
 from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.eval_params import thresholds
+from aqp.portrait_aggregator import (
+    _group_directory,
+    _groups_for_student,
+    load_effective_stage_portrait,
+)
 from aqp.stage_expert_review import score_tier
-from aqp.stage_publication import current_publication, live_stage_portrait
-from aqp.stage_scoring import stage_portrait
 
 CATEGORIES = ("basic", "mentor_groups", "talent_evaluation")
 OPERATIONS = ("view", "identity", "analyze")
@@ -43,14 +46,10 @@ def institute_portrait(
         if exporting and not allowed(db, actor, "talent_evaluation", "export", student["college"], student["major"]):
             continue
         try:
-            portrait = stage_portrait(db, actor, student["id"], cycle)
+            portrait = load_effective_stage_portrait(db, actor, student["id"], cycle)
         except PermissionError:
             continue
         if portrait is not None and not portrait["thesis_restricted"]:
-            if cycle is not None and not portrait["research_restricted"]:
-                pub = current_publication(db, student["id"], cycle)
-                if pub is not None:
-                    portrait = live_stage_portrait(db, actor, student["id"], portrait, pub)
             seen_students.add(student["id"])
             groups.setdefault(portrait["stage"], []).append((student, portrait))
 
@@ -60,6 +59,7 @@ def institute_portrait(
         else f"普通学生（{warning:g}≤分数<{top:g}）"
     )
     stages = []
+    group_directory = _group_directory(db)
     for stage, rows in groups.items():
         evaluated = [(student, portrait) for student, portrait in rows if portrait["total"] is not None]
         selected = evaluated if scope == "evaluated" else rows
@@ -96,6 +96,12 @@ def institute_portrait(
                     "name": student["name"],
                     "total": portrait["total"],
                     "tier": score_tier(portrait["total"], top, warning) or "待补材料",
+                    "groups": [
+                        {"group_id": gid, "name": group_directory[gid]["name"]}
+                        for gid in dict.fromkeys(
+                            row["group_id"] for row in _groups_for_student(db, actor, student["id"], portrait["cutoff"])
+                        )
+                    ],
                     "candidate": bool(portrait["candidate_recommended"]),
                     "warning": bool(portrait["warning_triggered"]),
                 }
