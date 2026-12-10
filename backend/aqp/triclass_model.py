@@ -128,6 +128,7 @@ def _extract_cohort(db: sqlite3.Connection, actor_id: int, *, exporting: bool = 
                 "group_name": group_name,
                 "group_id": next(iter(groups)) if len(groups) == 1 else None,
                 "group_ids": list(groups),
+                "validation_groups": list(groups.items()) or [(None, "未归属课题组")],
                 "rag_visible": can_read_blind and can_analyze_courses and not p["thesis_restricted"] and not p["research_restricted"],
                 "research_id": s["research_id"],
                 "stage": p.get("stage", ""),
@@ -378,7 +379,7 @@ def _temporal_validation(
     if len(grades) < 2:
         return {"available": False, "reason": "样本仅含单一入学年级，暂无法执行跨届时间外验证"}
     latest = grades[-1]
-    tr_idx = [i for i, c in enumerate(cohort) if c.get("grade", "") != latest]
+    tr_idx = [i for i, c in enumerate(cohort) if c.get("grade", "") in grades[:-1]]
     te_idx = [i for i, c in enumerate(cohort) if c.get("grade", "") == latest]
     if len(tr_idx) < 4 or len(te_idx) < 2:
         return {"available": False, "reason": "按年级切分后训练或测试样本不足"}
@@ -425,6 +426,37 @@ def _group_validation(
     return results
 
 
+def _group_cross_validation(
+    cohort: list[dict[str, Any]],
+    features: np.ndarray,
+    labels: np.ndarray,
+    trainer: Callable[[np.ndarray, np.ndarray, int], tuple[dict[str, Any], np.ndarray, dict[str, Any]]],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """Hold out all members of each group before training the fold."""
+    by_group: dict[int | None, list[int]] = {}
+    names = {}
+    for index, row in enumerate(cohort):
+        for group_id, group_name in row.get("validation_groups", [(row.get("group_id"), row.get("group_name") or "未归属课题组")]):
+            by_group.setdefault(group_id, []).append(index)
+            names[group_id] = group_name
+    results: list[dict[str, Any]] = []
+    for group_id, test in sorted(by_group.items(), key=lambda item: (-len(item[1]), names[item[0]])):
+        held_out = set(test)
+        train = [index for index in range(len(cohort)) if index not in held_out]
+        row = {"group_id": group_id, "group_name": names[group_id], "support": len(test),
+               "train_size": len(train), "method": "leave_one_group_out",
+               "accuracy": None, "brier_score": None, "ece": None}
+        if len(train) >= 4:
+            artifact, _, _ = trainer(features[train], labels[train], seed)
+            probs = predict_from_artifact(artifact, features[test])
+            cal = _calibration_metrics(labels[test], probs)
+            row.update(accuracy=round(float((labels[test] == probs.argmax(axis=1)).mean()), 3),
+                       brier_score=cal["brier_score"], ece=cal["ece"])
+        results.append(row)
+    return results
+
+
 def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: float, seed: int) -> dict[str, Any]:
     X = np.asarray([c["features"] for c in cohort], dtype=np.float64)
     y = np.asarray([c["rule_class"] for c in cohort], dtype=int)
@@ -453,6 +485,7 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
     calibration = _calibration_metrics(y[te_idx], te_probs)
     temporal = _temporal_validation(cohort, trainer, seed)
     by_group = _group_validation([cohort[i] for i in te_idx], y[te_idx], te_pred, te_probs)
+    cross_validation = _group_cross_validation(cohort, X, y, trainer, seed)
     importance = sorted(
         [
             {"key": FEATURE_KEYS[i], "label": FEATURE_NAMES[FEATURE_KEYS[i]], "importance": round(float(imp[i]), 3)}
@@ -470,6 +503,9 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
                 "student_number": row["student_number"],
                 "name": row["name"],
                 "major": row["major"],
+                "research_id": row["research_id"],
+                "group_id": row["group_id"],
+                "group_name": row["group_name"],
                 "stage": row["stage"],
                 "total": row["total"],
                 "rule_label": row["rule_label"],
@@ -492,6 +528,7 @@ def _run_training(cohort: list[dict[str, Any]], algorithm: str, train_ratio: flo
         "calibration": calibration,
         "temporal_validation": temporal,
         "group_validation": by_group,
+        "group_cross_validation": cross_validation,
         "governance_notice": GOVERNANCE_NOTICE,
         "feature_importance": importance,
         "predictions": predictions,
@@ -542,11 +579,16 @@ def _model_report(db, actor_id, model):
             report[key] = json.loads(model[f"{key}_json"])
     report["governance_notice"] = GOVERNANCE_NOTICE
     if can_read_full_report:
+        cross_validation = report["training_summary"].pop("group_cross_validation", None)
+        if cross_validation is not None:
+            report["group_cross_validation"] = cross_validation
         if model["scope_key"] != "school":
-            group_names = memo(db, ("triclass_report_visible_groups", actor_id), lambda: {
-                row["group_name"] for row in _extract_cohort(db, actor_id)
-            })
+            memberships = memo(db, ("triclass_report_visible_groups", actor_id), lambda: _extract_cohort(db, actor_id))
+            group_names = {row["group_name"] for row in memberships}
+            group_ids = {group_id for row in memberships for group_id, _ in row["validation_groups"]}
             report["group_validation"] = [row for row in report["group_validation"] if row["group_name"] in group_names]
+            if cross_validation is not None:
+                report["group_cross_validation"] = [row for row in cross_validation if row["group_id"] in group_ids]
         report["class_distribution"] = report["training_summary"].pop("class_distribution", {})
     return report
 
@@ -580,11 +622,15 @@ def _predict_rows(db, model, cohort, *, explain=True):
             labels.add(llm_result["llm_label"])
         attributions, path = explain_prediction(artifact, row["features"], probs) if explain else ([], [])
         predictions.append({
-            **{key: value for key, value in row.items() if key not in ("features", "rule_class", "rag_visible", "group_ids")},
+            **{key: value for key, value in row.items() if key not in ("features", "rule_class", "rag_visible", "group_ids", "validation_groups")},
             "model_label": model_label, "probs": dict(zip(CLASS_LABELS, np.round(probs, 3).tolist())),
             "llm_result": llm_result, "disagreement": len(labels) > 1,
             "three_way_status": "存在分歧" if len(labels) > 1 else "三方一致" if llm_result else "规则与模型一致",
             "feature_attributions": attributions, "decision_path": path,
+            **({"tree_inputs": [
+                {"label": FEATURE_NAMES[key], "value": value, "used": any(step["feature"] == key for step in path)}
+                for key, value in zip(FEATURE_KEYS, row["features"])
+            ]} if explain and artifact["type"] == "decision_tree" else {}),
         })
     return predictions
 
@@ -617,6 +663,35 @@ def infer_student_from_latest(
     }
 
 
+def predict_cohort(
+    db: sqlite3.Connection, actor_id: int, model: sqlite3.Row | None, *,
+    major: str | None = None, group_id: int | None = None, student_id: int | None = None,
+    only_disagreement: bool = False,
+) -> dict[str, Any]:
+    cohort = [
+        row for row in _extract_cohort(db, actor_id, student_id=student_id)
+        if (major is None or row["major"] == major) and (group_id is None or group_id in row["group_ids"])
+    ] if model else []
+    predictions = _predict_rows(db, model, cohort) if model else []
+    if only_disagreement:
+        predictions = [row for row in predictions if row["disagreement"]]
+    summary = {"counts": dict.fromkeys(CLASS_LABELS, 0), "by_major": {}, "by_group": {},
+               "disagreement_count": 0, "three_way_consistency_rate": None}
+    three_way_count = three_way_agree = 0
+    for row in predictions:
+        label = row["model_label"]
+        summary["counts"][label] += 1
+        for field, key in (("by_major", "major"), ("by_group", "group_name")):
+            summary[field].setdefault(row[key], dict.fromkeys(CLASS_LABELS, 0))[label] += 1
+        summary["disagreement_count"] += row["disagreement"]
+        three_way_count += bool(row["llm_result"])
+        three_way_agree += row["three_way_status"] == "三方一致"
+    if three_way_count:
+        summary["three_way_consistency_rate"] = three_way_agree / three_way_count
+    return {"model_meta": _model_report(db, actor_id, model) if model else None,
+            "summary": summary, "predictions": predictions}
+
+
 def register_triclass_model(
     app: FastAPI,
     path: Path,
@@ -641,7 +716,8 @@ def register_triclass_model(
                 ).fetchone()[0]
                 trained_at = int(time.time())
                 db.execute("UPDATE triclass_model_runs SET is_active=0 WHERE scope_key=? AND is_active=1", (scope,))
-                serialized = [FEATURE_KEYS, artifact, {**run["training_summary"], "class_distribution": run["class_distribution"]},
+                serialized = [FEATURE_KEYS, artifact, {**run["training_summary"],                  "class_distribution": run["class_distribution"],
+                         "group_cross_validation": run["group_cross_validation"]},
                               run["metrics"], run["calibration"], run["temporal_validation"],
                               run["group_validation"], run["feature_importance"]]
                 model_id = db.execute(
@@ -718,28 +794,8 @@ def register_triclass_model(
             model = load_active_model(db, actor_id, model_id)
             if model_id is not None and model is None:
                 raise HTTPException(404, "未找到授权模型")
-            cohort = [
-                row for row in _extract_cohort(db, actor_id, student_id=student_id)
-                if (major is None or row["major"] == major) and (group_id is None or group_id in row["group_ids"])
-            ] if model else []
-            predictions = _predict_rows(db, model, cohort) if model else []
-            if only_disagreement:
-                predictions = [row for row in predictions if row["disagreement"]]
-            summary = {"counts": dict.fromkeys(CLASS_LABELS, 0), "by_major": {}, "by_group": {},
-                       "disagreement_count": 0, "three_way_consistency_rate": None}
-            three_way_count = three_way_agree = 0
-            for row in predictions:
-                label = row["model_label"]
-                summary["counts"][label] += 1
-                for field, key in (("by_major", "major"), ("by_group", "group_name")):
-                    summary[field].setdefault(row[key], dict.fromkeys(CLASS_LABELS, 0))[label] += 1
-                summary["disagreement_count"] += row["disagreement"]
-                three_way_count += bool(row["llm_result"])
-                three_way_agree += row["three_way_status"] == "三方一致"
-            if three_way_count:
-                summary["three_way_consistency_rate"] = three_way_agree / three_way_count
-            return {"model_meta": _model_report(db, actor_id, model) if model else None,
-                    "summary": summary, "predictions": predictions}
+            return predict_cohort(db, actor_id, model, major=major, group_id=group_id,
+                                  student_id=student_id, only_disagreement=only_disagreement)
 
     @app.post("/api/triclass/llm-classify/{student_id}")
     def llm_rag_classify(student_id: int, body: LlmClassifyRequest, request: Request) -> dict[str, Any]:

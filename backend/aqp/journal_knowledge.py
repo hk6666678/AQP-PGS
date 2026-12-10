@@ -100,6 +100,59 @@ def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, An
     raise HTTPException(502, "未能从 OpenAlex / Crossref 检索到该论文的引用数据，请检查网络或论文标题/DOI")
 
 
+def journal_catalogue(db: sqlite3.Connection, q: str = "") -> dict[str, Any]:
+    like = f"%{q.strip()}%"
+    rows = db.execute(
+        """SELECT id, name, issn, discipline, cas_quartile, ccf_rank,
+                  impact_factor, importance_points, catalogue,
+                  version_label, effective_from, effective_to, source_url, updated_at
+           FROM journal_knowledge
+           WHERE (? = '' OR name LIKE ? OR issn LIKE ? OR catalogue LIKE ? OR discipline LIKE ?)
+           ORDER BY importance_points DESC, name ASC""",
+        (q.strip(), like, like, like, like),
+    ).fetchall()
+    return {"items": [dict(r) for r in rows], "total": len(rows)}
+
+
+def citation_papers(
+    db: sqlite3.Connection, actor_id: int, roles: list[str], *,
+    student_id: int | None = None, require_analysis: bool = False,
+) -> dict[str, Any]:
+    is_platform_admin = "platform_admin" in roles
+    rows = db.execute(
+        """SELECT o.id, o.business_key, o.payload,
+                  (SELECT count FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_count,
+                  (SELECT source_department FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_source,
+                  (SELECT snapshot_date FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_date
+           FROM research_outputs o WHERE o.active=1 ORDER BY o.id DESC"""
+    ).fetchall()
+    items = []
+    for r in rows:
+        p = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
+        participants = p.get("participants") or []
+        if (require_analysis or student_id is not None or not is_platform_admin) and not any(
+            (access := current_participant(db, actor_id, "research_papers", "view", participant))[0]
+            and (student_id is None or (access[1] is not None and access[1]["id"] == student_id))
+            and (not require_analysis or current_participant(db, actor_id, "research_papers", "analyze", participant)[0])
+            for participant in participants
+        ):
+            continue
+        items.append(
+            {
+                "id": int(r["id"]),
+                "business_key": r["business_key"],
+                "title": p.get("title") or p.get("题名") or r["business_key"],
+                "journal": p.get("journal") or p.get("期刊") or "",
+                "year": p.get("year") or p.get("年度") or "",
+                "doi": p.get("doi") or p.get("DOI") or "",
+                "citation_count": r["citation_count"],
+                "citation_source": r["citation_source"],
+                "citation_date": r["citation_date"],
+            }
+        )
+    return {"items": items, "total": len(items)}
+
+
 def register_journal_knowledge(
     app: FastAPI,
     path: Path,
@@ -109,17 +162,7 @@ def register_journal_knowledge(
     def list_journals(request: Request, q: str = "") -> dict[str, Any]:
         with connection(path) as db:
             current(db, request)
-            like = f"%{q.strip()}%"
-            rows = db.execute(
-                """SELECT id, name, issn, discipline, cas_quartile, ccf_rank,
-                          impact_factor, importance_points, catalogue,
-                          version_label, effective_from, effective_to, source_url, updated_at
-                   FROM journal_knowledge
-                   WHERE (? = '' OR name LIKE ? OR issn LIKE ? OR catalogue LIKE ? OR discipline LIKE ?)
-                   ORDER BY importance_points DESC, name ASC""",
-                (q.strip(), like, like, like, like),
-            ).fetchall()
-            return {"items": [dict(r) for r in rows], "total": len(rows)}
+            return journal_catalogue(db, q)
 
     @app.post("/api/journal-knowledge")
     def upsert_journal(body: JournalPayload, request: Request) -> dict[str, Any]:
@@ -229,36 +272,7 @@ def register_journal_knowledge(
     def list_papers_for_citations(request: Request) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
-            is_platform_admin = "platform_admin" in json.loads(actor["roles"])
-            rows = db.execute(
-                """SELECT o.id, o.business_key, o.payload,
-                          (SELECT count FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_count,
-                          (SELECT source_department FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_source,
-                          (SELECT snapshot_date FROM research_citations c WHERE c.output_id=o.id ORDER BY c.snapshot_date DESC, c.version DESC LIMIT 1) AS citation_date
-                   FROM research_outputs o WHERE o.active=1 ORDER BY o.id DESC"""
-            ).fetchall()
-            items = []
-            for r in rows:
-                p = json.loads(r["payload"]) if isinstance(r["payload"], str) else {}
-                if not is_platform_admin and not any(
-                    current_participant(db, actor["id"], "research_papers", "view", participant)[0]
-                    for participant in p.get("participants") or []
-                ):
-                    continue
-                items.append(
-                    {
-                        "id": int(r["id"]),
-                        "business_key": r["business_key"],
-                        "title": p.get("title") or p.get("题名") or r["business_key"],
-                        "journal": p.get("journal") or p.get("期刊") or "",
-                        "year": p.get("year") or p.get("年度") or "",
-                        "doi": p.get("doi") or p.get("DOI") or "",
-                        "citation_count": r["citation_count"],
-                        "citation_source": r["citation_source"],
-                        "citation_date": r["citation_date"],
-                    }
-                )
-            return {"items": items, "total": len(items)}
+            return citation_papers(db, actor["id"], json.loads(actor["roles"]))
 
     @app.post("/api/journal-knowledge/citations/fetch/{output_id}")
     def fetch_paper_citation(output_id: int, request: Request) -> dict[str, Any]:

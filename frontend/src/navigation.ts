@@ -178,7 +178,8 @@ export function allowedPagesFor(roles: Role[]): Set<string> {
 }
 
 export function readHashPage(): string {
-  const raw = window.location.hash.replace(/^#\/?/, "").trim();
+  const hash = window.location.hash.replace(/^#\/?/, "").trim();
+  const raw = /^triclass\/(?:train|validate|analyze)$/.test(hash) ? "triclass" : hash;
   return raw;
 }
 

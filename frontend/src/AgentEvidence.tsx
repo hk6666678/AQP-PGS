@@ -1,3 +1,4 @@
+import { moduleLabels } from "./MultiSourceSummaryMatrix";
 import { EvidenceDetails, evidenceLabel } from "./EvidenceDetails";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -9,7 +10,42 @@ const sourceNames: Record<string, string> = {
 };
 
 export function AgentEvidence({ data }: { data: unknown }) {
-  if (!record(data) || !("peer_outputs" in data)) return <EvidenceDetails data={data} />;
+  if (!record(data)) return <EvidenceDetails data={data} />;
+  if (record(data.overall_verdict) && record(data.modules)) {
+    return <div className="signal-evidence">
+      <p>{String(data.overall_verdict.summary_sentence ?? "")}</p>
+      <ul>{Object.entries(data.modules).map(([key, module]) => record(module) &&
+        <li key={key}><span className="sr-pill">{moduleLabels[key as keyof typeof moduleLabels] ?? evidenceLabel(key)}</span>{" "}{String(module.headline ?? "")}</li>)}</ul>
+      <details><summary>多源指标明细</summary><EvidenceDetails data={data.modules} /></details>
+    </div>;
+  }
+  if (Array.isArray(data.items) && data.items.some(row => record(row) && "group_id" in row)) {
+    return <>
+      <div className="table-wrap"><table aria-label="课题组排行依据">
+        <thead><tr><th>课题组</th><th>授权学生</th><th>拔尖率</th><th>盲审反推指数</th></tr></thead>
+        <tbody>{data.items.filter(record).map(row => <tr key={String(row.group_id)}>
+          <th>{String(row.group_name)}</th><td>{String(row.student_count)}</td>
+          <td>{String(row.top_rate)}%</td><td>{record(row.blind_ability) ? String(row.blind_ability.ability_index ?? "—") : "—"}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <details><summary>课题组指标明细</summary><EvidenceDetails data={data.items} /></details>
+    </>;
+  }
+  if (record(data.model_meta) && record(data.model_meta.metrics)) {
+    const model = data.model_meta;
+    const metrics = data.model_meta.metrics;
+    const calibration = record(model.calibration) ? model.calibration : {};
+    return <div className="signal-evidence">
+      <div className="signal-metrics">
+        <div><span>测试集准确率</span><strong>{typeof metrics.accuracy === "number" ? (metrics.accuracy * 100).toFixed(1) + "%" : "—"}</strong></div>
+        <div><span>Brier</span><strong>{String(calibration.brier_score ?? "—")}</strong></div>
+        <div><span>ECE</span><strong>{String(calibration.ece ?? "—")}</strong></div>
+      </div>
+      <EvidenceDetails data={data.summary} />
+      <details><summary>验证与推理明细</summary><EvidenceDetails data={{ model_meta: model, predictions: data.predictions }} /></details>
+    </div>;
+  }
+  if (!("peer_outputs" in data)) return <EvidenceDetails data={data} />;
   const { peer_outputs: peer, course_trend: course, ...other } = data;
   return <div className="signal-evidence">
     <section><h4>同届成果对比</h4>

@@ -9,11 +9,13 @@ const tongjiMajorNames = new Set(tongjiMajors);
 
 type Student = { id: number; research_id: string; name?: string | null };
 
-export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, onOpenTriclass }: {
+export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, focusGroup, onGroupFocused, onOpenTriclass }: {
   csrf: string;
   /** Student sent over from another page (e.g. the thesis workbench); shown once, then cleared by the caller. */
   focusStudentId?: number | null;
   onPortraitFocused?: () => void;
+  focusGroup?: { id: number | null } | null;
+  onGroupFocused?: () => void;
   onOpenTriclass?: () => void;
 }) {
   const [view, setView] = useState<"student" | "group">("student");
@@ -99,6 +101,12 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, onOpe
     selectStudent(focusStudentId);
     onPortraitFocused?.();
   }, [focusStudentId, onPortraitFocused]);
+
+  useEffect(() => {
+    if (!focusGroup) return;
+    openGroup(focusGroup.id);
+    onGroupFocused?.();
+  }, [focusGroup, onGroupFocused]);
 
   const profilesById = new Map(profileStudents.map(student => [student.id, student]));
   const groups = new Map(profileStudents.flatMap(student => (student.groups ?? []).map(group => [group.group_id, group.name] as const)));

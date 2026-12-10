@@ -4,6 +4,14 @@ import { AgentEvidence } from "./AgentEvidence";
 import { CultivationOverview, type EvidenceTarget } from "./CultivationOverview";
 import { useEffect, useRef, useState } from "react";
 
+type AgentAction = {
+  kind: "open_portrait" | "open_group_profile" | "open_page";
+  label: string;
+  student_id?: number;
+  group_id?: number | null;
+  page?: string;
+};
+
 type ModelStatus = { available: boolean; message: string };
 type AlertFacts = { filters?: {student_id:number}; evidence_actions?: (Omit<EvidenceTarget,"student"> & {label:string})[] };
 type PlanScope = { tool: string; college?: string; major?: string };
@@ -16,13 +24,25 @@ type Turn = {
     plan?: PlanScope;
     plans?: PlanScope[];
     needs_student_number?: boolean;
+    ui_actions?: AgentAction[];
     evidence_links: { label: string; url: string }[];
     tool_result: unknown;
   };
   error?: string;
 };
 
-export function AgentPanel({ csrf }: { csrf: string }) {
+export function AgentPanel({ csrf, onOpenPortrait, onOpenGroupProfile, onNavigatePage }: {
+  csrf: string;
+  onOpenPortrait?: (id: number) => void;
+  onOpenGroupProfile?: (id?: number) => void;
+  onNavigatePage?: (page: string) => void;
+}) {
+  function openAction(action: AgentAction) {
+    if (action.kind === "open_portrait" && action.student_id) onOpenPortrait?.(action.student_id);
+    if (action.kind === "open_group_profile") onOpenGroupProfile?.(action.group_id ?? undefined);
+    if (action.kind === "open_page" && action.page) onNavigatePage?.(action.page);
+  }
+
   const [target, setTarget] = useState<EvidenceTarget>();
   const [status, setStatus] = useState<ModelStatus>();
   const [question, setQuestion] = useState("");
@@ -217,6 +237,9 @@ export function AgentPanel({ csrf }: { csrf: string }) {
                         <button type="button" key={action.record ?? action.kind} onClick={() =>
                           setTarget({...action, student})}>{action.label}{action.date && `（${action.date}）`}</button>);
                     })()}
+                    {turn.result.ui_actions?.map((action, index) => (
+                      <button key={index} type="button" className="secondary" onClick={() => openAction(action)}>{action.label}</button>
+                    ))}
                     {turn.result.evidence_links.map((link) => <a key={link.url} href={link.url}>{link.label}</a>)}
                   </div>
                   <details>
@@ -259,7 +282,14 @@ export function AgentPanel({ csrf }: { csrf: string }) {
       </ValidatedForm>
       {!turns.length && !pending && status?.available && (
         <div className="agent-suggestions" aria-label="示例提问">
-          {["目前系统多少学生？", "学号 23501006 的学生有哪些培养预警？", "查询规则编号 1 的 2027 年五年滚动基准分位"].map((example) => (
+          {[
+            "目前系统多少学生？",
+            "研究院当前拔尖、普通和预警学生总体分布如何？",
+            "对比 6 个课题组的画像评价与盲审反推能力排行",
+            "查看最新三分类模型的验证准确率、校准指标与三方分歧样本",
+            "检索评价知识库中的拔尖学生识别与预警触发标准",
+            "查询当前生效的阶段评价权重与分档阈值",
+          ].map((example) => (
             <button className="secondary" key={example} type="button" onClick={() => {
               setQuestion(example);
               questionField.current?.focus();

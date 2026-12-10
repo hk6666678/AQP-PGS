@@ -3944,3 +3944,27 @@ label { margin-bottom: 16px; }
 .group-radar svg { display: block; width: 100%; }
 .group-radar figcaption { color: #576b8a; text-align: center; }
 [aria-label="课题组排行"] progress { display: block; width: 5rem; accent-color: #068176; }
+
+.triclass-workbench .sr-two-col > * { min-width: 0; }
+.triclass-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-block: 4px 12px;
+}
+.triclass-tabs [role="tab"] { min-height: 44px; padding-inline: 8px; }
+.triclass-train-config {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.triclass-train-config legend { margin-bottom: 12px; font-weight: 700; }
+.triclass-algorithms { display: flex; flex-wrap: wrap; gap: 8px; }
+.triclass-algorithms label { cursor: pointer; }
+.triclass-algorithms label:has(:checked) { box-shadow: inset 0 0 0 1px #0f766e; }
+.triclass-workbench .table-wrap { max-width: 100%; }
+.triclass-tree-inputs { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-left: 18px; }

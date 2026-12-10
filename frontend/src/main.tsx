@@ -105,6 +105,7 @@ function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [navLabel, setNavLabel] = useState(HOME_LABEL);
   const [page, setPage] = useState(HOME_PAGE);
+  const [groupTarget, setGroupTarget] = useState<{ id: number | null } | null>(null);
   const [portraitTarget, setPortraitTarget] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => {
     try {
@@ -257,6 +258,24 @@ function App() {
     }
   }
 
+  function openPortrait(studentId: number) {
+    setGroupTarget(null);
+    setPortraitTarget(studentId);
+    navigate("evaluation", HOME_LABEL);
+  }
+
+  function openGroupProfile(groupId?: number) {
+    setPortraitTarget(null);
+    setGroupTarget({ id: groupId ?? null });
+    navigate("evaluation", HOME_LABEL);
+  }
+
+  function openAgentPage(target: string) {
+    if (session && [...navGroups, ...secondaryGroups].some(group => group.items.some(([key]) => key === target))) {
+      navigate(target, resolveTitle(target, session.user.roles, target));
+    }
+  }
+
   return (
     <div className="workspace">
       <aside className="workspace-sidebar">
@@ -391,7 +410,7 @@ function App() {
           ) : page === "import_wizard" ? (
             <ImportWizardPanel csrf={session.csrf_token} onNavigate={navigate} />
           ) : page === "triclass" ? (
-            <TriclassModelPanel csrf={session.csrf_token} />
+            <TriclassModelPanel csrf={session.csrf_token} onOpenPortrait={openPortrait} />
           ) : page === "knowledge_base" ? (
             <KnowledgeBasePanel csrf={session.csrf_token} />
           ) : page === "journal_knowledge" ? (
@@ -413,21 +432,20 @@ function App() {
           ) : page === "thesis_quality" ? (
             <ThesisQuality
               csrf={session.csrf_token}
-              onOpenPortrait={(studentId) => {
-                setPortraitTarget(studentId);
-                navigate("evaluation", HOME_LABEL);
-              }}
+              onOpenPortrait={openPortrait}
             />
           ) : page === "rules" ? (
             <BusinessRulesPanel csrf={session.csrf_token} />
           ) : page === "factors" ? (
             <CultivationFactors />
           ) : page === "overview" ? (
-            <AgentPanel csrf={session.csrf_token} />
+            <AgentPanel csrf={session.csrf_token} onOpenPortrait={openPortrait} onOpenGroupProfile={openGroupProfile} onNavigatePage={openAgentPage} />
           ) : page === "evaluation" ? (
             <EvaluationPanel
               csrf={session.csrf_token}
               focusStudentId={portraitTarget}
+              focusGroup={groupTarget}
+              onGroupFocused={() => setGroupTarget(null)}
               onPortraitFocused={() => setPortraitTarget(null)}
               onOpenTriclass={navGroups.some(group => group.items.some(([key]) => key === "triclass"))
                 ? () => navigate("triclass", resolveTitle("triclass", session.user.roles, "三分类模型与三方比对")) : undefined}
@@ -457,7 +475,7 @@ function App() {
               <FeedbackPanel student csrf={session.csrf_token} />
             </>
           ) : (
-            <AgentPanel csrf={session.csrf_token} />
+            <AgentPanel csrf={session.csrf_token} onOpenPortrait={openPortrait} onOpenGroupProfile={openGroupProfile} onNavigatePage={openAgentPage} />
           )}
         </Suspense>
       </main>

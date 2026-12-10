@@ -604,6 +604,43 @@ def _official_blind_review_score(
     return round(sum(per_review) / len(per_review), 2), len(per_review)
 
 
+def stored_paper_review(db: sqlite3.Connection, paper: sqlite3.Row) -> dict[str, Any]:
+    """Read the review for a specific, already-authorized paper version."""
+    version_id = int(paper["id"])
+    official_score, official_count = _official_blind_review_score(db, version_id)
+    base: dict[str, Any] = {"thesis_paper": _paper_metadata(paper), "thesis_items": []}
+    if official_score is not None:
+        return {
+            **base, "thesis_status": "已评阅", "thesis_source": "真实盲审专家评阅",
+            "thesis_score": official_score, "thesis_official_blind_count": official_count,
+            "thesis_summary": f"该版本有 {official_count} 份真实匿名盲审专家打分，百分制均分 {official_score:g}。",
+        }
+    parsed = json.loads(paper["result"]) if paper["result"] else {}
+    for row in db.execute(
+        """SELECT * FROM paper_thesis_reviews WHERE version_id=? AND status IN ('succeeded','partial')
+           ORDER BY (status='succeeded') DESC, id DESC""",
+        (version_id,),
+    ):
+        if not _is_official_review_row(row):
+            continue
+        rubric = db.execute(
+            "SELECT * FROM simulation_thesis_rubrics WHERE version=? ORDER BY display_order, criterion_key",
+            (row["rubric_version"],),
+        ).fetchall()
+        if not rubric or sum(criterion["weight_percent"] for criterion in rubric) != 100:
+            continue
+        items, score = _reverify_stored_items(
+            json.loads(row["result"]).get("items"), rubric, parsed.get("pages", []), parsed.get("sections", []),
+        )
+        return {
+            **base, "thesis_status": "已评阅" if score is not None else "依据待核",
+            "thesis_source": format_source(row), "thesis_version": row["rubric_version"],
+            "thesis_items": items, "thesis_score": score,
+            "thesis_summary": (row["summary"] if score is not None else "已有模型模拟评阅，部分分项仍需核验。"),
+        }
+    return {**base, "thesis_status": "暂无评阅", "thesis_summary": "该论文版本暂无可用的正式盲审或标准模拟评阅。"}
+
+
 def thesis_portrait(
     db: sqlite3.Connection,
     actor: int,

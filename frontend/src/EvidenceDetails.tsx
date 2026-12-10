@@ -24,6 +24,11 @@ const labels: Record<string, string> = {
   mobility: "学籍异动", course_trend: "课程趋势", output_trend: "成果增量", blind_review: "盲审",
   milestone_trends: "选题与中期趋势", peer_outputs: "同届成果对比", signal: "判断结果",
   model_version: "模型版本", semantic_features: "智能特征", author_innovation_claim: "作者自述创新点",
+  overall_verdict: "综合画像结论", three_way_consistency: "三方一致性", blind_ability: "盲审反推能力",
+  top_rate: "拔尖率", ability_index: "能力指数", brier_score: "Brier 分数", ece: "期望校准误差",
+  completeness_score: "导入完整性得分", model_meta: "当前生效模型", group_validation: "按课题组验证",
+  temporal_validation: "跨届验证", accuracy: "准确率", confusion_matrix: "混淆矩阵",
+  predictions: "预测结果", feature_attributions: "特征归因", governance_notice: "研究用途声明",
   research_question: "研究问题", method: "研究方法", outcome_description: "研究成果描述",
 };
 
