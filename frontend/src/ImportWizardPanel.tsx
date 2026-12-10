@@ -126,7 +126,7 @@ export function ImportWizardPanel({
             role="tab"
             aria-selected={step === s.id}
             className={`iw-step${step === s.id ? " is-active" : ""}`}
-            onClick={() => setStep(s.id)}
+            onClick={() => { setStep(s.id); setError(""); }}
           >
             <strong>{s.title}</strong>
             <span>{s.sub}</span>
@@ -134,7 +134,7 @@ export function ImportWizardPanel({
         ))}
       </div>
 
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       {((step === 1 ? studentResult : step === 2 ? mentorResult : null)?.account_sync.conflicts.length ?? 0) > 0 && (
         <p role="status">账号同步存在冲突，请在审计查询中核对账号同步记录。</p>

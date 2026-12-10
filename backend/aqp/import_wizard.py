@@ -18,32 +18,60 @@ from aqp.store import audit, connection
 from aqp.tabular import excel_rows
 
 
+def _extract_table_rows(
+    raw_rows: list[tuple[int, list[str]]],
+    required: dict[str, tuple[str, ...]],
+) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
+    if not raw_rows:
+        return [], []
+    header_idx: int | None = None
+    for idx in range(min(5, len(raw_rows))):
+        candidate = raw_rows[idx][1]
+        if all(not set(candidate).isdisjoint(aliases) for aliases in required.values()):
+            header_idx = idx
+            break
+    if header_idx is None:
+        first_nonempty = next((c for c in raw_rows[0][1] if c), "")
+        header_idx = 1 if first_nonempty.upper() == "AQP-PGS" and len(raw_rows) > 1 else 0
+    header = raw_rows[header_idx][1]
+    rows: list[tuple[int, dict[str, str]]] = []
+    for number, vals in raw_rows[header_idx + 1 :]:
+        item = {
+            header[i]: vals[i] if i < len(vals) else ""
+            for i in range(len(header))
+            if header[i]
+        }
+        if any(item.values()):
+            rows.append((number, item))
+            if len(rows) > 20000:
+                raise HTTPException(422, "数据行数超过20000")
+    return header, rows
+
+
 def read_import_table(
     filename: str, raw: bytes, required: dict[str, tuple[str, ...]],
 ) -> list[tuple[int, dict[str, str]]]:
     lower = (filename or "").lower()
-    rows: list[tuple[int, dict[str, str]]] = []
+    raw_rows: list[tuple[int, list[str]]] = []
     if lower.endswith(".csv"):
         text = raw.decode("utf-8-sig", errors="replace")
-        reader = csv.DictReader(io.StringIO(text))
-        header = [name.strip() for name in reader.fieldnames or []]
-        for number, row in enumerate(reader, 2):
-            cleaned = {str(k).strip(): str(v or "").strip() for k, v in row.items() if k is not None}
-            if any(cleaned.values()):
-                rows.append((number, cleaned))
-                if len(rows) > 20000:
+        for number, vals in enumerate(csv.reader(io.StringIO(text)), 1):
+            cleaned = [str(c or "").strip() for c in vals]
+            if any(cleaned):
+                raw_rows.append((number, cleaned))
+                if len(raw_rows) > 20010:
                     raise HTTPException(422, "数据行数超过20000")
     elif lower.endswith(".xlsx"):
         with excel_rows(raw) as it:
-            header = [str(c or "").strip() for c in next(it, ())]
-            for number, vals in enumerate(it, 2):
-                item = {header[i]: str(vals[i] if i < len(vals) and vals[i] is not None else "").strip() for i in range(len(header)) if header[i]}
-                if any(item.values()):
-                    rows.append((number, item))
-                    if len(rows) > 20000:
+            for number, vals in enumerate(it, 1):
+                cleaned = [str(c if c is not None else "").strip() for c in vals]
+                if any(cleaned):
+                    raw_rows.append((number, cleaned))
+                    if len(raw_rows) > 20010:
                         raise HTTPException(422, "数据行数超过20000")
     else:
         raise HTTPException(400, "仅支持 .xlsx 或 .csv 文件")
+    header, rows = _extract_table_rows(raw_rows, required)
     if not header or not any(header):
         raise HTTPException(422, "文件为空，请使用带表头和数据行的模板")
     missing = [label for label, aliases in required.items() if set(header).isdisjoint(aliases)]
@@ -177,7 +205,7 @@ def register_import_wizard(
             for number, row in rows:
                 sn = _pick(row, *columns["学号"])
                 name = _pick(row, *columns["姓名"])
-                college = _pick(row, "学院", "college") or "经济与管理学院"
+                college = _pick(row, "所属学院", "学院", "college") or "经济与管理学院"
                 major = _pick(row, "专业", "major") or "管理科学与工程"
                 level = _pick(row, "层次", "培养层次", "level", "degree_level") or "硕士"
                 ey_raw = _pick(row, "入学年份", "年级", "entry_year") or "2024"
@@ -225,7 +253,7 @@ def register_import_wizard(
             actor, _ = current(db, request)
             require_admin(actor)
         raw = await read_limited(file)
-        columns = {"导师工号": ("导师工号", "工号", "mentor_number"), "姓名": ("姓名", "导师姓名", "name")}
+        columns = {"导师工号": ("导师工号", "导师业务编号", "工号", "mentor_number"), "姓名": ("姓名", "导师姓名", "name")}
         rows = read_import_table(file.filename or "upload.xlsx", raw, columns)
         inserted = 0
         skipped_duplicate = 0
@@ -242,7 +270,7 @@ def register_import_wizard(
             for number, row in rows:
                 mn = _pick(row, *columns["导师工号"])
                 name = _pick(row, *columns["姓名"])
-                college = _pick(row, "学院", "college") or "经济与管理学院"
+                college = _pick(row, "所属学院", "学院", "college") or "经济与管理学院"
                 major = _pick(row, "专业", "major") or "管理科学与工程"
                 if not mn or not name:
                     missing = "、".join(field for field, value in (("导师工号", mn), ("姓名", name)) if not value)
