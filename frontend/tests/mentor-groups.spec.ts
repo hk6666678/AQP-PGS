@@ -137,8 +137,15 @@ test("mentor directories relationships facts and revocation", async ({
       "b = io.BytesIO(); w.save(b); sys.stdout.buffer.write(b.getvalue())",
     ].join("\n"), student.data["学号"]], { env: { ...process.env, PYTHONUTF8: "1" } }),
   };
+  const autoInput = importPanel.getByLabel("任意导师/课题组/学生关系 Excel");
+  await autoInput.setInputFiles(relationFile);
+  await importPanel.getByRole("button", { name: "自动识别并预览" }).click();
+  await expect(importPanel.getByLabel("导入预览")).toContainText("学生指导关系导入预览");
+  await expect(importPanel.getByLabel("导入预览")).toContainText("可写入 1 行");
+  await expect(importPanel.locator("form")).toHaveCount(1);
   await importPanel.getByRole("button", { name: /^① 导师名录导入/ }).click();
   await importPanel.getByLabel("来源部门").fill("合成培养办");
+  await expect(importPanel.getByLabel("导师名录 Excel")).toHaveValue("");
   await importPanel.getByLabel("导师名录 Excel").setInputFiles(relationFile);
   await importPanel.getByRole("button", { name: "预览导师名录导入" }).click();
   await expect(page.getByRole("alert")).toContainText("无法按「导师名录」读取此文件");
@@ -162,6 +169,45 @@ test("mentor directories relationships facts and revocation", async ({
   await expect(importPanel.getByRole("button", { name: "确认导入" })).toHaveCount(0);
   await page.getByRole("tab", { name: "师生关系与图谱" }).click();
   await expect(page.getByRole("button", { name: /关系历史 \d+/ })).toHaveCount(2);
+
+  await page.getByLabel("按学号/姓名搜索").fill(student.data["学号"]);
+  await page.getByLabel("按状态筛选").selectOption("ended");
+  await expect(page.getByRole("button", { name: /关系历史 \d+/ })).toHaveCount(1);
+  await page.getByLabel("按学号/姓名搜索").fill("no-such-student");
+  await expect(page.getByRole("button", { name: /关系历史 \d+/ })).toHaveCount(0);
+  await page.getByLabel("按学号/姓名搜索").clear();
+  await page.getByLabel("按状态筛选").selectOption("");
+
+  await page.getByRole("tab", { name: "导师与课题组名录" }).click();
+  await page.getByRole("button", { name: "导师名录", exact: true }).click();
+  const oldMentor = page.getByRole("row").filter({ hasText: "SYN-MENTOR-1" });
+  await oldMentor.getByRole("button", { name: "分配学生" }).click();
+  const drawer = page.getByRole("dialog", { name: "批量分配学生" });
+  await expect(drawer.getByLabel("目标导师").locator("option:checked")).toHaveText("合成导师");
+  await expect(drawer.getByLabel("目标课题组").locator("option:checked")).toHaveText("合成课题组");
+  await drawer.getByRole("button", { name: "关闭" }).click();
+
+  const target = await page.request.post("/api/mentor-groups/directory/mentors", {
+    headers,
+    data: { number: "SYN-MENTOR-2", name: "合成转入导师", college: "合成学院", major: "合成专业" },
+  });
+  expect(target.ok()).toBeTruthy();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByRole("row").filter({ hasText: "SYN-MENTOR-2" }).getByRole("button", { name: "分配学生" }).click();
+  await expect(drawer.getByLabel("目标导师").locator("option:checked")).toHaveText("合成转入导师");
+  await drawer.getByLabel("目标课题组").selectOption({ label: "合成课题组" });
+  await drawer.getByLabel("生效日期").fill("2026-01-01");
+  await drawer.getByRole("button", { name: "全部在读学生" }).click();
+  await drawer.getByRole("checkbox", { name: new RegExp(student.data["学号"]) }).check();
+  await expect(drawer.getByText("提交后自动转出")).toBeVisible();
+  await drawer.getByRole("button", { name: "确认批量分配（已选 1 人）" }).click();
+  await expect(drawer.getByRole("status")).toContainText("新绑定 0 人 · 无缝转导师 1 人 · 跳过 0 人");
+  await drawer.getByRole("button", { name: "关闭" }).click();
+  const updated = await (await page.request.get("/api/mentor-groups/relations")).json();
+  expect(updated.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ start_date: "2025-09-01", end_date: "2025-12-31", version: 2 }),
+    expect.objectContaining({ start_date: "2026-01-01", end_date: null }),
+  ]));
 
   const current = await (
     await page.request.get(`/api/users/${session.user.id}/grants`)

@@ -5,7 +5,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from openpyxl import Workbook, load_workbook
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from aqp.account_sync import sync_person_accounts
 from aqp.authorization import allowed, has_category_grant, student_allowed
@@ -41,8 +41,7 @@ class MentorProfile(BaseModel):
     title: str = Field(min_length=1, max_length=100, pattern=r"^\S.*$")
 
 
-class RelationInput(BaseModel):
-    student_id: int = Field(ge=1)
+class RelationDetails(BaseModel):
     mentor_id: int = Field(ge=1)
     group_id: int = Field(ge=1)
     start_date: str
@@ -60,10 +59,30 @@ class RelationInput(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def ordered_dates(self) -> "RelationInput":
+    def ordered_dates(self) -> "RelationDetails":
         if self.end_date is not None and self.end_date < self.start_date:
             raise ValueError("结束日期不能早于开始日期")
         return self
+
+
+class RelationInput(RelationDetails):
+    student_id: int = Field(ge=1)
+
+
+class BatchAssignInput(RelationDetails):
+    student_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=200)
+    source_department: str = Field(default="研究生院培养办", min_length=1, max_length=100, pattern=r".*\S.*")
+    reason: str = Field(default="管理员批量分配导师与课题组", min_length=1, max_length=500, pattern=r".*\S.*")
+    auto_close_existing: bool = True
+
+    @field_validator("student_ids")
+    @classmethod
+    def unique_students(cls, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
+
+
+class AutoMatchApplyInput(BaseModel):
+    items: list[dict[str, Any]] | None = None
 
 
 class RelationUpdate(RelationInput):
@@ -73,7 +92,8 @@ class RelationUpdate(RelationInput):
 def relation_allowed(
     db: sqlite3.Connection, actor: int, op: str, relation: Any
 ) -> bool:
-    return memo(db, ("relation_allowed", actor, op, tuple(relation)), lambda: _relation_allowed(db, actor, op, relation))
+    key = ("relation_allowed", actor, op, relation["student_id"], relation["mentor_id"], relation["group_id"])
+    return memo(db, key, lambda: _relation_allowed(db, actor, op, relation))
 
 
 def _relation_allowed(db: sqlite3.Connection, actor: int, op: str, relation: Any) -> bool:
@@ -271,11 +291,26 @@ def register_mentor_groups(
         "groups": ("research_groups", "group_number"),
     }
 
+    def directory_name(db: sqlite3.Connection, actor: int, table: str, entry_id: int) -> str | None:
+        row = memo(db, ("id_row", table, entry_id), lambda: db.execute(
+            f"SELECT * FROM {table} WHERE id=?", (entry_id,)
+        ).fetchone())
+        if allowed(db, actor, "mentor_groups", "identity", row["college"], row["major"]):
+            return row["name"]
+        return None
+
     @app.get("/api/mentor-groups/students")
     def student_options(request: Request) -> list[dict[str, Any]]:
         with connection(path) as db:
             actor, _ = current(db, request)
             result = []
+            active = {}
+            for relation in select_relations(db, actor["id"], date.today()):
+                sid = relation["student_id"]
+                if sid not in active or (relation["start_date"], relation["id"]) > (
+                    active[sid]["start_date"], active[sid]["id"]
+                ):
+                    active[sid] = relation
             for row in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
                 if not student_allowed(db, actor["id"], row["id"]) or not allowed(
                     db,
@@ -294,8 +329,21 @@ def register_mentor_groups(
                     row["college"],
                     row["major"],
                 )
+                relation = active.get(row["id"])
+                mentor_id = relation["mentor_id"] if relation else None
+                group_id = relation["group_id"] if relation else None
                 result.append(
                     {
+                        "college": row["college"],
+                        "major": row["major"],
+                        "entry_year": row["entry_year"],
+                        "has_active_relation": relation is not None,
+                        "active_mentor_id": mentor_id,
+                        "active_group_id": group_id,
+                        "active_mentor_name": directory_name(db, actor["id"], "mentor_directory", mentor_id)
+                        if mentor_id is not None else None,
+                        "active_group_name": directory_name(db, actor["id"], "research_groups", group_id)
+                        if group_id is not None else None,
                         "id": row["id"],
                         "label": f"{row['student_number']} · {row['name']}"
                         if identity
@@ -312,6 +360,12 @@ def register_mentor_groups(
         with connection(path) as db:
             actor, _ = current(db, request)
             result = []
+            members = defaultdict(set)
+            counterparts = defaultdict(set)
+            key, counterpart = ("mentor_id", "group_id") if kind == "mentors" else ("group_id", "mentor_id")
+            for relation in select_relations(db, actor["id"], date.today()):
+                members[relation[key]].add(relation["student_id"])
+                counterparts[relation[key]].add(relation[counterpart])
             for row in db.execute(f"SELECT * FROM {table} ORDER BY id"):
                 if not allowed(
                     db,
@@ -334,6 +388,14 @@ def register_mentor_groups(
                     item.pop("name")
                     item.pop(number)
                     item.pop("user_id", None)
+                item["active_student_count"] = len(members[row["id"]])
+                if kind == "mentors":
+                    item["group_names"] = sorted({
+                        name for group_id in counterparts[row["id"]]
+                        if (name := directory_name(db, actor["id"], "research_groups", group_id)) is not None
+                    })
+                else:
+                    item["active_mentor_count"] = len(counterparts[row["id"]])
                 result.append(item)
             return result
 
@@ -386,11 +448,23 @@ def register_mentor_groups(
                 audit(db, actor["id"], "mentor_groups.profile", f"{entry_id}/{effective}")
             return {"effective_on": effective}
 
+    relation_fields = ("student_id", "mentor_id", "group_id", "start_date", "end_date", "source_department")
+
+    def overlapping_relation(db: sqlite3.Connection, body: RelationInput, relation_id: int = -1) -> bool:
+        return db.execute(
+            "SELECT id FROM mentor_group_relations WHERE student_id=? AND mentor_id=? AND group_id=? "
+            "AND id!=? AND start_date<=? AND COALESCE(end_date,'9999-12-31')>=?",
+            (body.student_id, body.mentor_id, body.group_id, relation_id,
+             body.end_date or "9999-12-31", body.start_date),
+        ).fetchone() is not None
+
     def save_relation(
         db: sqlite3.Connection,
         actor: int,
         body: RelationInput,
         relation_id: int | None = None,
+        *,
+        sync: bool = True,
     ) -> dict[str, object]:
         data = body.model_dump(exclude={"reason", "expected_version"})
         if not relation_allowed(db, actor, "maintain", data):
@@ -408,36 +482,25 @@ def register_mentor_groups(
             ):
                 raise HTTPException(409, "关系版本已变化，请重新加载")
             version = old["version"] + 1
-        overlap = db.execute(
-            "SELECT id FROM mentor_group_relations WHERE student_id=? AND mentor_id=? AND group_id=? AND id!=? AND start_date<=? AND COALESCE(end_date,'9999-12-31')>=?",
-            (
-                body.student_id,
-                body.mentor_id,
-                body.group_id,
-                relation_id or -1,
-                body.end_date or "9999-12-31",
-                body.start_date,
-            ),
-        ).fetchone()
-        if overlap:
+        if overlapping_relation(db, body, relation_id or -1):
             raise HTTPException(409, "同学生、导师与课题组的日期重叠，需人工确认")
         if relation_id is None:
             cursor = db.execute(
                 "INSERT INTO mentor_group_relations(student_id,mentor_id,group_id,start_date,end_date,source_department) VALUES (?,?,?,?,?,?)",
-                tuple(data.values()),
+                tuple(data[key] for key in relation_fields),
             )
             assert cursor.lastrowid is not None
             relation_id = cursor.lastrowid
         else:
             db.execute(
                 "UPDATE mentor_group_relations SET student_id=?,mentor_id=?,group_id=?,start_date=?,end_date=?,source_department=?,version=? WHERE id=?",
-                (*data.values(), version, relation_id),
+                (*(data[key] for key in relation_fields), version, relation_id),
             )
         db.execute(
             "INSERT INTO mentor_group_history(relation_id,version,payload,actor_id,reason) VALUES (?,?,?,?,?)",
             (relation_id, version, json.dumps(data), actor, body.reason),
         )
-        sync_result = sync_person_accounts(db, actor)
+        sync_result = sync_person_accounts(db, actor) if sync else {}
         audit(
             db,
             actor,
@@ -453,6 +516,75 @@ def register_mentor_groups(
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             return save_relation(db, actor["id"], body)
+
+    @app.post("/api/mentor-groups/relations/batch-assign")
+    def batch_assign(body: BatchAssignInput, request: Request) -> dict[str, Any]:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            user, _ = current(db, request)
+            actor = user["id"]
+            for table, entry_id in (("mentor_directory", body.mentor_id), ("research_groups", body.group_id)):
+                row = db.execute(f"SELECT * FROM {table} WHERE id=?", (entry_id,)).fetchone()
+                if row is None or not allowed(db, actor, "mentor_groups", "maintain", row["college"], row["major"]):
+                    raise HTTPException(403, "导师或课题组不存在或无维护权限")
+
+            start = date.fromisoformat(body.start_date)
+            prev_day = (start - timedelta(days=1)).isoformat() if start > date.min else ""
+            details = body.model_dump(exclude={"student_ids", "auto_close_existing"})
+            created = transferred = 0
+            skipped = []
+            for student_id in body.student_ids:
+                student = db.execute("SELECT * FROM students WHERE id=? AND active=1", (student_id,)).fetchone()
+                name = None
+                if student and student_allowed(db, actor, student_id) and all(
+                    allowed(db, actor, "mentor_groups", op, student["college"], student["major"])
+                    for op in ("view", "identity")
+                ):
+                    name = student["name"]
+                candidate = RelationInput(student_id=student_id, **details)
+                data = candidate.model_dump(exclude={"reason"})
+                reason = ""
+                old_rows = []
+                if not relation_allowed(db, actor, "maintain", data):
+                    reason = "无该学生的维护权限或学生不存在"
+                elif overlapping_relation(db, candidate):
+                    reason = "已存在该导师与课题组的有效指导关系"
+                elif body.auto_close_existing:
+                    old_rows = db.execute(
+                        "SELECT * FROM mentor_group_relations WHERE student_id=? "
+                        "AND COALESCE(end_date,'9999-12-31')>=? AND NOT (mentor_id=? AND group_id=?)",
+                        (student_id, body.start_date, body.mentor_id, body.group_id),
+                    ).fetchall()
+                    if any(not relation_allowed(db, actor, "maintain", old) for old in old_rows):
+                        reason = "存在无权维护的旧指导关系，请联系有权限的管理员"
+                    elif any(old["start_date"] > prev_day for old in old_rows):
+                        reason = "存在开始日期不早于新关系起始日的旧指导关系，请人工调整"
+                if reason:
+                    skipped.append({"student_id": student_id, "student_name": name, "reason": reason})
+                    continue
+
+                for old in old_rows:
+                    version = old["version"] + 1
+                    payload = {key: old[key] for key in relation_fields}
+                    payload["end_date"] = prev_day
+                    history_reason = f"转入新导师自动结束原指导关系：{body.reason}"
+                    db.execute(
+                        "UPDATE mentor_group_relations SET end_date=?,version=? WHERE id=?",
+                        (prev_day, version, old["id"]),
+                    )
+                    db.execute(
+                        "INSERT INTO mentor_group_history(relation_id,version,payload,actor_id,reason) VALUES (?,?,?,?,?)",
+                        (old["id"], version, json.dumps(payload), actor, history_reason),
+                    )
+                    audit(db, actor, "mentor_groups.relation.auto_close", str(old["id"]),
+                          details={"version": version, "reason": history_reason})
+                save_relation(db, actor, candidate, sync=False)
+                if old_rows:
+                    transferred += 1
+                else:
+                    created += 1
+            return {"created": created, "transferred": transferred, "skipped": skipped,
+                    "account_sync": sync_person_accounts(db, actor) if created or transferred else {}}
 
     @app.put("/api/mentor-groups/relations/{relation_id}")
     def update_relation(
@@ -933,40 +1065,61 @@ def register_mentor_groups(
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         today = date.today().isoformat()
         active_student_ids = {
-            int(r["student_id"])
-            for r in db.execute(
+            r["student_id"] for r in db.execute(
                 "SELECT student_id FROM mentor_group_relations "
-                "WHERE start_date <= ? AND (end_date IS NULL OR end_date >= ?)",
-                (today, today),
+                "WHERE start_date <= ? AND (end_date IS NULL OR end_date >= ?)", (today, today),
             )
         }
-        mentors = [dict(r) for r in db.execute("SELECT * FROM mentor_directory ORDER BY id")]
-        groups = [dict(r) for r in db.execute("SELECT * FROM research_groups ORDER BY id")]
+
+        def visible_entries(table: str) -> list[dict[str, Any]]:
+            return [
+                dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")
+                if all(allowed(db, actor, "mentor_groups", op, row["college"], row["major"])
+                       for op in ("view", "identity", "maintain"))
+            ]
+
+        mentors = visible_entries("mentor_directory")
+        groups = visible_entries("research_groups")
         mentor_by_num = {str(m["mentor_number"]).strip().upper(): m for m in mentors if m.get("mentor_number")}
-        # Map each mentor to the group they most recently/actively belong to
-        mentor_default_group: dict[int, int] = {}
-        for r in db.execute("SELECT mentor_id, group_id FROM mentor_group_relations ORDER BY id DESC"):
-            mentor_default_group.setdefault(int(r["mentor_id"]), int(r["group_id"]))
         group_by_id = {int(g["id"]): g for g in groups}
+        mentor_default_group: dict[int, int] = {}
+        last_ended: dict[int, str] = {}
+        scheduled: set[tuple[int, int, int]] = set()
+        for row in select_relations(db, actor, None):
+            sid, mid, gid = row["student_id"], row["mentor_id"], row["group_id"]
+            if row["end_date"] and row["end_date"] < today:
+                last_ended[sid] = max(last_ended.get(sid, ""), row["end_date"])
+            elif row["start_date"] > today:
+                scheduled.add((sid, mid, gid))
+            elif gid in group_by_id:
+                mentor_default_group[mid] = gid
 
         matched: list[dict[str, Any]] = []
         unmatched: list[dict[str, Any]] = []
         for s in db.execute("SELECT * FROM students WHERE active=1 ORDER BY id"):
             sid = int(s["id"])
-            if sid in active_student_ids:
-                continue
-            if not student_allowed(db, actor, sid) or not all(
-                allowed(db, actor, "mentor_groups", op, s["college"], s["major"])
-                for op in ("view", "identity", "maintain")
+            if sid in active_student_ids or not student_allowed(db, actor, sid) or not allowed(
+                db, actor, "mentor_groups", "view", s["college"], s["major"]
             ):
+                continue
+            identity = allowed(db, actor, "mentor_groups", "identity", s["college"], s["major"])
+            student = {
+                "student_id": sid,
+                "student_number": s["student_number"] if identity else s["research_id"],
+                "student_name": s["name"] if identity else "",
+            }
+            if not identity or not allowed(db, actor, "mentor_groups", "maintain", s["college"], s["major"]):
+                unmatched.append({**student, "reason": "当前账号无法自动维护该学生的指导关系"})
                 continue
             payload = json.loads(s["payload"]) if s["payload"] else {}
             m_code = str(payload.get("导师标识") or "").strip().upper()
             m_name = str(payload.get("导师姓名") or "").strip()
             entry_date = str(payload.get("入学日期") or "").strip()
-            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", entry_date):
+            try:
+                RelationDetails.valid_date(entry_date)
+            except ValueError:
                 entry_year = str(s["entry_year"] or "").strip()
-                entry_date = f"{entry_year}-09-01" if re.fullmatch(r"\d{4}", entry_year) else today
+                entry_date = f"{entry_year}-09-01" if re.fullmatch(r"\d{4}", entry_year) and entry_year != "0000" else today
 
             mentor: dict[str, Any] | None = None
             if m_code and m_code in mentor_by_num:
@@ -1022,6 +1175,12 @@ def register_mentor_groups(
                 })
                 continue
 
+            if (sid, mentor["id"], group["id"]) in scheduled:
+                unmatched.append({**student, "reason": "该导师与课题组已有尚未生效的指导关系，请人工核对"})
+                continue
+            if entry_date <= last_ended.get(sid, ""):
+                entry_date = today
+
             matched.append({
                 "student_id": sid,
                 "student_number": s["student_number"],
@@ -1041,34 +1200,41 @@ def register_mentor_groups(
         with connection(path) as db:
             actor, _ = current(db, request)
             matched, unmatched = _compute_auto_matches(db, actor["id"])
-            return {"matched": matched, "unmatched": unmatched}
+            return {"matched": matched, "unmatched": unmatched, "unassigned_total": len(matched) + len(unmatched)}
 
     @app.post("/api/mentor-groups/auto-match/apply")
-    def auto_match_apply(request: Request) -> dict[str, Any]:
+    def auto_match_apply(request: Request, body: AutoMatchApplyInput | None = None) -> dict[str, Any]:
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             matched, unmatched = _compute_auto_matches(db, actor["id"])
             created = 0
             skipped: list[dict[str, Any]] = []
-            for item in matched:
+            eligible = {item["student_id"] for item in matched + unmatched}
+            items = matched if body is None or body.items is None else body.items
+            for item in items:
                 try:
-                    save_relation(
-                        db,
-                        actor["id"],
-                        RelationInput(
-                            student_id=item["student_id"],
-                            mentor_id=item["mentor_id"],
-                            group_id=item["group_id"],
-                            start_date=item["start_date"],
-                            end_date=None,
-                            source_department="智能自动关联",
-                            reason="依据学生基础档案导师信息自动匹配关联",
-                        ),
+                    candidate = RelationInput(
+                        student_id=item.get("student_id"),
+                        mentor_id=item.get("mentor_id"),
+                        group_id=item.get("group_id"),
+                        start_date=item.get("start_date"),
+                        source_department="智能自动关联",
+                        reason="依据学生基础档案导师信息自动匹配关联",
                     )
+                    if candidate.student_id not in eligible:
+                        raise HTTPException(409, "学生已绑定指导关系或无权查看")
+                    if not relation_allowed(db, actor["id"], "view", candidate.model_dump()):
+                        raise HTTPException(403, "无权查看所选导师或课题组的指导关系")
+                    save_relation(db, actor["id"], candidate, sync=False)
+                    eligible.remove(candidate.student_id)
                     created += 1
+                except ValidationError:
+                    skipped.append({"student_id": item.get("student_id"), "reason": "指导关系字段或日期无效"})
                 except HTTPException as exc:
-                    skipped.append({**item, "reason": str(exc.detail)})
+                    skipped.append({"student_id": item.get("student_id"), "reason": str(exc.detail)})
+            if created:
+                sync_person_accounts(db, actor["id"])
             return {
                 "created": created,
                 "skipped": skipped,

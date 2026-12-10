@@ -382,3 +382,134 @@ def test_directory_excel_preview_confirmation_and_revalidation(client):
         ).status_code
         == 409
     )
+
+def test_batch_assignment_transfer_and_visibility(client, tmp_path):
+    from datetime import date, timedelta
+    from io import BytesIO
+
+    from aqp.store import connection
+    from openpyxl import load_workbook
+    from test_students import workbook
+
+    headers = login_admin(client)
+    actor = client.get("/api/me").json()["user"]["id"]
+    primary = {"college": "示例学院", "major": "计算机"}
+    restricted = {**primary, "major": "限制专业"}
+
+    def authorize(scopes, operations):
+        url = f"/api/users/{actor}/grants"
+        grants = [
+            {"category": category, "operation": operation, **scope}
+            for scope in scopes for category in ("basic", "mentor_groups") for operation in operations
+        ]
+        response = client.put(url, headers=headers, json={
+            "expected_version": client.get(url).json()["version"],
+            "request_id": str(uuid4()), "grants": grants,
+        })
+        assert response.status_code == 200, response.text
+
+    authorize([primary, restricted], ["view", "maintain", "identity"])
+    book = load_workbook(BytesIO(workbook()))
+    for n in range(3, 7):
+        book.active.append([f"00{n}", f"合成学生{n}", *primary.values(), "硕士", "2025"])
+    stream = BytesIO()
+    book.save(stream)
+    preview = client.post("/api/imports/basic/preview", headers=headers,
+                          data={"source_department": "Synthetic"}, files={"file": ("synthetic.xlsx", stream.getvalue())})
+    assert client.post(f"/api/imports/{preview.json()['id']}/confirm", headers=headers).status_code == 200
+
+    base = "/api/mentor-groups"
+    first, second, third, fourth, fifth = [row["id"] for row in client.get(f"{base}/students").json()]
+
+    def directory(kind, number, scope):
+        response = client.post(f"{base}/directory/{kind}", headers=headers,
+                               json={"number": number, "name": number, **scope})
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    former = directory("mentors", "FORMER", primary)
+    target = directory("mentors", "TARGET", primary)
+    hidden = directory("mentors", "HIDDEN", restricted)
+    group = directory("groups", "GROUP", primary)
+    today = date.today()
+    previous_day = (today - timedelta(days=1)).isoformat()
+    old_ids = []
+    for student, mentor, start in [(first, former, "2025-01-01"), (second, former, today.isoformat()),
+                                   (third, hidden, "2025-01-01")]:
+        response = client.post(f"{base}/relations", headers=headers, json={
+            "student_id": student, "mentor_id": mentor, "group_id": group, "start_date": start,
+            "source_department": "Synthetic", "reason": "测试初始关系",
+        })
+        assert response.status_code == 200, response.text
+        old_ids.append(response.json()["id"])
+
+    authorize([primary], ["view", "maintain", "identity"])
+    options = {row["id"]: row for row in client.get(f"{base}/students").json()}
+    assert options[first]["active_mentor_name"] == "FORMER"
+    assert options[first]["active_group_id"] == group
+    assert options[first]["college"] == primary["college"]
+    assert not options[third]["has_active_relation"]
+    assert options[third]["active_mentor_id"] is None
+    assert options[third]["active_group_name"] is None
+    past = client.post(f"{base}/relations", headers=headers, json={
+        "student_id": fifth, "mentor_id": former, "group_id": group, "start_date": "2025-09-01",
+        "end_date": previous_day, "source_department": "Synthetic", "reason": "历史指导关系",
+    })
+    assert past.status_code == 200, past.text
+    with connection(tmp_path / "accounts.sqlite3") as db:
+        db.execute("UPDATE students SET payload=json_set(payload,'$.导师姓名','FORMER') WHERE id=?", (fifth,))
+    matching = client.get(f"{base}/auto-match/preview").json()
+    assert matching["unassigned_total"] == 2
+    assert [row["student_id"] for row in matching["matched"]] == [fifth]
+    assert matching["matched"][0]["start_date"] == today.isoformat()
+    auto = f"{base}/auto-match/apply"
+    assert client.post(auto, headers=headers, json={"items": []}).json()["created"] == 0
+    edited = {**matching["matched"][0], "mentor_id": target}
+    denied = client.post(auto, headers=headers, json={"items": [{**edited, "mentor_id": hidden}]}).json()
+    assert denied["created"] == 0
+    assert len(denied["skipped"]) == 1
+
+    payload = {"student_ids": [first, second, third, fourth, fourth, 99999],
+               "mentor_id": target, "group_id": group, "start_date": today.isoformat()}
+    endpoint = f"{base}/relations/batch-assign"
+    response = client.post(endpoint, headers=headers, json=payload)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert (result["created"], result["transferred"]) == (1, 1)
+    assert [row["student_id"] for row in result["skipped"]] == [second, third, 99999]
+    assert "开始日期" in result["skipped"][0]["reason"]
+    assert "无权维护" in result["skipped"][1]["reason"]
+    assert result["skipped"][2]["student_name"] is None
+    assert "已存在" in client.post(endpoint, headers=headers, json=payload).json()["skipped"][0]["reason"]
+    assert client.post(endpoint, headers=headers, json={**payload, "mentor_id": hidden}).status_code == 403
+    assert client.post(endpoint, headers=headers, json={**payload, "student_ids": [0]}).status_code == 422
+    assert client.post(endpoint, headers=headers, json={**payload, "end_date": previous_day}).status_code == 422
+
+    history = client.get(f"{base}/relations/{old_ids[0]}/history").json()["items"]
+    assert [row["version"] for row in history] == [1, 2]
+    assert history[-1]["data"]["end_date"] == previous_day
+    assert history[-1]["reason"].startswith("转入新导师自动结束原指导关系")
+    with connection(tmp_path / "accounts.sqlite3") as db:
+        assert db.execute("SELECT target FROM audit WHERE action='mentor_groups.relation.auto_close'").fetchone()[0] == str(old_ids[0])
+        assert all(row["end_date"] is None for row in db.execute(
+            "SELECT end_date FROM mentor_group_relations WHERE id IN (?, ?)", old_ids[1:]
+        ))
+    mentors = {row["id"]: row for row in client.get(f"{base}/directory/mentors").json()}
+    assert mentors[target]["active_student_count"] == 2
+    assert mentors[target]["group_names"] == ["GROUP"]
+    assert hidden not in mentors
+    groups = client.get(f"{base}/directory/groups").json()
+    assert groups[0]["active_mentor_count"] == 2
+    assert groups[0]["active_student_count"] == 3
+
+    assert client.post(auto, headers=headers, json={"items": [edited]}).json()["created"] == 1
+    assert client.post(auto, headers=headers, json={}).json()["created"] == 0
+    assert client.get(f"{base}/auto-match/preview").json()["unassigned_total"] == 0
+
+    authorize([primary], ["view", "maintain"])
+    options = {row["id"]: row for row in client.get(f"{base}/students").json()}
+    assert options[first]["active_mentor_id"] == target
+    assert options[first]["active_mentor_name"] is None
+    assert options[first]["active_group_name"] is None
+    assert "合成学生" not in options[first]["label"]
+    assert all(not row["group_names"] for row in client.get(f"{base}/directory/mentors").json())

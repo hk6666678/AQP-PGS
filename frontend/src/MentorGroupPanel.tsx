@@ -1,6 +1,19 @@
 import { request, responseError, type Session } from "./api";
 import { ValidatedForm } from "./ValidatedForm";
-import { ImportFeedback, type ImportResult } from "./ImportFeedback";
+import { MentorBatchAssignModal } from "./MentorBatchAssignModal";
+import { MentorSmartImportTab } from "./MentorSmartImportTab";
+import { GroupGraph } from "./MentorGroupGraph";
+import {
+  isCurrent,
+  type AssignmentTarget,
+  type Directory,
+  type Facts,
+  type MaintainScope,
+  type MatchItem,
+  type MatchPreview,
+  type Relation,
+  type StudentOption,
+} from "./mentorGroupTypes";
 import { PaginationBar, usePagedRows } from "./PaginationBar";
 import { CollegeSelect } from "./CollegeSelect";
 import { MentorResearch } from "./MentorResearch";
@@ -12,303 +25,28 @@ const tabs = [
   { id: "analysis", label: "指导效能与成长分析" },
 ] as const;
 
-const importTypes = {
-  mentors: {
-    label: "导师名录",
-    description: "按导师编号新增导师，填写姓名、学院和专业。",
-  },
-  groups: {
-    label: "课题组",
-    description: "按课题组编号新增课题组，填写名称、学院和专业。",
-  },
-  relations: {
-    label: "学生指导关系",
-    description:
-      "用学号、导师编号和课题组编号建立指导关系。请先登记学生、导师和课题组。",
-  },
-};
-
-type ImportKind = keyof typeof importTypes;
-type MaintainScope = { college: string; major: string };
-type Directory = {
-  id: number;
-  name?: string;
-  mentor_number?: string;
-  group_number?: string;
-  college: string;
-  major: string;
-  version: number;
-};
-type Relation = {
-  id: number;
-  student_id?: number;
-  mentor_id: number;
-  group_id: number;
-  start_date: string;
-  end_date: string | null;
-  source_department: string;
-  version: number;
-};
-type Facts = {
-  as_of: string;
-  student_count: number;
-  relation_ids: number[];
-  categories: Record<
-    string,
-    {
-      student_count: number;
-      distinct_outputs: number;
-      participations_per_student?: number | null;
-      items: {
-        id: number;
-        version: number;
-        business_key: string;
-        title: string;
-        participant_count: number;
-      }[];
-    }
-  >;
-  graduation: {
-    reason: string;
-    due?: number;
-    completed?: number;
-    destinations?: Record<string, number>;
-  };
-  delay: { reason: string; late?: number; on_time?: number; unknown?: number };
-  basis: string;
-  highly_cited?: {
-    threshold: number;
-    students: number;
-    covered: number;
-    matched: number;
-    share: number | null;
-  };
-  effectiveness?: {
-    rate?: number | null;
-    acceleration?: number | null;
-    stability?: number | null;
-    scored: number;
-    students: number;
-    cohorts: number;
-    annual_counts: Record<string, number>;
-    benchmark: Record<
-      string,
-      { mean: number | null; count: number; rank?: number }
-    >;
-    matched_benchmark?: {
-      reason?: string;
-      profile?: { direction: string; title: string; effective_on: string };
-      peer_count?: number;
-      current?: {
-        outputs: number | null;
-        graduation: number | null;
-        delay: number | null;
-        due: number;
-        verified: number;
-      };
-      peers?: Record<string, { count: number; mean: number | null }>;
-    };
-  };
-};
 const labels: Record<string, string> = {
   research_papers: "科研论文",
   patents: "专利",
   awards: "获奖项目",
   conferences: "会议",
 };
-function GroupGraph({
-  mentors,
-  groups,
-  relations,
-  students,
-}: {
-  mentors: Directory[];
-  groups: Directory[];
-  relations: Relation[];
-  students: { id: number; label: string }[];
-}) {
-  const studentLabel = (id?: number) =>
-    id == null
-      ? "未知学生"
-      : (students.find((s) => s.id === id)?.label ?? `学生 ${id}`);
-  const mentorLabel = (id: number) =>
-    mentors.find((m) => m.id === id)?.name ?? `导师 ${id}`;
-  const groupLabel = (id: number) =>
-    groups.find((g) => g.id === id)?.name ?? `课题组 ${id}`;
-  const collegeOf = (r: Relation) =>
-    groups.find((g) => g.id === r.group_id)?.college ||
-    mentors.find((m) => m.id === r.mentor_id)?.college ||
-    "学院缺失";
-  type MentorMap = Map<number, Set<number>>;
-  type GroupMap = Map<number, MentorMap>;
-  const tree = new Map<string, GroupMap>();
-  for (const r of relations) {
-    const college = collegeOf(r);
-    const byGroup = tree.get(college) ?? new Map<number, MentorMap>();
-    tree.set(college, byGroup);
-    const byMentor = byGroup.get(r.group_id) ?? new Map<number, Set<number>>();
-    byGroup.set(r.group_id, byMentor);
-    const studentIds = byMentor.get(r.mentor_id) ?? new Set<number>();
-    byMentor.set(r.mentor_id, studentIds);
-    if (r.student_id != null) studentIds.add(r.student_id);
-  }
-  const leafWidth = 118,
-    rowGap = 48,
-    left = 16,
-    yCollege = 26,
-    yGroup = yCollege + rowGap,
-    yMentor = yGroup + rowGap,
-    yStudent = yMentor + rowGap;
-  const nodes: { x: number; y: number; label: string; kind: string }[] = [];
-  const links: { x1: number; y1: number; x2: number; y2: number }[] = [];
-  let cursor = left;
-  for (const [college, byGroup] of tree) {
-    const groupCenters: number[] = [];
-    for (const [groupId, byMentor] of byGroup) {
-      const mentorCenters: number[] = [];
-      for (const [mentorId, studentIds] of byMentor) {
-        const ids = [...studentIds];
-        const shown = ids.slice(0, 8);
-        const centers: number[] = [];
-        if (!ids.length) {
-          const x = cursor + leafWidth / 2;
-          nodes.push({ x, y: yStudent, label: "暂无学生", kind: "student" });
-          centers.push(x);
-          cursor += leafWidth;
-        }
-        for (const id of shown) {
-          const x = cursor + leafWidth / 2;
-          nodes.push({
-            x,
-            y: yStudent,
-            label: studentLabel(id),
-            kind: "student",
-          });
-          centers.push(x);
-          cursor += leafWidth;
-        }
-        if (ids.length > shown.length) {
-          const x = cursor + leafWidth / 2;
-          nodes.push({
-            x,
-            y: yStudent,
-            label: `…共${ids.length}人`,
-            kind: "student",
-          });
-          centers.push(x);
-          cursor += leafWidth;
-        }
-        const mx = (centers[0] + centers[centers.length - 1]) / 2;
-        nodes.push({
-          x: mx,
-          y: yMentor,
-          label: mentorLabel(mentorId),
-          kind: "mentor",
-        });
-        mentorCenters.push(mx);
-        for (const sx of centers)
-          links.push({ x1: mx, y1: yMentor + 13, x2: sx, y2: yStudent - 13 });
-      }
-      const gx =
-        (mentorCenters[0] + mentorCenters[mentorCenters.length - 1]) / 2;
-      nodes.push({
-        x: gx,
-        y: yGroup,
-        label: groupLabel(groupId),
-        kind: "group",
-      });
-      groupCenters.push(gx);
-      for (const mx of mentorCenters)
-        links.push({ x1: gx, y1: yGroup + 13, x2: mx, y2: yMentor - 13 });
-    }
-    const cx = (groupCenters[0] + groupCenters[groupCenters.length - 1]) / 2;
-    nodes.push({ x: cx, y: yCollege, label: college, kind: "college" });
-    for (const gx of groupCenters)
-      links.push({ x1: cx, y1: yCollege + 13, x2: gx, y2: yGroup - 13 });
-  }
-  const width = Math.max(cursor + left, 320),
-    height = yStudent + 30;
-  const colors: Record<string, string> = {
-    college: "#20584d",
-    group: "#2563eb",
-    mentor: "#7c3aed",
-    student: "#475569",
-  };
-  const short = (s: string) => (s.length > 10 ? `${s.slice(0, 9)}…` : s);
-  return (
-    <div
-      className="graph-wrap"
-      role="region"
-      aria-label="指导关系图谱滚动区"
-      tabIndex={0}
-    >
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        width={width}
-        height={height}
-        role="img"
-        aria-label="课题组归属图谱"
-        className="group-graph"
-      >
-        {links.map((l, i) => (
-          <line
-            key={i}
-            x1={l.x1}
-            y1={l.y1}
-            x2={l.x2}
-            y2={l.y2}
-            stroke="#cdddce"
-          />
-        ))}
-        {nodes.map((n, i) => (
-          <g key={i}>
-            <title>{n.label}</title>
-            <rect
-              x={n.x - 54}
-              y={n.y - 13}
-              width={108}
-              height={26}
-              rx={6}
-              fill={n.kind === "student" ? "#f2f7f5" : "#ffffff"}
-              stroke={colors[n.kind]}
-            />
-            <text
-              x={n.x}
-              y={n.y + 4}
-              textAnchor="middle"
-              fontSize={n.kind === "student" ? 11 : 12}
-              fill={colors[n.kind]}
-            >
-              {short(n.label)}
-            </text>
-          </g>
-        ))}
-      </svg>
-    </div>
-  );
-}
 export function MentorGroupPanel({ csrf }: { csrf: string }) {
   const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("relationships");
   const [graphGroupFilter, setGraphGroupFilter] = useState("");
-  const [importKind, setImportKind] = useState<ImportKind | null>(null);
-  const [autoMatch, setAutoMatch] = useState<{
-    matched: {
-      student_id: number;
-      student_number: string;
-      student_name: string;
-      mentor_number: string;
-      mentor_name: string;
-      group_number: string;
-      group_name: string;
-      start_date: string;
-    }[];
-    unmatched: {
-      student_id: number;
-      student_number: string;
-      student_name: string;
-      reason: string;
-    }[];
-  } | null>(null);
+  const [matchPreview, setMatchPreview] = useState<MatchPreview | null>(null);
+  const [matchRows, setMatchRows] = useState<
+    (MatchItem & { selected: boolean })[] | null
+  >(null);
+  const [assignment, setAssignment] = useState<AssignmentTarget | null>(null);
+  const [savedTarget, setSavedTarget] = useState<AssignmentTarget | null>(null);
+  const [importRevision, setImportRevision] = useState(0);
+  const [relationFilters, setRelationFilters] = useState({
+    group: "",
+    mentor: "",
+    status: "",
+    query: "",
+  });
   const [maintainScopes, setMaintainScopes] = useState<MaintainScope[]>([]);
   const [schoolFull, setSchoolFull] = useState(false);
   const [snapshotDate, setSnapshotDate] = useState("");
@@ -324,7 +62,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
   const [mentors, setMentors] = useState<Directory[]>([]),
     [groups, setGroups] = useState<Directory[]>([]),
     [relations, setRelations] = useState<Relation[]>([]);
-  const [students, setStudents] = useState<{ id: number; label: string }[]>([]);
+  const [students, setStudents] = useState<StudentOption[]>([]);
   const [kind, setKind] = useState("mentors"),
     [edit, setEdit] = useState<Directory | null>(null),
     [relationEdit, setRelationEdit] = useState<Relation | null>(null),
@@ -338,14 +76,31 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
-  const [importResult, setImportResult] = useState<ImportResult>();
-  const [preview, setPreview] = useState<{
-    id: number;
-    row_count: number;
-    column_mapping?: Record<string, string>;
-    source_department: string;
-  } | null>(null);
-  const relationPage = usePagedRows(relations);
+  const studentLabels = new Map(
+    students.map((student) => [student.id, student.label]),
+  );
+  const relationPage = usePagedRows(
+    relations.filter(
+      (relation) =>
+        (!relationFilters.group ||
+          String(relation.group_id) === relationFilters.group) &&
+        (!relationFilters.mentor ||
+          String(relation.mentor_id) === relationFilters.mentor) &&
+        (relationFilters.status !== "current" ||
+          isCurrent(relation, snapshotDate)) &&
+        (relationFilters.status !== "ended" ||
+          (!!relation.end_date && relation.end_date < snapshotDate)) &&
+        (!relationFilters.query.trim() ||
+          (studentLabels.get(relation.student_id ?? 0) ?? "")
+            .toLowerCase()
+            .includes(relationFilters.query.trim().toLowerCase())),
+    ),
+    20,
+  );
+  function filterRelations(key: keyof typeof relationFilters, value: string) {
+    setRelationFilters((previous) => ({ ...previous, [key]: value }));
+    relationPage.bar.onPage(1);
+  }
   const directory = usePagedRows(kind === "mentors" ? mentors : groups);
   async function api<T>(
     url: string,
@@ -362,20 +117,23 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     return d;
   }
   async function load() {
-    const [m, g, r, s, grants, session] = await Promise.all([
+    const [m, g, r, s, grants, session, matches] = await Promise.all([
       api<Directory[]>("directory/mentors"),
       api<Directory[]>("directory/groups"),
       api<{ items: Relation[] }>("relations"),
-      api<{ id: number; label: string }[]>("students"),
+      api<StudentOption[]>("students"),
       request<(MaintainScope & { category: string; operation: string })[]>(
         "/api/access/grants",
       ),
       request<Session>("/api/me"),
+      api<MatchPreview>("auto-match/preview"),
     ]);
     setMentors(m);
     setGroups(g);
     setRelations(r.items);
     setStudents(s);
+    setMatchPreview(matches);
+    setMatchRows(null);
     setSnapshotDate(new Date().toLocaleDateString("sv-SE"));
     const scopes = grants.filter(
       (grant) =>
@@ -393,6 +151,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     setBusy(true);
     setError("");
     setNotice("");
+    setSavedTarget(null);
     try {
       await action();
     } catch (e) {
@@ -410,7 +169,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     await act(async () => {
-      await api(
+      const saved = await api<{ id: number }>(
         `directory/${kind}${edit ? `/${edit.id}` : ""}`,
         edit ? "PUT" : "POST",
         {
@@ -426,6 +185,10 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       setEdit(null);
       await load();
       setNotice("名录已保存");
+      if (!edit)
+        setSavedTarget(
+          kind === "mentors" ? { mentorId: saved.id } : { groupId: saved.id },
+        );
     });
   }
   async function saveRelation(e: React.FormEvent<HTMLFormElement>) {
@@ -453,95 +216,40 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
       setNotice("关系已保存并保留版本历史");
     });
   }
-  async function importExcelAuto(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setImportResult(undefined);
-    setPreview(null);
-    const f = new FormData(e.currentTarget);
-    await act(async () => {
-      const r = await fetch("/api/mentor-groups/import-auto", {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrf },
-        body: f,
-      });
-      if (!r.ok) throw await responseError(r);
-      const d = (await r.json()) as NonNullable<typeof preview> & {
-        detected_kind: ImportKind;
-      };
-      setImportKind(d.detected_kind);
-      await load();
-      setPreview(d);
-      setNotice(
-        `已自动识别为【${importTypes[d.detected_kind].label}】，共预览 ${d.row_count} 行；请核对后点击下方「确认导入」。`,
-      );
-    });
-  }
-  async function previewAutoMatch() {
-    await act(async () => {
-      const d = await api<NonNullable<typeof autoMatch>>("auto-match/preview");
-      setAutoMatch(d);
-      if (d.matched.length === 0 && d.unmatched.length === 0) {
-        setNotice("✓ 当前所有在册学生均已绑定有效导师关系，无需补充。");
-      } else {
-        setNotice(
-          `扫描完成：发现 ${d.matched.length} 名未绑定学生可直接自动关联，${d.unmatched.length} 名需补充导师或课题组信息。`,
-        );
-      }
-    });
+  async function reloadRelations() {
+    setHistory([]);
+    setFacts(null);
+    await load();
   }
   async function applyAutoMatch() {
+    const items = matchRows
+      ?.filter((item) => item.selected)
+      .map(({ student_id, mentor_id, group_id, start_date }) => ({
+        student_id,
+        mentor_id,
+        group_id,
+        start_date,
+      }));
+    if (!items?.length) return;
     await act(async () => {
-      const res = await api<{
+      const result = await api<{
         created: number;
-        skipped: { student_name: string; reason: string }[];
-        unmatched: NonNullable<typeof autoMatch>["unmatched"];
-      }>("auto-match/apply", "POST");
-      setAutoMatch(null);
-      setFacts(null);
-      await load();
+        skipped: { reason: string }[];
+      }>("auto-match/apply", "POST", { items });
+      await reloadRelations();
       setNotice(
-        `✓ 智能自动关联完成！成功绑定 ${res.created} 名学生` +
-          (res.skipped.length ? `，跳过 ${res.skipped.length} 条冲突` : "") +
-          (res.unmatched.length ? `，仍有 ${res.unmatched.length} 名待手动处理` : "") +
-          "。",
+        `智能关联完成，成功绑定 ${result.created} 名学生${result.skipped.length ? `，跳过 ${result.skipped.length} 人（${[...new Set(result.skipped.map(({ reason }) => reason))].join("、")}）` : ""}`,
       );
     });
   }
-  async function importExcel(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setImportResult(undefined);
-    setPreview(null);
-    const f = new FormData(e.currentTarget);
-    if (!importKind) return;
-    await act(async () => {
-      const r = await fetch(`/api/mentor-groups/import/${importKind}`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrf },
-        body: f,
-      });
-      if (!r.ok) {
-        const issue = await responseError(r);
-        if (issue.message === "Excel无法读取或模板不匹配") {
-          throw new Error(
-            `无法按「${importTypes[importKind].label}」读取此文件。请确认所选类型，或下载当前模板后重新填写上传。`,
-          );
-        }
-        throw issue;
-      }
-      const d = await r.json();
-      await load();
-      setPreview(d);
-      setNotice(
-        `预览 ${d.row_count} 行；来源：${d.source_department}；请核对后确认导入`,
-      );
-    });
-  }
-  const activeRelations = relations.filter(
-    (r) =>
-      snapshotDate &&
-      r.start_date <= snapshotDate &&
-      (!r.end_date || snapshotDate <= r.end_date),
-  );
+  const eligibleMentors = mentors.filter(canMaintainEntry);
+  const eligibleGroups = groups.filter(canMaintainEntry);
+  const unassignedCount = matchPreview?.unassigned_total ?? 0;
+  const selectedMatchCount =
+    matchRows?.filter(({ selected }) => selected).length ?? 0;
+  const activeRelations = snapshotDate
+    ? relations.filter((r) => isCurrent(r, snapshotDate))
+    : [];
   const linkedMentors = new Set(
     activeRelations.map((relation) => relation.mentor_id),
   );
@@ -587,8 +295,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
                 setHistory([]);
                 setEdit(null);
                 setRelationEdit(null);
-                setPreview(null);
-                setImportResult(undefined);
+                setImportRevision((value) => value + 1);
                 await load();
               })
             }
@@ -604,7 +311,167 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
             <dd>{snapshotDate ? value : "—"}</dd>
           </div>
         ))}
+        <div
+          className={
+            unassignedCount ? "mentor-kpi-pending" : "mentor-kpi-complete"
+          }
+        >
+          <dt>待分配导师学生</dt>
+          <dd>{matchPreview ? unassignedCount || "0（已全部关联）" : "—"}</dd>
+        </div>
       </dl>
+      {canMaintain && unassignedCount > 0 && matchPreview && (
+        <div className="mentor-assignment-banner">
+          <div className="mentor-head">
+            <strong>
+              当前有 {unassignedCount} 名在读学生尚未绑定导师（其中{" "}
+              {matchPreview.matched.length} 名可按档案自动匹配）
+            </strong>
+            <div className="actions">
+              <button
+                type="button"
+                aria-expanded={matchRows !== null}
+                disabled={busy}
+                onClick={() =>
+                  setMatchRows(
+                    matchRows
+                      ? null
+                      : matchPreview.matched.map((item) => ({
+                          ...item,
+                          selected: true,
+                        })),
+                  )
+                }
+              >
+                {matchRows ? "收起匹配预览" : "⚡ 预览并一键智能匹配"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setAssignment({})}
+              >
+                勾选批量分配学生
+              </button>
+            </div>
+          </div>
+          {matchRows && (
+            <div className="mentor-match">
+              {matchRows.length > 0 && (
+                <>
+                  <div className="mentor-table mentor-scroll-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>选择学生</th>
+                          <th>导师</th>
+                          <th>课题组</th>
+                          <th>生效日期</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matchRows.map((item) => {
+                          function update(changes: Partial<typeof item>) {
+                            setMatchRows(
+                              (rows) =>
+                                rows?.map((row) =>
+                                  row.student_id === item.student_id
+                                    ? { ...row, ...changes }
+                                    : row,
+                                ) ?? null,
+                            );
+                          }
+                          return (
+                            <tr key={item.student_id}>
+                              <td>
+                                <label className="mentor-check">
+                                  <input
+                                    type="checkbox"
+                                    checked={item.selected}
+                                    onChange={(event) =>
+                                      update({ selected: event.target.checked })
+                                    }
+                                  />
+                                  {item.student_name} · {item.student_number}
+                                </label>
+                              </td>
+                              <td>
+                                <select
+                                  aria-label={`匹配导师 ${item.student_name}`}
+                                  value={item.mentor_id}
+                                  onChange={(event) =>
+                                    update({
+                                      mentor_id: Number(event.target.value),
+                                    })
+                                  }
+                                >
+                                  {eligibleMentors.map((entry) => (
+                                    <option key={entry.id} value={entry.id}>
+                                      {entry.name ?? entry.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>
+                                <select
+                                  aria-label={`匹配课题组 ${item.student_name}`}
+                                  value={item.group_id}
+                                  onChange={(event) =>
+                                    update({
+                                      group_id: Number(event.target.value),
+                                    })
+                                  }
+                                >
+                                  {eligibleGroups.map((entry) => (
+                                    <option key={entry.id} value={entry.id}>
+                                      {entry.name ?? entry.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>{item.start_date}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || selectedMatchCount === 0}
+                    onClick={() => void applyAutoMatch()}
+                  >
+                    一键确认关联（{selectedMatchCount} 人）
+                  </button>
+                </>
+              )}
+              {!!matchPreview.unmatched.length && (
+                <div className="mentor-head">
+                  <details>
+                    <summary>
+                      {matchPreview.unmatched.length} 名学生需手动分配
+                    </summary>
+                    <ul>
+                      {matchPreview.unmatched.map((item) => (
+                        <li key={item.student_id}>
+                          {item.student_name || item.student_number} ·{" "}
+                          {item.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setAssignment({})}
+                  >
+                    点此手动批量分配
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div
         className="cockpit-tabs mentor-tabs"
         role="tablist"
@@ -652,7 +519,33 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           {error}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <div className="mentor-save-notice">
+          <p role="status">{notice}</p>
+          {savedTarget && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setAssignment(savedTarget)}
+            >
+              立即为 TA 分配学生
+            </button>
+          )}
+        </div>
+      )}
+      {assignment && canMaintain && (
+        <MentorBatchAssignModal
+          target={assignment}
+          mentors={eligibleMentors}
+          groups={eligibleGroups}
+          students={students}
+          relations={activeRelations}
+          today={snapshotDate}
+          api={api}
+          onClose={() => setAssignment(null)}
+          onSaved={reloadRelations}
+        />
+      )}
 
       <div {...tabPanel("relationships")}>
         <div className="mentor-block">
@@ -707,15 +600,21 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
               {busy ? "正在加载指导关系…" : "请刷新以加载指导关系。"}
             </p>
           )}
-          {snapshotDate && activeRelations.length > 0 && (
-            <p className="muted">
-              暂无有效指导关系的导师{" "}
-              {mentors.filter((mentor) => !linkedMentors.has(mentor.id)).length}{" "}
-              位， 课题组{" "}
-              {groups.filter((group) => !linkedGroups.has(group.id)).length}{" "}
-              个。
-            </p>
-          )}
+          {snapshotDate &&
+            activeRelations.length > 0 &&
+            (mentors.length > linkedMentors.size ||
+              groups.length > linkedGroups.size) && (
+              <p className="muted">
+                暂无有效指导关系的导师{" "}
+                {
+                  mentors.filter((mentor) => !linkedMentors.has(mentor.id))
+                    .length
+                }{" "}
+                位， 课题组{" "}
+                {groups.filter((group) => !linkedGroups.has(group.id)).length}{" "}
+                个。
+              </p>
+            )}
         </div>
         <div className="mentor-block">
           <div className="mentor-head">
@@ -725,9 +624,9 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void previewAutoMatch()}
+                  onClick={() => setAssignment({})}
                 >
-                  智能自动关联未绑定学生
+                  批量分配学生
                 </button>
                 <button
                   type="button"
@@ -742,79 +641,60 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
               </div>
             )}
           </div>
-          {autoMatch && (
-            <div className="mentor-form" style={{ marginBottom: "14px" }}>
-              <div className="mentor-head">
-                <h4>
-                  智能关联预览：可自动绑定 {autoMatch.matched.length} 人
-                  {autoMatch.unmatched.length > 0
-                    ? ` · 待补充 ${autoMatch.unmatched.length} 人`
-                    : ""}
-                </h4>
-                <div style={{ display: "flex", gap: "8px" }}>
-                  {autoMatch.matched.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void applyAutoMatch()}
-                    >
-                      一键确认关联（{autoMatch.matched.length} 人）
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => setAutoMatch(null)}
-                  >
-                    收起
-                  </button>
-                </div>
-              </div>
-              {autoMatch.matched.length > 0 && (
-                <div className="mentor-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>学生</th>
-                        <th>自动匹配导师</th>
-                        <th>自动匹配课题组</th>
-                        <th>生效日期</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {autoMatch.matched.map((item) => (
-                        <tr key={item.student_id}>
-                          <td>
-                            {item.student_name}（{item.student_number}）
-                          </td>
-                          <td>
-                            {item.mentor_name}（{item.mentor_number}）
-                          </td>
-                          <td>
-                            {item.group_name}（{item.group_number}）
-                          </td>
-                          <td>{item.start_date}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              {autoMatch.unmatched.length > 0 && (
-                <p className="muted" style={{ marginTop: "8px" }}>
-                  暂无法自动匹配：
-                  {autoMatch.unmatched
-                    .map((u) => `${u.student_name}(${u.student_number})：${u.reason}`)
-                    .join("；")}
-                </p>
-              )}
-            </div>
-          )}
-          <p className="muted">包含当前关系和历史记录。可按行查看变更历史。</p>
+          <div className="mentor-filters">
+            <label>
+              按课题组筛选
+              <select
+                value={relationFilters.group}
+                onChange={(e) => filterRelations("group", e.target.value)}
+              >
+                <option value="">全部课题组</option>
+                {groups.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name ?? entry.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              按导师筛选
+              <select
+                value={relationFilters.mentor}
+                onChange={(e) => filterRelations("mentor", e.target.value)}
+              >
+                <option value="">全部导师</option>
+                {mentors.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name ?? entry.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              按状态筛选
+              <select
+                value={relationFilters.status}
+                onChange={(e) => filterRelations("status", e.target.value)}
+              >
+                <option value="">全部</option>
+                <option value="current">当前有效</option>
+                <option value="ended">已结束</option>
+              </select>
+            </label>
+            <label>
+              按学号/姓名搜索
+              <input
+                type="search"
+                value={relationFilters.query}
+                onChange={(e) => filterRelations("query", e.target.value)}
+                placeholder="输入学号或姓名"
+              />
+            </label>
+          </div>
           {!relationPage.rows.length && (
-            <p className="muted">当前授权范围内暂无指导关系。</p>
+            <p className="muted">暂无符合筛选条件的指导关系。</p>
           )}
-          <div className="mentor-table">
+          <div className="mentor-table mentor-scroll-table">
             <table>
               <thead>
                 <tr>
@@ -880,7 +760,7 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
               </tbody>
             </table>
           </div>
-          <PaginationBar label="指导关系" {...relationPage.bar} />
+          <PaginationBar label="指导关系" {...relationPage.bar} allowAll />
           {canMaintain && (
             <div
               className="mentor-form"
@@ -1051,6 +931,10 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
                   <th>编号</th>
                   <th>名称</th>
                   <th>学院 / 专业</th>
+                  <th>{kind === "mentors" ? "所属课题组" : "成员导师数"}</th>
+                  <th>
+                    {kind === "mentors" ? "当前指导学生数" : "在读学生数"}
+                  </th>
                   <th>版本</th>
                   <th>操作</th>
                 </tr>
@@ -1065,22 +949,44 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
                     <td>
                       {row.college} / {row.major}
                     </td>
+                    <td>
+                      {kind === "mentors"
+                        ? row.group_names?.join("、") || "—"
+                        : row.active_mentor_count}
+                    </td>
+                    <td>{row.active_student_count}</td>
                     <td>{row.version}</td>
                     <td>
                       {canMaintainEntry(row) && (
-                        <button
-                          onClick={() => {
-                            setEdit(row);
-                            document
-                              .getElementById("mentor-directory-form")
-                              ?.focus();
-                          }}
-                        >
-                          编辑
-                          <span className="mentor-sr-only">
-                            {row.name ?? row.id}
-                          </span>
-                        </button>
+                        <div className="mentor-row-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() =>
+                              setAssignment(
+                                kind === "mentors"
+                                  ? { mentorId: row.id }
+                                  : { groupId: row.id },
+                              )
+                            }
+                          >
+                            分配学生
+                          </button>
+                          <button
+                            className="secondary"
+                            onClick={() => {
+                              setEdit(row);
+                              document
+                                .getElementById("mentor-directory-form")
+                                ?.focus();
+                            }}
+                          >
+                            编辑
+                            <span className="mentor-sr-only">
+                              {row.name ?? row.id}
+                            </span>
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -1195,175 +1101,14 @@ export function MentorGroupPanel({ csrf }: { csrf: string }) {
           </div>
         )}
       </div>
-      {canMaintain && (
+      {canMaintain && tab === "import" && (
         <div {...tabPanel("import")}>
-          <div className="mentor-block">
-            <h3>智能一键导入（推荐：不用选类型，自动识别 Excel）</h3>
-            <p className="muted">
-              直接上传手头的「导师名录」「课题组」或「学生指导关系」任意一种标准
-              Excel，系统自动识别文件类型并预览，无需担心选错入口。
-            </p>
-            <ValidatedForm
-              maxFileBytes={5 * 1024 * 1024}
-              onSubmit={importExcelAuto}
-              onChange={() => {
-                setPreview(null);
-                setImportResult(undefined);
-                setError("");
-                setNotice("");
-              }}
-            >
-              <label>
-                数据来源单位
-                <input
-                  name="source_department"
-                  defaultValue="研究生院培养办"
-                  placeholder="例如：研究生院培养办"
-                  required
-                  readOnly={busy}
-                />
-              </label>
-              <label>
-                任意导师/课题组/学生关系 Excel
-                <input
-                  type="file"
-                  name="file"
-                  accept=".xlsx"
-                  required
-                  disabled={busy}
-                />
-              </label>
-              <button disabled={busy}>自动识别并预览</button>
-            </ValidatedForm>
-          </div>
-          <div className="mentor-block">
-            <h3>按类型下载模板或指定类型导入</h3>
-            <div
-              className="mentor-import-types"
-              role="group"
-              aria-label="导入类型"
-            >
-              {(Object.keys(importTypes) as ImportKind[]).map((item, index) => (
-                <button
-                  type="button"
-                  key={item}
-                  disabled={busy}
-                  aria-pressed={importKind === item}
-                  onClick={() => {
-                    if (importKind === item) return;
-                    setImportKind(item);
-                    setPreview(null);
-                    setImportResult(undefined);
-                    setError("");
-                    setNotice("");
-                  }}
-                >
-                  <strong>
-                    {["①", "②", "③"][index]} {importTypes[item].label}导入
-                  </strong>
-                  <span>{importTypes[item].description}</span>
-                  <small className="muted">
-                    {item === "mentors"
-                      ? `当前库内已有 ${mentors.length} 位导师（已有导师可跳过）`
-                      : item === "groups"
-                        ? `当前库内已有 ${groups.length} 个课题组（已有课题组可跳过）`
-                        : `当前已有 ${activeRelations.length} 条关系 · 给新生分配导师常用`}
-                  </small>
-                </button>
-              ))}
-            </div>
-            {importKind && (
-              <div className="mentor-form">
-                <div className="mentor-head">
-                  <h4>当前选择：{importTypes[importKind].label}导入</h4>
-                  <a
-                    className="diagnosis-export-btn"
-                    href={`/api/mentor-groups/templates/${importKind}`}
-                  >
-                    下载{importTypes[importKind].label}模板
-                  </a>
-                </div>
-                <p className="muted">
-                  请使用上方模板。预览通过后才能确认写入，任一行有误会拦截整批。
-                </p>
-                <ValidatedForm
-                  key={importKind}
-                  maxFileBytes={5 * 1024 * 1024}
-                  onSubmit={importExcel}
-                  onChange={() => {
-                    setPreview(null);
-                    setImportResult(undefined);
-                    setError("");
-                    setNotice("");
-                  }}
-                >
-                  <label>
-                    来源部门
-                    <input
-                      name="source_department"
-                      defaultValue="研究生院培养办"
-                      placeholder="例如：研究生院培养办"
-                      required
-                      readOnly={busy}
-                    />
-                  </label>
-                  <label>
-                    {importTypes[importKind].label} Excel
-                    <input
-                      type="file"
-                      name="file"
-                      accept=".xlsx"
-                      required
-                      disabled={busy}
-                    />
-                  </label>
-                  <button disabled={busy}>
-                    预览{importTypes[importKind].label}导入
-                  </button>
-                </ValidatedForm>
-              </div>
-            )}
-            {importResult && <ImportFeedback result={importResult} />}
-            {importKind && preview && (
-              <div className="mentor-form" aria-label="导入预览">
-                <h4>{importTypes[importKind].label}导入预览</h4>
-                {Object.entries(preview.column_mapping ?? {}).map(
-                  ([source, target]) => (
-                    <p key={source}>
-                      列名映射 · {source} → {target}
-                    </p>
-                  ),
-                )}
-                <p>
-                  可写入 {preview.row_count} 行；来源：
-                  {preview.source_department}
-                </p>
-                {preview.row_count === 0 && <ImportFeedback />}
-                <button
-                  disabled={busy || preview.row_count === 0 || !!importResult}
-                  onClick={() =>
-                    void act(async () => {
-                      const result = await api<{ items: unknown[] }>(
-                        `previews/${preview.id}/confirm`,
-                        "POST",
-                      );
-                      setImportResult({
-                        imported: result.items.length,
-                        skipped: 0,
-                      });
-                      if (result.items.length === 0) return;
-                      setPreview(null);
-                      setFacts(null);
-                      await load();
-                    })
-                  }
-                >
-                  确认导入
-                </button>
-                <button onClick={() => setPreview(null)}>取消导入</button>
-              </div>
-            )}
-          </div>
+          <MentorSmartImportTab
+            key={importRevision}
+            csrf={csrf}
+            api={api}
+            onImported={reloadRelations}
+          />
         </div>
       )}
       <div {...tabPanel("analysis")}>
