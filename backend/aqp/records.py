@@ -347,6 +347,19 @@ def register_records(
                         r["id"],
                     ),
                 )
+                if (p["所属学院"], p["专业"]) != (r["college"], r["major"]):
+                    for tbl in ("course_records", "milestone_records"):
+                        for linked in db.execute(
+                            f"SELECT id, payload FROM {tbl} WHERE student_id=? AND active=1",
+                            (r["id"],),
+                        ).fetchall():
+                            lp = json.loads(linked["payload"])
+                            lp["所属学院"] = p["所属学院"]
+                            lp["专业"] = p["专业"]
+                            db.execute(
+                                f"UPDATE {tbl} SET payload=? WHERE id=?",
+                                (json.dumps(lp, ensure_ascii=False), linked["id"]),
+                            )
                 db.execute(
                     "INSERT INTO student_revisions(student_id,version,payload,source_row_id,created_at,actor_id) VALUES (?,?,?,?,?,?)",
                     (

@@ -41,13 +41,23 @@ def register_comparisons(
     current: Callable[[sqlite3.Connection, Request], tuple[sqlite3.Row, str]],
 ) -> tuple[Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
     def paper(
-        db: sqlite3.Connection, actor: int, ident: int, operations: tuple[str, ...]
+        db: sqlite3.Connection,
+        actor: int,
+        ident: int,
+        operations: tuple[str, ...],
+        *,
+        commit_on_deny: bool = True,
     ) -> sqlite3.Row:
         row = db.execute("SELECT * FROM paper_versions WHERE id=?", (ident,)).fetchone()
         if row is None:
             raise HTTPException(404, "论文不存在")
         authorize_students(
-            db, actor, "papers", json.loads(row["covered_student_ids"]), operations
+            db,
+            actor,
+            "papers",
+            json.loads(row["covered_student_ids"]),
+            operations,
+            commit_on_deny=commit_on_deny,
         )
         assert isinstance(row, sqlite3.Row)
         return row
@@ -116,7 +126,7 @@ def register_comparisons(
             ):
                 continue
             try:
-                paper(db, actor, row["id"], ("view", "analyze"))
+                paper(db, actor, row["id"], ("view", "analyze"), commit_on_deny=False)
             except HTTPException:
                 continue
             history = labels(db, row["id"])

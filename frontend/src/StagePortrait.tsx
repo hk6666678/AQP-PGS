@@ -300,12 +300,15 @@ export function StagePortrait({ studentId, csrf, onOpenGroup, onOpenTriclass }: 
   onOpenGroup?: (id: number) => void;
   onOpenTriclass?: () => void;
 }) {
-  const [multiSource, setMultiSource] = useState<MultiSource>();
-  const [portrait, setPortrait] = useState<Portrait | null>();
+  const [multiSourceState, setMultiSourceState] = useState<{ studentId: number; data: MultiSource | undefined }>();
+  const [portraitState, setPortraitState] = useState<{ studentId: number; data: Portrait | null }>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
+    setError("");
+    setPortraitState(undefined);
+    setMultiSourceState(undefined);
     async function load() {
       try {
         const response = await fetch(`/api/students/${studentId}/stage-evaluation`, {
@@ -313,18 +316,21 @@ export function StagePortrait({ studentId, csrf, onOpenGroup, onOpenTriclass }: 
         });
         if (!response.ok) throw Error(response.status === 403 ? "缺少阶段评价查看授权" : "阶段评价读取失败");
         const result: Portrait | null = await response.json();
-        if (!controller.signal.aborted) setPortrait(result);
+        if (!controller.signal.aborted) setPortraitState({ studentId, data: result });
       } catch (err) {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "阶段评价读取失败");
       }
     }
     void fetch(`/api/evaluation/students/${studentId}/multi-source`, { signal: controller.signal })
       .then(response => response.ok ? response.json() as Promise<MultiSource> : undefined)
-      .then(data => { if (!controller.signal.aborted) setMultiSource(data); })
-      .catch(() => { if (!controller.signal.aborted) setMultiSource(undefined); });
+      .then(data => { if (!controller.signal.aborted) setMultiSourceState({ studentId, data }); })
+      .catch(() => { if (!controller.signal.aborted) setMultiSourceState({ studentId, data: undefined }); });
     void load();
     return () => controller.abort();
   }, [studentId, revision]);
+
+  const portrait = portraitState?.studentId === studentId ? portraitState.data : undefined;
+  const multiSource = multiSourceState?.studentId === studentId ? multiSourceState.data : undefined;
 
   const journalMatches = (multiSource?.modules.research.metrics.journal_matches ?? []) as JournalMatch[];
   const journalsByKey = new Map(journalMatches.map(match => [match.key, match]));

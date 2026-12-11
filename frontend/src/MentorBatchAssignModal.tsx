@@ -74,6 +74,10 @@ export function MentorBatchAssignModal({
           student.major === scope?.major)) &&
       student.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
+  const visibleIds = new Set(rows.map(({ id }) => id));
+  const selectedStudents = students.filter((student) => selected.has(student.id));
+  const hiddenSelected = selectedStudents.filter((student) => !visibleIds.has(student.id));
+  const transferSelected = selectedStudents.filter((student) => student.has_active_relation);
 
   useEffect(() => {
     const element = dialog.current;
@@ -251,6 +255,39 @@ export function MentorBatchAssignModal({
               清空选择
             </button>
           </div>
+          {selectedStudents.length > 0 &&
+            (hiddenSelected.length > 0 || (autoClose && transferSelected.length > 0)) && (
+              <div className="mentor-selection-summary" role="status">
+                <p>
+                  已选 {selectedStudents.length} 人（当前列表可见{" "}
+                  {selectedStudents.length - hiddenSelected.length} 人
+                  {hiddenSelected.length > 0
+                    ? `，筛选外隐藏 ${hiddenSelected.length} 人`
+                    : ""}
+                  ）
+                  {autoClose && transferSelected.length > 0
+                    ? `；其中 ${transferSelected.length} 人已有导师，提交后将自动转出：${transferSelected
+                        .slice(0, 5)
+                        .map((s) => s.label)
+                        .join("、")}${transferSelected.length > 5 ? " 等" : ""}`
+                    : ""}
+                </p>
+                {hiddenSelected.length > 0 && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      setSelected(
+                        (previous) =>
+                          new Set([...previous].filter((id) => visibleIds.has(id))),
+                      )
+                    }
+                  >
+                    仅保留当前列表已选（移除 {hiddenSelected.length} 名隐藏项）
+                  </button>
+                )}
+              </div>
+            )}
           {rows.length ? (
             <div className="mentor-table mentor-scroll-table mentor-student-list">
               <table>

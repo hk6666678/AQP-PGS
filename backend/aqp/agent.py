@@ -459,13 +459,42 @@ def mentor_group_facts_tool(
     return group_facts(db, actor, plan.as_of, plan.mentor_id, plan.group_id)
 
 
+def resolve_student_for_plan(
+    db: sqlite3.Connection, plan: Any
+) -> sqlite3.Row | None:
+    by_id = (
+        db.execute(
+            "SELECT * FROM students WHERE active=1 AND id=?", (plan.student_id,)
+        ).fetchone()
+        if plan.student_id is not None
+        else None
+    )
+    by_rid = (
+        db.execute(
+            "SELECT * FROM students WHERE active=1 AND research_id=?",
+            (plan.research_id,),
+        ).fetchone()
+        if plan.research_id
+        else None
+    )
+    if plan.student_id is not None and plan.research_id:
+        if by_id is None or by_rid is None or by_id["id"] != by_rid["id"]:
+            raise HTTPException(422, "学生ID与研究编号冲突或指向不同学生")
+        row = by_id
+    else:
+        row = by_id if plan.student_id is not None else by_rid
+    if row is not None:
+        if getattr(plan, "college", None) and row["college"] != plan.college:
+            raise HTTPException(422, "学生所属学院与查询条件不一致")
+        if getattr(plan, "major", None) and row["major"] != plan.major:
+            raise HTTPException(422, "学生所属专业与查询条件不一致")
+    return row
+
+
 def evaluation_snapshot_tool(
     db: sqlite3.Connection, actor: int, plan: AgentPlan, snapshot_loader: Callable[..., dict[str, Any]]
 ) -> dict[str, Any]:
-    row = db.execute(
-        "SELECT * FROM students WHERE active=1 AND (id=? OR research_id=?) ORDER BY id LIMIT 1",
-        (plan.student_id, plan.research_id),
-    ).fetchone()
+    row = resolve_student_for_plan(db, plan)
     if row is None:
         raise HTTPException(404, "学生档案不存在")
     payload = json.loads(row["payload"])
@@ -675,10 +704,7 @@ def correlation_analysis(
 def student_profile(
     db: sqlite3.Connection, actor: int, plan: AgentPlan
 ) -> dict[str, Any]:
-    row = db.execute(
-        "SELECT * FROM students WHERE active=1 AND (id=? OR research_id=?) ORDER BY id LIMIT 1",
-        (plan.student_id, plan.research_id),
-    ).fetchone()
+    row = resolve_student_for_plan(db, plan)
     if row is None:
         raise HTTPException(404, "学生档案不存在")
     payload = json.loads(row["payload"])
@@ -974,10 +1000,7 @@ def execute_plan(
         from urllib.parse import urlencode
 
         if plan.tool == "student_report":
-            student = db.execute(
-                "SELECT id FROM students WHERE active=1 AND (id=? OR research_id=?) ORDER BY id LIMIT 1",
-                (plan.student_id, plan.research_id),
-            ).fetchone()
+            student = resolve_student_for_plan(db, plan)
             if student is None:
                 raise HTTPException(404, "学生档案不存在")
             report = loaders.student_report(db, actor, student["id"])
@@ -1076,10 +1099,7 @@ def execute_plan(
                 )}, []
             row = matches[0]
         else:
-            row = db.execute(
-                "SELECT id,college,major FROM students WHERE active=1 AND (id=? OR research_id=?) ORDER BY id LIMIT 1",
-                (plan.student_id, plan.research_id),
-            ).fetchone()
+            row = resolve_student_for_plan(db, plan)
         if row is None:
             raise HTTPException(404, "学生档案不存在")
         if plan.tool == "mentor_course_comparison":

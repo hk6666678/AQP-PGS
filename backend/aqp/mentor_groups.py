@@ -1162,7 +1162,10 @@ def register_mentor_groups(
                     if g["college"] == mentor["college"] and g["major"] == mentor["major"]
                 ]
                 same_college = [g for g in groups if g["college"] == mentor["college"]]
-                group = same_major[0] if same_major else (same_college[0] if same_college else None)
+                if len(same_major) == 1:
+                    group = same_major[0]
+                elif not same_major and len(same_college) == 1:
+                    group = same_college[0]
 
             if group is None:
                 unmatched.append({

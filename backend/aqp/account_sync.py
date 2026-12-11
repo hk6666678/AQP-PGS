@@ -97,6 +97,9 @@ def sync_person_accounts(
         else:
             user_id = user["id"]
             if user["mentor_id"] != row["id"]:
+                if user["mentor_id"] is not None:
+                    conflicts.append(number)
+                    continue
                 if db.execute(
                     "SELECT 1 FROM users WHERE mentor_id=? AND id<>?",
                     (row["id"], user_id),

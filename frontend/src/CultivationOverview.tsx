@@ -81,12 +81,29 @@ export function CultivationOverview({ csrf, showSnapshot, target, onTopicChanged
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [query]);
 
+  const loadReqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      loadReqRef.current += 1;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+    };
+  }, [target]);
+
   async function load(scope: Scope, student: Student) {
+    const reqId = ++loadReqRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setView(target ? "个人趋势" : "培养概况");
     setRunning(true);
     setResult(undefined);
     showSnapshot(null);
-    const signalsRequest = fetch(`/api/cultivation/students/${student.id}/signals`)
+    const signalsRequest = fetch(`/api/cultivation/students/${student.id}/signals`, {
+      signal: controller.signal,
+    })
       .then(async (response) => {
         if (!response.ok) throw Error();
         return await response.json() as Signals;
@@ -94,16 +111,20 @@ export function CultivationOverview({ csrf, showSnapshot, target, onTopicChanged
       .catch(() => ({ notice: "暂时无法读取补充预警信号。" }));
     const outcomes: Outcome[] = [];
     for (const stage of stages) {
+      if (controller.signal.aborted || reqId !== loadReqRef.current) return;
       try {
         const response = await fetch(`/api/analyses/${stage.key}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
           body: JSON.stringify(scope),
+          signal: controller.signal,
         });
+        if (controller.signal.aborted || reqId !== loadReqRef.current) return;
         if (target?.kind === "topic" && stage.key === "topic" && response.status === 403) {
           await onTopicDenied?.(student);
         }
         const data = await response.json();
+        if (controller.signal.aborted || reqId !== loadReqRef.current) return;
         if (response.ok && data.scope?.student_id === scope.student_id) {
           if (stage.key === "topic" && target?.kind === "topic") {
             const row = (data as Snapshot).evidence.find(e => e.id === target.record);
@@ -114,10 +135,14 @@ export function CultivationOverview({ csrf, showSnapshot, target, onTopicChanged
           outcomes.push({ error: typeof data.detail === "string" ? data.detail : "未取得该学生的分析结果，请刷新后重试。" });
         }
       } catch {
+        if (controller.signal.aborted || reqId !== loadReqRef.current) return;
         outcomes.push({ error: "加载失败，请稍后重试。" });
       }
     }
-    setResult({ student, outcomes, signals: await signalsRequest });
+    const signals = await signalsRequest;
+    if (controller.signal.aborted || reqId !== loadReqRef.current) return;
+    setResult({ student, outcomes, signals });
+    if (loadAbortRef.current === controller) loadAbortRef.current = null;
     setRunning(false);
   }
 

@@ -176,7 +176,9 @@ def register_research_outputs(
                 )
                 if student_allowed(db, actor, row["id"])
                 and allowed(db, actor, "basic", "view", row["college"], row["major"])
+                and allowed(db, actor, "basic", "analyze", row["college"], row["major"])
                 and allowed(db, actor, category, "view", row["college"], row["major"])
+                and allowed(db, actor, category, "analyze", row["college"], row["major"])
             }
             dates: dict[tuple[int, str], list[str]] = {}
             topics: dict[int, str] = {}
@@ -185,22 +187,12 @@ def register_research_outputs(
                     continue
                 student = students[row["student_id"]]
                 payload = json.loads(row["payload"])
-                if not (
-                    allowed(
-                        db,
-                        actor,
-                        row["category"],
-                        "view",
-                        student["college"],
-                        student["major"],
-                    )
-                    and allowed(
-                        db,
-                        actor,
-                        row["category"],
-                        "view",
-                        payload["所属学院"],
-                        payload["专业"],
+                if not all(
+                    allowed(db, actor, row["category"], op, col, maj)
+                    for op in ("view", "analyze")
+                    for col, maj in (
+                        (student["college"], student["major"]),
+                        (payload["所属学院"], payload["专业"]),
                     )
                 ):
                     continue
@@ -1014,6 +1006,16 @@ def register_research_outputs(
                                     if merged.get(field)
                                 ]
                                 if known_dates != sorted(known_dates):
+                                    raise HTTPException(422, "模板版本、字段或参与者次序无效")
+                            elif category == "research_papers":
+                                pub_date = str(merged.get("发表日期") or "")
+                                pub_year = str(merged.get("发表年份") or "")
+                                if pub_date and pub_year and not pub_date.startswith(pub_year):
+                                    raise HTTPException(422, "模板版本、字段或参与者次序无效")
+                            elif category == "awards":
+                                award_date = str(merged.get("获奖日期") or "")
+                                award_year = str(merged.get("获奖年份") or "")
+                                if award_date and award_year and not award_date.startswith(award_year):
                                     raise HTTPException(422, "模板版本、字段或参与者次序无效")
                             payload["details"] = merged
                 items.append(

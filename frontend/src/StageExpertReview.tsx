@@ -19,6 +19,14 @@ type ExplanationEntry = {
 };
 
 const explanationCache = new Map<string, ExplanationEntry>();
+let explanationCacheSession = "";
+
+function syncExplanationCacheSession(sessionKey: string) {
+  if (explanationCacheSession !== sessionKey) {
+    explanationCache.clear();
+    explanationCacheSession = sessionKey;
+  }
+}
 
 type DiagnosisSectionKey = "tier" | "dimensions" | "strengths" | "risks" | "actions";
 
@@ -176,7 +184,8 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   studentId: number;
   csrf: string;
 }) {
-  const cacheKey = `${studentId}:${portrait.review_context}`;
+  syncExplanationCacheSession(csrf);
+  const cacheKey = `${csrf}:${studentId}:${portrait.review_context}`;
   const activeRequestRef = useRef<AbortController | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState(portrait.review_history);
@@ -189,6 +198,16 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
   const explanation = entry?.text ?? "";
   const comparison = portrait.review_comparison;
   const parsedDiagnosis = explanation ? parseDiagnosis(explanation) : null;
+
+  useEffect(() => {
+    syncExplanationCacheSession(csrf);
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
+    setExplanationBusy(false);
+    setExplanationError("");
+    setActiveRef(null);
+    setEntry(explanationCache.get(cacheKey) ?? null);
+  }, [cacheKey, csrf]);
 
   useEffect(() => {
     setHistory(portrait.review_history);

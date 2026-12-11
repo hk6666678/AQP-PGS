@@ -450,13 +450,13 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             db.execute("BEGIN IMMEDIATE")
             result, can_write = authorized_stage(db, actor["id"], student_id)
             if result is not None:
-                snapshot = comparison_snapshot(result)
                 restricted = result["thesis_restricted"] or bool(result["research_restricted"])
                 pub = publication_block(
                     db, student_id, result["cycle"],
                     restricted=restricted,
                 )
                 result = dict(load_effective_stage_portrait(db, actor["id"], student_id) or result)
+                snapshot = comparison_snapshot(result)
                 result.update(
                     score_tier=score_tier(result["total"], result["top_threshold"], result["warning_threshold"]),
                     mentor_group=_student_mentor_group(db, actor["id"], student_id, result["cycle"]),
@@ -948,10 +948,20 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             }:
                 if not allowed(db, actor, category, "export", config["college"], config["major"]):
                     deny(db, actor, str(ident), "评价或指标来源导出授权不足")
-        _, digest = inputs(
+        current_inputs, digest = inputs(
             db, actor, saved["student_id"], config, output_index
         )
         result = json.loads(saved["result"])
+        if digest != saved["data_digest"]:
+            allowed_evidence = current_inputs.get("evidence", {}) if isinstance(current_inputs, dict) else {}
+            if isinstance(result.get("metrics"), list):
+                for metric in result["metrics"]:
+                    feat = metric.get("feature")
+                    if "evidence" in metric and isinstance(metric["evidence"], list):
+                        if feat in allowed_evidence and isinstance(allowed_evidence[feat], list):
+                            metric["evidence"] = allowed_evidence[feat]
+                        else:
+                            metric["evidence"] = []
         return {
             "id": ident,
             **result,

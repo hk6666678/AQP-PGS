@@ -179,35 +179,45 @@ export function AgentPanel({ csrf, onOpenPortrait, onOpenGroupProfile, onNavigat
       }));
     }} onTopicDenied={async () => {
       // The same grant may cover several students already discussed in this conversation.
-      const queries = new Map<number, NonNullable<Turn["request"]>>();
+      // Deduplicate by full request payload (not student_id) so distinct questions for the same student keep their own answers.
+      const queries = new Map<string, { studentId: number; request: NonNullable<Turn["request"]>; pendingTurns: Set<Turn> }>();
       const replacements = new Map<Turn, Turn>();
       for (const turn of turns) {
         const facts = turn.result?.tool_result as AlertFacts | undefined;
         const id = facts?.filters?.student_id;
         if (!id || !facts?.evidence_actions || !turn.request) continue;
-        queries.set(id, turn.request);
-        replacements.set(turn, {...turn, stale:false, result:{
-          answer:"权限已变化，正在重新核对培养依据。", evidence_links:[], tool_result:null,
-        }});
+        const pendingTurn: Turn = {
+          ...turn,
+          stale: false,
+          result: {
+            answer: "权限已变化，正在重新核对培养依据。",
+            evidence_links: [],
+            tool_result: null,
+          },
+        };
+        replacements.set(turn, pendingTurn);
+        const key = `${id}:${JSON.stringify(turn.request)}`;
+        const entry = queries.get(key) ?? { studentId: id, request: turn.request, pendingTurns: new Set<Turn>() };
+        entry.pendingTurns.add(pendingTurn);
+        queries.set(key, entry);
       }
       setTurns(previous => previous.map(turn => replacements.get(turn) ?? turn));
-      await Promise.all(Array.from(queries, async ([id, request]) => {
+      await Promise.all(Array.from(queries.values(), async ({ studentId, request, pendingTurns }) => {
         let result: Turn["result"];
         try {
           const response = await fetch("/api/agent/query", {
-            method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
-            body:JSON.stringify(request),
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+            body: JSON.stringify(request),
           });
           if (!response.ok) throw Error();
           const fresh = await response.json();
-          if (fresh.tool_result?.filters?.student_id !== id) throw Error();
+          if (fresh.tool_result?.filters?.student_id !== studentId) throw Error();
           result = fresh;
         } catch {
-          result = {answer:"权限已变化，暂时无法重新核对培养依据，请重新查询。", evidence_links:[], tool_result:null};
+          result = { answer: "权限已变化，暂时无法重新核对培养依据，请重新查询。", evidence_links: [], tool_result: null };
         }
-        const pendingTurns = new Set(Array.from(replacements).filter(([old]) =>
-          (old.result?.tool_result as AlertFacts).filters?.student_id === id).map(([,pending]) => pending));
-        setTurns(previous => previous.map(turn => pendingTurns.has(turn) ? {...turn, result} : turn));
+        setTurns(previous => previous.map(turn => pendingTurns.has(turn) ? { ...turn, result } : turn));
       }));
     }} />
   </section>;

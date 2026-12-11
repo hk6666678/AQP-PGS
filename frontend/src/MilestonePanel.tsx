@@ -4,7 +4,7 @@ import { ImportFeedback, importBatchResult, type ImportResult } from "./ImportFe
 import { EvidenceDetails, evidenceValue } from "./EvidenceDetails";
 import { CollegeSelect } from "./CollegeSelect";
 import { AttachmentPanel } from "./AttachmentPanel";
-import { useState } from "react";
+import { useRef, useState } from "react";
 type Props = {
   csrf: string;
   fetcher: (
@@ -38,6 +38,9 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
     [file, setFile] = useState<File | null>(null),
     [batch, setBatch] = useState<Batch | null>(null),
     [busy, setBusy] = useState(false);
+  const reqSeqRef = useRef(0);
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
   const canConfirm = batch !== null && !batch.confirmed && ((batch.counts.ready ?? 0) + (batch.counts.pending ?? 0)) > 0;
   async function act(action: () => Promise<void>) {
     if (busy) return;
@@ -53,6 +56,8 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
   }
   async function upload() {
     if (!file) return;
+    const targetCategory = categoryRef.current;
+    const reqSeq = ++reqSeqRef.current;
     await act(async () => {
       setImportResult(undefined);
       setBatch(null);
@@ -61,7 +66,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
       body.append("source_department", department);
       body.append("source_college", college);
       body.append("source_major", sourceMajor);
-      const response = await fetch(`/api/milestones/${category}/preview`, {
+      const response = await fetch(`/api/milestones/${targetCategory}/preview`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": csrf },
@@ -69,6 +74,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
       });
       if (!response.ok) throw await responseError(response, "导入失败");
       const result = await response.json();
+      if (reqSeq !== reqSeqRef.current || categoryRef.current !== targetCategory) return;
       setBatch(result);
     });
   }
@@ -81,7 +87,9 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
           <select
             aria-label="培养环节"
             value={category}
+            disabled={busy}
             onChange={(e) => {
+              reqSeqRef.current += 1;
               setCategory(e.target.value);
               setImportResult(undefined);
               setBatch(null);
@@ -135,6 +143,7 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
               required
               type="file"
               accept=".xlsx"
+              disabled={busy}
               onChange={(e) => setFile(e.target.files?.[0] || null)}
             />
           </label>
@@ -156,21 +165,25 @@ export function MilestonePanel({ csrf, fetcher }: Props) {
             {!batch.confirmed && !canConfirm && <ImportFeedback />}
             <button
               disabled={busy || !canConfirm}
-              onClick={() =>
+              onClick={() => {
+                const targetCategory = categoryRef.current;
+                const reqSeq = ++reqSeqRef.current;
+                const batchId = batch.id;
                 void act(async () => {
                   const confirmed = (await fetcher(
-                    `/api/milestone-imports/${batch.id}/confirm`,
+                    `/api/milestone-imports/${batchId}/confirm`,
                     "POST",
                     undefined,
                     csrf,
                   )) as Batch;
+                  if (reqSeq !== reqSeqRef.current || categoryRef.current !== targetCategory) return;
                   const imported = (confirmed.counts.imported ?? 0) + (confirmed.counts.pending ?? 0);
                   setImportResult(importBatchResult(confirmed, imported));
                   setBatch(imported === 0 || confirmed.counts.pending ? confirmed : null);
                   if (imported === 0) return;
                   setFile(null);
-                })
-              }
+                });
+              }}
             >
               确认导入有效行
             </button>

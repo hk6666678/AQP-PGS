@@ -1,5 +1,6 @@
 """Immutable local file versions; all original/evidence access rechecks live grants."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -33,6 +34,8 @@ def authorize_students(
     category: str,
     ids: list[int],
     operations: tuple[str, ...],
+    *,
+    commit_on_deny: bool = True,
 ) -> None:
     """Reusable evidence boundary: require every subject and every operation."""
     if not ids:
@@ -50,7 +53,8 @@ def authorize_students(
             )
         ):
             audit(db, actor, "attachment.access", "restricted", "denied")
-            db.commit()
+            if commit_on_deny:
+                db.commit()
             raise HTTPException(403, "文件涉及的全体学生范围或身份权限不足")
 
 
@@ -178,7 +182,6 @@ def register_attachments(
         filename = (file.filename or "").replace("\\", "/").split("/")[-1]
         if not filename or len(filename) > 200 or any(ord(c) < 32 for c in filename):
             raise HTTPException(422, "文件名无效")
-        media = validate_document(content, Path(filename).suffix.lower())
         try:
             ids = json.loads(covered_student_ids)
             if (
@@ -191,58 +194,71 @@ def register_attachments(
             ids = sorted(set(ids))
         except (ValueError, TypeError):
             raise HTTPException(422, "请核对并填写文件涉及的全体学生ID") from None
-        with connection(path) as db:
-            db.execute("BEGIN IMMEDIATE")
-            actor, _ = current(db, request)
-            milestone = record(db, actor["id"], milestone_id, ("maintain", "identity"))
-            if milestone["student_id"] not in ids:
-                raise HTTPException(422, "文件范围必须包含绑定学生")
-            authorize_students(
-                db, actor["id"], milestone["category"], ids, ("maintain", "identity")
-            )
-            version = db.execute(
-                "SELECT COALESCE(MAX(version),0) FROM attachment_versions WHERE milestone_id=?",
-                (milestone_id,),
-            ).fetchone()[0]
-            if version != expected_version:
-                raise HTTPException(409, "附件版本已变化，请刷新历史")
-            relative = uuid4().hex + Path(filename).suffix.lower()
-            root.mkdir(parents=True, exist_ok=True)
-            target = root / relative
-            try:
-                with target.open("xb") as output:
-                    output.write(content)
-                cursor = db.execute(
-                    "INSERT INTO attachment_versions(milestone_id,version,relative_path,sha256,original_filename,media_type,size,covered_student_ids,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        milestone_id,
-                        version + 1,
-                        relative,
-                        hashlib.sha256(content).hexdigest(),
-                        filename,
-                        media,
-                        len(content),
-                        json.dumps(ids),
+
+        def _process() -> dict[str, object]:
+            with connection(path) as db:
+                actor, _ = current(db, request)
+                milestone = record(db, actor["id"], milestone_id, ("maintain", "identity"))
+                if milestone["student_id"] not in ids:
+                    raise HTTPException(422, "文件范围必须包含绑定学生")
+                authorize_students(
+                    db, actor["id"], milestone["category"], ids, ("maintain", "identity")
+                )
+            media = validate_document(content, Path(filename).suffix.lower())
+            with connection(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                actor, _ = current(db, request)
+                milestone = record(db, actor["id"], milestone_id, ("maintain", "identity"))
+                if milestone["student_id"] not in ids:
+                    raise HTTPException(422, "文件范围必须包含绑定学生")
+                authorize_students(
+                    db, actor["id"], milestone["category"], ids, ("maintain", "identity")
+                )
+                version = db.execute(
+                    "SELECT COALESCE(MAX(version),0) FROM attachment_versions WHERE milestone_id=?",
+                    (milestone_id,),
+                ).fetchone()[0]
+                if version != expected_version:
+                    raise HTTPException(409, "附件版本已变化，请刷新历史")
+                relative = uuid4().hex + Path(filename).suffix.lower()
+                root.mkdir(parents=True, exist_ok=True)
+                target = root / relative
+                try:
+                    with target.open("xb") as output:
+                        output.write(content)
+                    cursor = db.execute(
+                        "INSERT INTO attachment_versions(milestone_id,version,relative_path,sha256,original_filename,media_type,size,covered_student_ids,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            milestone_id,
+                            version + 1,
+                            relative,
+                            hashlib.sha256(content).hexdigest(),
+                            filename,
+                            media,
+                            len(content),
+                            json.dumps(ids),
+                            actor["id"],
+                            int(time.time()),
+                        ),
+                    )
+                    audit(
+                        db,
                         actor["id"],
-                        int(time.time()),
-                    ),
+                        "attachment.upload",
+                        str(cursor.lastrowid),
+                        details={"milestone_id": milestone_id, "version": version + 1},
+                    )
+                    db.commit()
+                except Exception:
+                    target.unlink(missing_ok=True)
+                    raise
+                return metadata(
+                    db.execute(
+                        "SELECT * FROM attachment_versions WHERE id=?", (cursor.lastrowid,)
+                    ).fetchone()
                 )
-                audit(
-                    db,
-                    actor["id"],
-                    "attachment.upload",
-                    str(cursor.lastrowid),
-                    details={"milestone_id": milestone_id, "version": version + 1},
-                )
-                db.commit()
-            except Exception:
-                target.unlink(missing_ok=True)
-                raise
-            return metadata(
-                db.execute(
-                    "SELECT * FROM attachment_versions WHERE id=?", (cursor.lastrowid,)
-                ).fetchone()
-            )
+
+        return await asyncio.to_thread(_process)
 
     def access(version_id: int, request: Request, preview: bool) -> Response:
         with connection(path) as db:

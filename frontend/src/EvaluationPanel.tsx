@@ -44,16 +44,22 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, focus
     return value;
   }
 
-  async function fetchStudents(major: string) {
+  async function fetchStudents(major: string, q = "", offset = 0, append = false) {
     const requestId = ++studentRequest.current;
-    setStudents([]);
-    setStudentTotal(undefined);
+    if (!append) {
+      setStudents([]);
+      setStudentTotal(undefined);
+    }
     try {
-      const data = await call(
-        `/api/students?limit=200&offset=0&major=${encodeURIComponent(major)}`,
-      );
+      const params = new URLSearchParams({
+        limit: "200",
+        offset: String(offset),
+        major,
+      });
+      if (q.trim()) params.set("q", q.trim());
+      const data = await call(`/api/students?${params}`);
       if (requestId === studentRequest.current) {
-        setStudents(data.items);
+        setStudents((prev) => (append ? [...prev, ...data.items] : data.items));
         setStudentTotal(data.total);
       }
     } catch (e) {
@@ -64,13 +70,19 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, focus
   }
 
   useEffect(() => {
-    void fetchStudents("");
     void call("/api/students?include_filters=true&limit=1")
       .then((value: { filters: { majors: string[]; levels: string[] } }) =>
         setMajorFilters(value.filters),
       )
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetchStudents(studentMajor, search, 0, false);
+    }, search.trim() ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [studentMajor, search]);
 
   const otherMajors = majorFilters.majors.filter(
     (name) => !tongjiMajorNames.has(name),
@@ -153,6 +165,15 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, focus
               </select>
             </label>
             <label>搜索姓名或研究编号<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+            {studentTotal !== undefined && students.length < studentTotal && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void fetchStudents(studentMajor, search, students.length, true)}
+              >
+                加载更多（已加载 {students.length} / {studentTotal} 人）
+              </button>
+            )}
             {groups.size ? <label>学生列表课题组筛选
               <select value={groupFilter} onChange={event => setGroupFilter(event.target.value)}>
                 <option value="">全部课题组</option>
@@ -168,7 +189,6 @@ export function EvaluationPanel({ csrf, focusStudentId, onPortraitFocused, focus
                   onChange={(e) => {
                     setStudentMajor(e.target.value);
                     setPortraitStudent("");
-                    void fetchStudents(e.target.value);
                   }}
                 >
                   <option value="">全部专业（超过200人时请选择具体专业）</option>

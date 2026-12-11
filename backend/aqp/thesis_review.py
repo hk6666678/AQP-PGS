@@ -386,12 +386,12 @@ def review_paper(
                 )
             )
             raw_verdict = output.get("verdict")
-            if raw_verdict in ("同意答辩", "修改后答辩", "大修重审"):
-                verdict = str(raw_verdict)
-            elif overall_score is not None:
-                verdict = "同意答辩" if overall_score >= 85 else "修改后答辩" if overall_score >= 70 else "大修重审"
-            else:
+            if status != "succeeded" or overall_score is None:
                 verdict = "结论待核"
+            elif raw_verdict in ("同意答辩", "修改后答辩", "大修重审"):
+                verdict = str(raw_verdict)
+            else:
+                verdict = "同意答辩" if overall_score >= 85 else "修改后答辩" if overall_score >= 70 else "大修重审"
             innovations = [str(x).strip() for x in (output.get("innovations") or []) if str(x).strip()][:3]
             must_fix = [str(x).strip() for x in (output.get("must_fix") or []) if str(x).strip()][:3]
             suggestions = [str(x).strip() for x in (output.get("suggestions") or []) if str(x).strip()][:3]

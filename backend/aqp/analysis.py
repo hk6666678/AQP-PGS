@@ -555,11 +555,18 @@ def register_analysis(
                 audit(db, actor, "analysis.access", "restricted", "denied")
                 db.commit()
                 raise HTTPException(403, "历史证据当前学生范围未授权")
-            e["payload"] = (
+            payload_view = (
                 visible(db, actor, e["payload"])
                 if scope.category == "courses"
                 else masked(db, actor, e["payload"], scope.category)
             )
+            if not allowed(
+                db, actor, scope.category, "identity", student["college"], student["major"]
+            ):
+                payload_view = {
+                    k: v for k, v in payload_view.items() if k not in ("姓名", "学号")
+                }
+            e["payload"] = payload_view
             e.pop("student", None)
         return {
             "id": sid,

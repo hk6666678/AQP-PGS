@@ -137,6 +137,8 @@ def publish_stage_evaluation(
     )
     if portrait is None:
         raise HTTPException(404, "暂无阶段试算")
+    if portrait.get("thesis_restricted") or portrait.get("research_restricted"):
+        raise HTTPException(403, "当前账号缺少部分论文或科研材料查看权限，不能发布或更正全局评价快照")
     portrait["corrections"] = corrections
 
     caliber = "正式口径" if mode == "formal" else "模拟口径"

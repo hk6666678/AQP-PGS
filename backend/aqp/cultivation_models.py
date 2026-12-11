@@ -496,6 +496,13 @@ def course_control_chart(
         if row["student_id"] not in students:
             continue
         payload = json.loads(row["payload"])
+        src_college = str(payload.get("所属学院") or "")
+        src_major = str(payload.get("专业") or "")
+        if (src_college, src_major) != (college, major) and not all(
+            allowed(db, aid, "courses", op, src_college, src_major)
+            for op in ("view", "analyze")
+        ):
+            continue
         if payload.get("评分制度") != "百分制":
             continue
         try:

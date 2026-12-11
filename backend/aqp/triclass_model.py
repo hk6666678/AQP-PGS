@@ -891,7 +891,11 @@ def register_triclass_model(
     def list_llm_results(request: Request) -> dict[str, Any]:
         with connection(path) as db:
             actor, _ = current(db, request)
-            allowed_ids = {c["student_id"] for c in _extract_cohort(db, actor["id"])}
+            allowed_ids = {
+                c["student_id"]
+                for c in _extract_cohort(db, actor["id"])
+                if c.get("rag_visible")
+            }
             rows = db.execute(
                 "SELECT student_id, rule_label, llm_label, confidence, reason, rag_refs_json FROM triclass_llm_results"
             ).fetchall()
@@ -936,10 +940,18 @@ def register_triclass_model(
                 saved_predictions = _predict_rows(db, model, cohort, explain=False)
                 model_labels = {p["student_id"]: p["model_label"] for p in saved_predictions}
                 saved_llm = {p["student_id"]: p["llm_result"] for p in saved_predictions}
-            llm_rows = saved_llm if model_id is not None else {
-                int(r["student_id"]): dict(r)
-                for r in db.execute("SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results")
-            }
+            rag_visible_ids = {c["student_id"] for c in cohort if c.get("rag_visible")}
+            llm_rows = (
+                {sid: val for sid, val in saved_llm.items() if sid in rag_visible_ids}
+                if model_id is not None
+                else {
+                    int(r["student_id"]): dict(r)
+                    for r in db.execute(
+                        "SELECT student_id, llm_label, confidence, reason FROM triclass_llm_results"
+                    )
+                    if int(r["student_id"]) in rag_visible_ids
+                }
+            )
         if cohort and model_id is None:
             run = _run_training(cohort, algorithm, train_ratio, seed)
             model_labels = {int(p["student_id"]): str(p["model_label"]) for p in run["predictions"]}

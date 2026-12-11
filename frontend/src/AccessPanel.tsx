@@ -46,6 +46,7 @@ const operations: Record<string, string> = {
 };
 export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
   const [bindings, setBindings] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const loadSequence = useRef(0);
   const [target, setTarget] = useState(""),
     [version, setVersion] = useState(0),
@@ -63,6 +64,9 @@ export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
     setTarget(id);
     setVersion(0);
     setGrants([]);
+    setBindings("");
+    setLoaded(false);
+    setSamples([]);
     setError("");
     setNotice("");
     setBusy(Boolean(id));
@@ -73,15 +77,22 @@ export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
         grants: Grant[];
       };
       if (sequence !== loadSequence.current) return;
-      setVersion(data.version);
-      setGrants(data.grants);
       const bound = (await fetcher(`/api/users/${id}/student_bindings`)) as {
         student_bindings: string[];
       };
       if (sequence !== loadSequence.current) return;
+      setVersion(data.version);
+      setGrants(data.grants);
       setBindings(bound.student_bindings.join("\n"));
+      setLoaded(true);
     } catch (e) {
-      if (sequence === loadSequence.current) setError((e as Error).message);
+      if (sequence === loadSequence.current) {
+        setVersion(0);
+        setGrants([]);
+        setBindings("");
+        setLoaded(false);
+        setError((e as Error).message);
+      }
     } finally {
       if (sequence === loadSequence.current) setBusy(false);
     }
@@ -159,7 +170,12 @@ export function AccessPanel({ admin, csrf, users, fetcher }: Props) {
                 ))}
               </select>
             </label>
-            {version > 0 && (
+            {target && !loaded && !busy && error && (
+              <button type="button" onClick={() => void load(target)}>
+                重试加载账号权限与绑定
+              </button>
+            )}
+            {loaded && version > 0 && (
               <>
                 <label>
                   学生研究编号绑定（每行一个）

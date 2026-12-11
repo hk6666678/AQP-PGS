@@ -304,7 +304,7 @@ def register_external_assessments(
         db: sqlite3.Connection, actor: Any, body: AssessmentInput
     ) -> dict[str, Any]:
         paper = db.execute(
-            "SELECT p.id AS paper_version_id,p.student_id,s.college,s.major FROM paper_versions p JOIN students s ON s.id=p.student_id WHERE p.id=? AND s.active=1",
+            "SELECT p.id AS paper_version_id,p.student_id,p.covered_student_ids,s.college,s.major FROM paper_versions p JOIN students s ON s.id=p.student_id WHERE p.id=? AND s.active=1",
             (body.paper_version_id,),
         ).fetchone()
         if not paper or not permitted(
@@ -317,12 +317,22 @@ def register_external_assessments(
         ).fetchone()
         if not configuration or configuration["state"] != "active":
             raise HTTPException(422, "评分模板未启用")
-        if configuration["category"] is not None and (
-            configuration["category"] != body.category
-            or configuration["college"] != paper["college"]
-            or configuration["major"] != paper["major"]
-        ):
-            raise HTTPException(422, "评分模板范围不匹配")
+        if configuration["category"] is not None:
+            covered_ids = json.loads(paper["covered_student_ids"] or "[]") or [paper["student_id"]]
+            covered_rows = [
+                db.execute("SELECT college,major FROM students WHERE id=? AND active=1", (sid,)).fetchone()
+                for sid in covered_ids
+            ]
+            if (
+                configuration["category"] != body.category
+                or any(
+                    st is None
+                    or configuration["college"] != st["college"]
+                    or configuration["major"] != st["major"]
+                    for st in covered_rows
+                )
+            ):
+                raise HTTPException(422, "评分模板范围不匹配")
         limits = json.loads(configuration["items"])
         if set(body.scores) != set(limits) or any(
             not 0 <= score <= limits[key] for key, score in body.scores.items()
@@ -364,33 +374,56 @@ def register_external_assessments(
     @app.post("/api/external-assessments/import/preview")
     def preview(request: Request, file: UploadFile) -> dict[str, Any]:
         with connection(path) as db:
+            actor, _ = current(db, request)
+        data = file.file.read(10 * 1024 * 1024 + 1)
+        if len(data) > 10 * 1024 * 1024:
+            raise HTTPException(413, "文件超过10MB")
+        try:
+            from zipfile import ZipFile
+
+            with ZipFile(io.BytesIO(data)) as archive:
+                infos = archive.infolist()
+                if len(infos) > 2000 or sum(i.file_size for i in infos) > 40 * 1024 * 1024:
+                    raise ValueError("解压大小超限")
+            book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+            sheet = (
+                book["考核记录"] if "考核记录" in book.sheetnames else book.active
+            )
+            assert sheet is not None
+            if (sheet.max_column or 0) > 32:
+                book.close()
+                raise ValueError("列数超限")
+            values: list[tuple[Any, ...]] = []
+            text_chars = 0
+            for row in sheet.iter_rows(max_row=20002, values_only=True):
+                if len(row) > 32:
+                    book.close()
+                    raise ValueError("列数超限")
+                values.append(row)
+                if len(values) > 20000:
+                    book.close()
+                    raise HTTPException(422, "数据行数超过20000")
+                for cell in row:
+                    if cell is not None:
+                        text_chars += len(str(cell))
+                if text_chars > 20 * 1024 * 1024:
+                    book.close()
+                    raise ValueError("文本体积超限")
+            book.close()
+            headers, column_mapping = map_headers(values[0] if values else (), {
+                "考核类别": "category", "论文版本编号": "paper_version_id", "批次": "batch",
+                "匿名编号": "anonymous_code", "评分模板版本": "template_version",
+                "分项成绩": "scores", "评语": "comment", "来源": "source",
+            })
+            if list(headers) != list(AssessmentInput.model_fields):
+                raise ValueError("表头不匹配，请下载标准模板")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, "无法读取标准Excel模板") from exc
+        with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
-            data = file.file.read(10 * 1024 * 1024 + 1)
-            if len(data) > 10 * 1024 * 1024:
-                raise HTTPException(413, "文件超过10MB")
-            try:
-                book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
-                sheet = (
-                    book["考核记录"] if "考核记录" in book.sheetnames else book.active
-                )
-                assert sheet is not None
-                values: list[tuple[Any, ...]] = []
-                for row in sheet.values:
-                    values.append(row)
-                    if len(values) > 20000:
-                        raise HTTPException(422, "数据行数超过20000")
-                headers, column_mapping = map_headers(values[0] if values else (), {
-                    "考核类别": "category", "论文版本编号": "paper_version_id", "批次": "batch",
-                    "匿名编号": "anonymous_code", "评分模板版本": "template_version",
-                    "分项成绩": "scores", "评语": "comment", "来源": "source",
-                })
-                if list(headers) != list(AssessmentInput.model_fields):
-                    raise ValueError("表头不匹配，请下载标准模板")
-            except HTTPException:
-                raise
-            except Exception as exc:
-                raise HTTPException(422, "无法读取标准Excel模板") from exc
             rows, errors = [], []
             seen: dict[tuple[Any, ...], dict[str, Any]] = {}
             duplicates = 0

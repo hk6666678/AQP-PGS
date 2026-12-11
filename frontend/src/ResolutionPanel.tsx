@@ -29,6 +29,7 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
     [evidence, setEvidence] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [dirty, setDirty] = useState(false),
     [notice, setNotice] = useState("");
   async function call(url: string, body?: unknown) {
     if (busy) return;
@@ -52,7 +53,10 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
       if (!response.ok) throw await responseError(response);
       const result = await response.json();
       setBatch(result);
-      if (body) setNotice(url.endsWith("/confirm") ? "修复行已确认，请查看最新状态。" : "重新校验已完成，请核对本次校验结果。");
+      if (body) {
+        setNotice(url.endsWith("/confirm") ? "修复行已确认，请查看最新状态。" : "重新校验已完成，请核对本次校验结果。");
+        setDirty(false);
+      }
       if (selected) {
         const row = result.rows.find((r: Row) => r.id === selected.id);
         setSelected(row);
@@ -64,9 +68,11 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
     }
   }
   function choose(row: Row) {
+    const latestRev = row.revisions.at(-1);
     setSelected(row);
-    setValues({ ...row.data });
-    setEvidence("");
+    setValues({ ...(latestRev?.data ?? row.data) });
+    setEvidence(latestRev?.evidence ?? "");
+    setDirty(false);
   }
   const latest = selected?.revisions.at(-1);
   return (
@@ -111,16 +117,20 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
               key={key}
               label={key}
               value={value}
-              onChange={(college) => setValues({ ...values, [key]: college })}
+              onChange={(college) => {
+                setValues({ ...values, [key]: college });
+                setDirty(true);
+              }}
             />
           ) : (
             <label key={key}>
               {key}
               <input
                 value={value}
-                onChange={(e) =>
-                  setValues({ ...values, [key]: e.target.value })
-                }
+                onChange={(e) => {
+                  setValues({ ...values, [key]: e.target.value });
+                  setDirty(true);
+                }}
               />
             </label>
           ))}
@@ -129,7 +139,10 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
             <textarea
               maxLength={2000}
               value={evidence}
-              onChange={(e) => setEvidence(e.target.value)}
+              onChange={(e) => {
+                setEvidence(e.target.value);
+                setDirty(true);
+              }}
             />
           </label>
           <button disabled={busy}
@@ -158,9 +171,12 @@ export function ResolutionPanel({ csrf }: { csrf: string }) {
                 {new Date(latest.created_at * 1000).toLocaleString()}，依据：
                 {latest.evidence}
               </p>
+              {dirty && (
+                <p role="alert">当前表单已修改，上次校验结果已过期，请先点击“保存并重新校验”后再确认入库。</p>
+              )}
               <button
                 disabled={
-                  busy || !!latest.confirmed_at ||
+                  busy || dirty || !!latest.confirmed_at ||
                   !["ready", "pending"].includes(latest.state)
                 }
                 onClick={() =>

@@ -373,7 +373,7 @@ def register_courses(app: FastAPI, path: Path, current: Callable[..., Any]) -> N
                 state, error = classify(db, p)
                 if state in ["ready", "pending"]:
                     student = db.execute(
-                        "SELECT id FROM students WHERE student_number=?", (p["学号"],)
+                        "SELECT id FROM students WHERE student_number=? AND active=1", (p["学号"],)
                     ).fetchone()
                     sid = student["id"] if student else None
                     state = "linked" if sid else "pending"

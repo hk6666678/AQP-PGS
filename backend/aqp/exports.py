@@ -153,7 +153,14 @@ def register_original_downloads(
                 wb.close()
             for row in rows:
                 p = json.loads(row["normalized_json"])
+                raw = json.loads(row["raw_json"] or "{}")
                 scopes = [(p.get("所属学院", ""), p.get("专业", ""))]
+                raw_scope = (
+                    str(raw.get("所属学院", "")).strip(),
+                    str(raw.get("专业", "")).strip(),
+                )
+                if raw_scope != scopes[0]:
+                    scopes.append(raw_scope)
                 student = db.execute(
                     "SELECT * FROM students WHERE id=? OR student_number=?",
                     (row["student_id"], p.get("学号", "")),
@@ -164,6 +171,17 @@ def register_original_downloads(
                     deny()
                 if student:
                     scopes.append((student["college"], student["major"]))
+                raw_number = str(raw.get("学号", "")).strip()
+                if raw_number and raw_number != str(p.get("学号", "")).strip():
+                    orig_student = db.execute(
+                        "SELECT * FROM students WHERE student_number=?", (raw_number,)
+                    ).fetchone()
+                    if not student_allowed(
+                        db, actor["id"], orig_student["id"] if orig_student else None
+                    ):
+                        deny()
+                    if orig_student:
+                        scopes.append((orig_student["college"], orig_student["major"]))
                 for college, major in scopes:
                     if (
                         not college

@@ -60,13 +60,19 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
     }).catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
 
+  const labelRequestRef = useRef(0);
+  const idRef = useRef(id);
+  idRef.current = id;
+
   useEffect(() => {
     if (!id) return;
-    let current = true;
-    void call("/api/papers/" + id + "/labels").then((data) => {
-      if (current) setHistory(data);
-    }).catch((err) => { if (current) setLabelError(String(err)); });
-    return () => { current = false; };
+    const targetId = id;
+    const req = ++labelRequestRef.current;
+    void call("/api/papers/" + targetId + "/labels").then((data) => {
+      if (req === labelRequestRef.current && idRef.current === targetId) setHistory(data);
+    }).catch((err) => {
+      if (req === labelRequestRef.current && idRef.current === targetId) setLabelError(String(err));
+    });
   }, [id]);
 
   const selectedPaper = papers?.find((paper) => String(paper.id) === id);
@@ -77,6 +83,7 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
       <label>比较论文
         <select aria-label="比较论文" value={id} disabled={busy} onChange={(event) => {
           historyRequest.current++;
+          labelRequestRef.current++;
           setId(event.target.value);
           setHistory(undefined);
           setLabelError("");
@@ -239,14 +246,19 @@ export function ComparisonPanel({ csrf, onCreated }: { csrf: string; onCreated?:
           {history && <>
             <ValidatedForm onSubmit={async (event) => {
               event.preventDefault();
+              const targetId = id;
+              const req = ++labelRequestRef.current;
               const fields = new FormData(event.currentTarget);
               try {
-                await call("/api/papers/" + id + "/labels", {
+                await call("/api/papers/" + targetId + "/labels", {
                   label: fields.get("label"), confirmed_by: fields.get("confirmed_by"), basis: fields.get("basis"), expected_version: history.version,
                 });
-                setHistory(await call("/api/papers/" + id + "/labels"));
+                const refreshed = await call("/api/papers/" + targetId + "/labels");
+                if (req !== labelRequestRef.current || idRef.current !== targetId) return;
+                setHistory(refreshed);
                 setLabelError("");
               } catch (err) {
+                if (req !== labelRequestRef.current || idRef.current !== targetId) return;
                 setLabelError(String(err));
               }
             }}>

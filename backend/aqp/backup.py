@@ -111,11 +111,14 @@ def restore(archive: Path, target: Path) -> None:
             names = bundle.namelist()
             if len(names) != len(set(names)):
                 raise ValueError("Duplicate archive entries")
+            seen_lower: set[str] = set()
             for info in bundle.infolist():
                 name = info.filename
+                canonical = PurePosixPath(name).as_posix()
                 parts = PurePosixPath(name).parts
                 if (
                     not parts
+                    or name != canonical
                     or name.startswith("/")
                     or "\\" in name
                     or ":" in name
@@ -129,6 +132,10 @@ def restore(archive: Path, target: Path) -> None:
                     )
                 ):
                     raise ValueError("Unsafe archive member")
+                low = canonical.lower()
+                if low in seen_lower:
+                    raise ValueError("Duplicate archive entries")
+                seen_lower.add(low)
             manifest = json.loads(bundle.read("manifest.json"))
             if manifest.get("format") != 1 or set(names) != {
                 "manifest.json",

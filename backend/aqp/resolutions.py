@@ -134,6 +134,7 @@ def register_resolutions(
             p = json.loads(r["normalized_json"])
             if not permitted(db, actor, batch["category"], p) and not (
                 batch["uploaded_by"] == actor
+                and student_allowed(db, actor, None)
                 and compatible_scope(db, actor, batch["category"], p)
                 and (not p.get("所属学院") or not p.get("专业"))
             ):
@@ -301,7 +302,7 @@ def register_resolutions(
                 state = "imported"
             else:
                 s = db.execute(
-                    "SELECT id FROM students WHERE student_number=?", (p["学号"],)
+                    "SELECT id FROM students WHERE student_number=? AND active=1", (p["学号"],)
                 ).fetchone()
                 sid = s["id"] if s else None
                 if c == "courses":

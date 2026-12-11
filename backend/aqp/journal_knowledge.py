@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import time
 import urllib.error
@@ -42,6 +43,14 @@ class JournalPayload(BaseModel):
 
 
 def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, Any]:
+    def _norm_title(text: str) -> str:
+        return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", text.lower())
+
+    def _norm_doi(text: str) -> str:
+        return text.strip().lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+
+    expected_title = _norm_title(title)
+    expected_doi = _norm_doi(doi) if doi else ""
     headers = {"User-Agent": "AQP-PGS/1.0 (mailto:research@tongji.edu.cn)"}
     # 1. Try OpenAlex (free, no key, fast)
     try:
@@ -58,42 +67,50 @@ def _fetch_citation_external(title: str, doi: str | None = None) -> dict[str, An
                     "external_id": str(data.get("id") or ""),
                 }
         url = (
-            "https://api.openalex.org/works?per-page=1&search="
+            "https://api.openalex.org/works?per-page=3&search="
             + urllib.parse.quote(title.strip())
         )
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             results = data.get("results") or []
-            if results:
-                top = results[0]
-                return {
-                    "cited_by_count": int(top.get("cited_by_count", 0)),
-                    "source": "OpenAlex (Title)",
-                    "matched_title": str(top.get("title") or title),
-                    "external_id": str(top.get("id") or ""),
-                }
+            for top in results:
+                cand_title = str(top.get("title") or "")
+                cand_doi = _norm_doi(str(top.get("doi") or ""))
+                if expected_doi and cand_doi and cand_doi != expected_doi:
+                    continue
+                if expected_title and _norm_title(cand_title) == expected_title:
+                    return {
+                        "cited_by_count": int(top.get("cited_by_count", 0)),
+                        "source": "OpenAlex (Title)",
+                        "matched_title": cand_title or title,
+                        "external_id": str(top.get("id") or ""),
+                    }
     except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
         logger.debug("OpenAlex citation lookup failed: %s", exc)
 
     # 2. Fallback to Crossref
     try:
         url = (
-            "https://api.crossref.org/works?rows=1&query.title="
+            "https://api.crossref.org/works?rows=3&query.title="
             + urllib.parse.quote(title.strip())
         )
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             items = (data.get("message") or {}).get("items") or []
-            if items:
-                top = items[0]
-                return {
-                    "cited_by_count": int(top.get("is-referenced-by-count", 0)),
-                    "source": "Crossref (Title)",
-                    "matched_title": str((top.get("title") or [title])[0]),
-                    "external_id": str(top.get("DOI") or ""),
-                }
+            for top in items:
+                cand_title = str((top.get("title") or [""])[0])
+                cand_doi = _norm_doi(str(top.get("DOI") or ""))
+                if expected_doi and cand_doi and cand_doi != expected_doi:
+                    continue
+                if expected_title and _norm_title(cand_title) == expected_title:
+                    return {
+                        "cited_by_count": int(top.get("is-referenced-by-count", 0)),
+                        "source": "Crossref (Title)",
+                        "matched_title": cand_title or title,
+                        "external_id": str(top.get("DOI") or ""),
+                    }
     except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
         logger.debug("OpenAlex citation lookup failed: %s", exc)
 
@@ -216,6 +233,7 @@ def register_journal_knowledge(
     @app.delete("/api/journal-knowledge/{journal_id}", status_code=204)
     def delete_journal(journal_id: int, request: Request) -> None:
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
             db.execute("DELETE FROM journal_knowledge WHERE id=?", (journal_id,))
@@ -225,6 +243,7 @@ def register_journal_knowledge(
     @app.post("/api/journal-knowledge/import")
     async def import_journals(request: Request, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
         raw = await read_limited(file)
@@ -293,6 +312,7 @@ def register_journal_knowledge(
         today = date.today().isoformat()
         now = int(time.time())
         with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             actor, _ = current(db, request)
             require_admin(actor)
             ver_row = db.execute(

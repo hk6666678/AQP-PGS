@@ -465,6 +465,8 @@ def _aggregate_group_profiles(db, actor, group_id, scope, exporting):
         dims = {item["name"]: item for item in portrait["items"]}
         scores = {key: dims[name]["score"] for key, name in DIMENSIONS.items()}
         course = _courses(db, actor, student, dims[DIMENSIONS["progress_score"]])
+        if not _permitted(db, actor, student, "courses"):
+            scores["progress_score"] = None
         research = _research(db, actor, student, portrait, dims[DIMENSIONS["research_score"]])
         blind_allowed = _permitted(db, actor, student, "blind_reviews", ("view",))
         if not blind_allowed or not _permitted(db, actor, student, "papers"):

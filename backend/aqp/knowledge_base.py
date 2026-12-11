@@ -20,13 +20,14 @@ from aqp.store import audit, connection
 
 
 def _tokenize(text: str) -> set[str]:
-    cleaned = re.sub(r"\s+", "", text.lower())
+    lowered = text.lower()
     tokens: set[str] = set()
-    # English/numeric words
-    for w in re.findall(r"[a-z0-9_]+", cleaned):
+    # English/numeric words (preserve whitespace boundaries)
+    for w in re.findall(r"[a-z0-9_]+", lowered):
         if len(w) >= 2:
             tokens.add(w)
-    # Chinese character bigrams + trigrams
+    # Chinese character bigrams + trigrams (collapse whitespace inside CJK text)
+    cleaned = re.sub(r"\s+", "", lowered)
     zh_runs = re.findall(r"[\u4e00-\u9fff]+", cleaned)
     for run in zh_runs:
         if len(run) == 1:

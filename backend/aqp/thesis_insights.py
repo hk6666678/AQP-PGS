@@ -209,7 +209,7 @@ def register_thesis_insights(
         with connection(path) as db:
             actor, _ = current(db, request)
             pv = db.execute(
-                """SELECT pv.id, pv.version, pv.student_id, pv.title, s.name AS student_name, s.major, s.level
+                """SELECT pv.id, pv.version, pv.student_id, pv.covered_student_ids, pv.title, s.name AS student_name, s.major, s.level
                    FROM paper_versions pv
                    LEFT JOIN students s ON s.id = pv.student_id
                    WHERE pv.id = ?""",
@@ -218,21 +218,31 @@ def register_thesis_insights(
             if pv is None:
                 raise HTTPException(404, "未找到该学位论文版本")
             sid = int(pv["student_id"])
+            covered_ids = json.loads(pv["covered_student_ids"] or "[]") or [sid]
             title = str(pv["title"] or "")
+
+            def _covered_review_allowed(conn: sqlite3.Connection, actor_id: int) -> bool:
+                return all(_review_scope_allowed(conn, actor_id, int(cid)) for cid in covered_ids)
+
+            def _covered_blind_allowed(conn: sqlite3.Connection, actor_id: int) -> bool:
+                for cid in covered_ids:
+                    st = conn.execute(
+                        "SELECT college, major FROM students WHERE id=? AND active=1", (int(cid),)
+                    ).fetchone()
+                    if st is None or not allowed(
+                        conn, actor_id, "blind_reviews", "analyze", st["college"], st["major"]
+                    ):
+                        return False
+                return True
 
             def deny_review(reason: str) -> HTTPException:
                 audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
                 db.commit()
                 return HTTPException(403, reason)
 
-            if not _review_scope_allowed(db, actor["id"], sid):
+            if not _covered_review_allowed(db, actor["id"]):
                 raise deny_review("论文综合评审授权不足")
-            student = db.execute(
-                "SELECT college, major FROM students WHERE id=? AND active=1", (sid,)
-            ).fetchone()
-            blind_scope = student is not None and allowed(
-                db, actor["id"], "blind_reviews", "analyze", student["college"], student["major"]
-            )
+            blind_scope = _covered_blind_allowed(db, actor["id"])
 
             from aqp.stage_scoring import stage_portrait
             try:
@@ -329,6 +339,15 @@ def register_thesis_insights(
                 ensure_ascii=False,
             )
         )
+        # Recheck before dispatching to model.
+        with connection(path) as db:
+            actor, _ = current(db, request)
+            if not _covered_review_allowed(db, actor["id"]) or (
+                blind_summary is not None and not _covered_blind_allowed(db, actor["id"])
+            ):
+                audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
+                db.commit()
+                raise HTTPException(403, "论文综合评审授权已变更，未外发模型")
         raw = invoke_model(path, "review", prompt, external_review_text=external_prompt)
         try:
             parsed = json.loads(raw)
@@ -344,7 +363,9 @@ def register_thesis_insights(
         # Recheck before delivering model output; a revoked scope never sees results.
         with connection(path) as db:
             actor, _ = current(db, request)
-            if not _review_scope_allowed(db, actor["id"], sid):
+            if not _covered_review_allowed(db, actor["id"]) or (
+                blind_summary is not None and not _covered_blind_allowed(db, actor["id"])
+            ):
                 audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
                 db.commit()
                 raise HTTPException(403, "论文综合评审授权已变更，结果未返回")

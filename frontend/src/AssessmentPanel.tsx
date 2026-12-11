@@ -2,7 +2,7 @@ import { responseError } from "./api";
 import { ValidatedForm } from "./ValidatedForm";
 import { ImportFeedback, type ImportResult } from "./ImportFeedback";
 import { CollegeSelect } from "./CollegeSelect";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 type Batch = {
   id: string;
   valid_count: number;
@@ -54,6 +54,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
   const [search, setSearch] = useState("");
   const [pageIndex, setPageIndex] = useState(1);
   const [viewMode, setViewMode] = useState<"summary" | "raw">("summary");
+  const fileReqRef = useRef(0);
   const pageSize = 10;
   const comparisons = new Map<string, { paper: number; template: string; item: string; blind: number[]; defense: number[] }>();
   for (const row of items) {
@@ -107,6 +108,7 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         <ValidatedForm maxFileBytes={10 * 1024 * 1024}
           onSubmit={async (e) => {
             e.preventDefault();
+            const reqId = ++fileReqRef.current;
             const data = new FormData(e.currentTarget);
             setBusy(true);
             setError("");
@@ -114,17 +116,18 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             setImportResult(undefined);
             setBatch(undefined);
             try {
-              setBatch(
-                await call("/api/external-assessments/import/preview", {
-                  method: "POST",
-                  headers: { "X-CSRF-Token": csrf },
-                  body: data,
-                }),
-              );
+              const previewBatch = await call("/api/external-assessments/import/preview", {
+                method: "POST",
+                headers: { "X-CSRF-Token": csrf },
+                body: data,
+              });
+              if (reqId !== fileReqRef.current) return;
+              setBatch(previewBatch);
             } catch (err) {
+              if (reqId !== fileReqRef.current) return;
               setError(err instanceof Error ? err.message : String(err));
             } finally {
-              setBusy(false);
+              if (reqId === fileReqRef.current) setBusy(false);
             }
           }}
         >
@@ -135,7 +138,11 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
               type="file"
               accept=".xlsx"
               required
-              onChange={() => setBatch(undefined)}
+              disabled={busy}
+              onChange={() => {
+                fileReqRef.current += 1;
+                setBatch(undefined);
+              }}
             />
           </label>
           <button disabled={busy}>上传并预览</button>
@@ -168,14 +175,27 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
         ) : items.length === 0 ? (
           <p>当前范围暂无可见记录。</p>
         ) : (() => {
+          const templateMap = new Map(templates.map((t) => [t.version, t]));
           const scoreOf = (row: (typeof items)[number]) => {
-            const vals = Object.values(row.scores).filter((v): v is number => typeof v === "number");
-            return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+            const tpl = templateMap.get(row.template_version);
+            const entries = Object.entries(row.scores).filter(
+              (pair): pair is [string, number] => typeof pair[1] === "number" && Number.isFinite(pair[1]),
+            );
+            if (!entries.length) return null;
+            if (!tpl || !tpl.items) return null;
+            const normalized: number[] = [];
+            for (const [k, v] of entries) {
+              const max = tpl.items[k];
+              if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return null;
+              normalized.push((v / max) * 100);
+            }
+            return normalized.reduce((a, b) => a + b, 0) / normalized.length;
           };
           const blindScores = items.filter((i) => i.category === "blind_reviews").map(scoreOf).filter((v): v is number => v !== null);
           const defenseScores = items.filter((i) => i.category === "defenses").map(scoreOf).filter((v): v is number => v !== null);
           const avg = (arr: number[]) => (arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : "—");
           const allScores = [...blindScores, ...defenseScores];
+          const unnormalizedCount = items.length - allScores.length;
           const buckets = [
             { label: "90–100（优秀）", count: allScores.filter((v) => v >= 90).length, tone: "is-top" },
             { label: "80–89（良好）", count: allScores.filter((v) => v >= 80 && v < 90).length, tone: "" },
@@ -185,23 +205,36 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
           const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
 
           const q = search.trim().toLowerCase();
-          const groupedMap = new Map<number, { paperId: number; blind: number | null; defense: number | null; code: string; comment: string }>();
+          const groupedMap = new Map<number, { paperId: number; blindScores: number[]; defenseScores: number[]; code: string; comments: string[] }>();
           for (const row of items) {
             const cur = groupedMap.get(row.paper_version_id) ?? {
               paperId: row.paper_version_id,
-              blind: null,
-              defense: null,
+              blindScores: [],
+              defenseScores: [],
               code: row.anonymous_code.replace(/-(blind_reviews|defenses)$/, ""),
-              comment: row.comment ?? "需原文读取授权",
+              comments: [],
             };
             const s = scoreOf(row);
-            if (row.category === "blind_reviews") cur.blind = s;
-            else cur.defense = s;
+            if (s !== null) {
+              if (row.category === "blind_reviews") cur.blindScores.push(s);
+              else cur.defenseScores.push(s);
+            }
+            if (row.comment && !cur.comments.includes(row.comment)) {
+              cur.comments.push(row.comment);
+            }
             groupedMap.set(row.paper_version_id, cur);
           }
-          const groupedRows = Array.from(groupedMap.values()).filter((g) =>
-            !q || `${g.paperId} ${g.code} ${g.comment}`.toLowerCase().includes(q),
-          );
+          const groupedRows = Array.from(groupedMap.values())
+            .map((g) => ({
+              paperId: g.paperId,
+              blind: g.blindScores.length ? mean(g.blindScores) : null,
+              defense: g.defenseScores.length ? mean(g.defenseScores) : null,
+              code: g.code,
+              comment: g.comments.length ? g.comments.join("；") : "需原文读取授权",
+            }))
+            .filter((g) =>
+              !q || `${g.paperId} ${g.code} ${g.comment}`.toLowerCase().includes(q),
+            );
           const filteredRaw = q
             ? items.filter((i) => `${i.paper_version_id} ${i.anonymous_code} ${i.batch} ${i.comment ?? ""}`.toLowerCase().includes(q))
             : items;
@@ -236,7 +269,12 @@ export function AssessmentPanel({ csrf }: { csrf: string }) {
             </div>
 
             <div className="portrait-section-card" style={{ marginBottom: 14 }}>
-              <h4>分数段分布</h4>
+              <h4>分数段分布（按模板上限折算百分制）</h4>
+              {unnormalizedCount > 0 && (
+                <p className="muted" style={{ fontSize: "0.82rem", marginBottom: 8 }}>
+                  另有 {unnormalizedCount} 条记录缺少对应模板分项上限，未纳入百分制综合统计。
+                </p>
+              )}
               <div style={{ display: "grid", gap: 8 }}>
                 {buckets.map((b) => (
                   <div key={b.label} className="score-bar-cell">

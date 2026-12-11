@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import sqlite3
@@ -220,122 +221,135 @@ def register_students(
         source_department: Annotated[str, Form()],
         file: Annotated[UploadFile, File()],
     ) -> dict[str, object]:
-        with connection(path) as db:
-            actor, _ = current(db, request)
-            require_any(db, actor["id"], "maintain")
-            if (
-                not source_department.strip()
-                or len(source_department) > 100
-                or not (file.filename or "").lower().endswith(".xlsx")
-            ):
-                raise HTTPException(422, "请填写来源部门并上传标准xlsx")
-            content = await file.read(8 * 1024 * 1024 + 1)
-            if len(content) > 8 * 1024 * 1024:
-                raise HTTPException(413, "文件超过8MB")
-            try:
-                with ZipFile(BytesIO(content)) as archive:
-                    if (
-                        sum(info.file_size for info in archive.infolist())
-                        > 40 * 1024 * 1024
-                    ):
-                        raise ValueError("解压大小超限")
-                wb = load_workbook(BytesIO(content), read_only=True, data_only=False)
-                ws = wb.active
-                assert ws is not None
-                cells = ws.iter_rows(values_only=True)
-                marker = next(cells)
-                headers, column_mapping = map_headers(next(cells), STUDENT_COLUMNS)
-                if list(marker[:3]) != ["AQP-PGS", "basic", "1"]:
-                    raise ValueError("模板类型或版本不符")
-                if any(k not in headers for k in BASIC_REQUIRED) or len(
-                    set(headers)
-                ) != len(headers):
-                    raise ValueError("必要列缺失或重复")
-                parsed: list[
-                    tuple[int, dict[str, str], dict[str, object], str, str]
-                ] = []
-                for number, values in enumerate(cells, 3):
-                    if not any(v is not None for v in values):
-                        continue
-                    if len(parsed) >= 10000:
-                        raise ValueError("超过10000行")
-                    raw = {
-                        str(k): str(v) if v is not None else ""
-                        for k, v in zip(headers, values)
-                        if k
-                    }
-                    payload: dict[str, object] = {
-                        k: raw.get(k, "").strip()
-                        for k in BASIC_REQUIRED + BASIC_OPTIONAL
-                        if k not in PROGRESS_FIELDS or k in raw
-                    }
-                    if any(k not in raw for k in PROGRESS_FIELDS):
-                        previous = db.execute(
-                            "SELECT payload FROM students WHERE student_number=? AND active=1",
-                            (payload["学号"],),
-                        ).fetchone()
-                        if previous:
-                            current_payload = json.loads(previous["payload"])
-                            for field in PROGRESS_FIELDS:
-                                if field not in raw and field in current_payload:
-                                    payload[field] = current_payload[field]
-                    if not scope(db, actor["id"], "maintain", payload):
-                        raise HTTPException(403, "文件包含无维护权限的学院或专业")
-                    state, error = classify_basic(db, payload)
-                    if not isinstance(values[headers.index("学号")], str):
-                        state, error = "invalid", "学号必须为文本"
-                    parsed.append((number, raw, payload, state, error))
-                wb.close()
-            except HTTPException:
-                raise
-            except Exception as exc:
-                raise HTTPException(
-                    422, "无法解析标准模板，请检查版本、必要列或文件内容"
-                ) from exc
-            cursor = db.execute(
-                "INSERT INTO import_batches(category,template_version,source_department,filename,file_hash,original_file,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    "basic",
-                    "1",
-                    source_department.strip(),
-                    Path(file.filename or "upload.xlsx").name,
-                    hashlib.sha256(content).hexdigest(),
-                    content,
-                    actor["id"],
-                    int(time.time()),
-                ),
-            )
-            batch_id = cursor.lastrowid
-            assert batch_id is not None
-            seen: dict[str, dict[str, object]] = {}
-            for number, raw, payload, state, error in parsed:
-                key = str(payload["学号"])
-                if state == "ready" and key in seen:
-                    state, error = (
-                        ("duplicate", "")
-                        if seen[key] == payload
-                        else ("conflict", "同一文件中同号内容冲突")
-                    )
-                    if state == "conflict":
-                        db.execute(
-                            "UPDATE import_rows SET state='conflict',error=? WHERE batch_id=? AND json_extract(normalized_json,'$.学号')=?",
-                            (error, batch_id, key),
-                        )
-                seen[key] = payload
-                db.execute(
-                    "INSERT INTO import_rows(batch_id,sheet,row_number,raw_json,normalized_json,state,error) VALUES (?,?,?,?,?,?,?)",
+        content = await file.read(8 * 1024 * 1024 + 1)
+        if len(content) > 8 * 1024 * 1024:
+            raise HTTPException(413, "文件超过8MB")
+
+        def _process() -> dict[str, object]:
+            with connection(path) as db:
+                actor, _ = current(db, request)
+                require_any(db, actor["id"], "maintain")
+                if (
+                    not source_department.strip()
+                    or len(source_department) > 100
+                    or not (file.filename or "").lower().endswith(".xlsx")
+                ):
+                    raise HTTPException(422, "请填写来源部门并上传标准xlsx")
+                try:
+                    with ZipFile(BytesIO(content)) as archive:
+                        infos = archive.infolist()
+                        if (
+                            len(infos) > 2000
+                            or sum(info.file_size for info in infos) > 40 * 1024 * 1024
+                        ):
+                            raise ValueError("解压大小超限")
+                    wb = load_workbook(BytesIO(content), read_only=True, data_only=False)
+                    ws = wb.active
+                    assert ws is not None
+                    if (ws.max_column or 0) > 100:
+                        wb.close()
+                        raise ValueError("列数超限")
+                    cells = ws.iter_rows(max_row=20005, values_only=True)
+                    marker = next(cells)
+                    headers, column_mapping = map_headers(next(cells), STUDENT_COLUMNS)
+                    if list(marker[:3]) != ["AQP-PGS", "basic", "1"]:
+                        raise ValueError("模板类型或版本不符")
+                    if any(k not in headers for k in BASIC_REQUIRED) or len(
+                        set(headers)
+                    ) != len(headers):
+                        raise ValueError("必要列缺失或重复")
+                    parsed: list[
+                        tuple[int, dict[str, str], dict[str, object], str, str]
+                    ] = []
+                    physical_rows = 0
+                    for number, values in enumerate(cells, 3):
+                        physical_rows += 1
+                        if physical_rows > 20000:
+                            raise ValueError("物理行数超过限制")
+                        if not any(v is not None for v in values):
+                            continue
+                        if len(parsed) >= 10000:
+                            raise ValueError("超过10000行")
+                        raw = {
+                            str(k): str(v) if v is not None else ""
+                            for k, v in zip(headers, values)
+                            if k
+                        }
+                        payload: dict[str, object] = {
+                            k: raw.get(k, "").strip()
+                            for k in BASIC_REQUIRED + BASIC_OPTIONAL
+                            if k not in PROGRESS_FIELDS or k in raw
+                        }
+                        if any(k not in raw for k in PROGRESS_FIELDS):
+                            previous = db.execute(
+                                "SELECT payload FROM students WHERE student_number=? AND active=1",
+                                (payload["学号"],),
+                            ).fetchone()
+                            if previous:
+                                current_payload = json.loads(previous["payload"])
+                                for field in PROGRESS_FIELDS:
+                                    if field not in raw and field in current_payload:
+                                        payload[field] = current_payload[field]
+                        if not scope(db, actor["id"], "maintain", payload):
+                            raise HTTPException(403, "文件包含无维护权限的学院或专业")
+                        state, error = classify_basic(db, payload)
+                        if not isinstance(values[headers.index("学号")], str):
+                            state, error = "invalid", "学号必须为文本"
+                        parsed.append((number, raw, payload, state, error))
+                    sheet_title = ws.title
+                    wb.close()
+                except HTTPException:
+                    raise
+                except Exception as exc:
+                    raise HTTPException(
+                        422, "无法解析标准模板，请检查版本、必要列或文件内容"
+                    ) from exc
+                cursor = db.execute(
+                    "INSERT INTO import_batches(category,template_version,source_department,filename,file_hash,original_file,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
                     (
-                        batch_id,
-                        ws.title,
-                        number,
-                        json.dumps(raw, ensure_ascii=False),
-                        json.dumps(payload, ensure_ascii=False),
-                        state,
-                        error,
+                        "basic",
+                        "1",
+                        source_department.strip(),
+                        Path(file.filename or "upload.xlsx").name,
+                        hashlib.sha256(content).hexdigest(),
+                        content,
+                        actor["id"],
+                        int(time.time()),
                     ),
                 )
-            audit(db, actor["id"], "import.preview", str(batch_id))
-            return {**batch_view(db, actor["id"], batch_id), "column_mapping": column_mapping}
+                batch_id = cursor.lastrowid
+                assert batch_id is not None
+                seen: dict[str, dict[str, object]] = {}
+                for number, raw, payload, state, error in parsed:
+                    key = str(payload["学号"])
+                    if state == "ready" and key in seen:
+                        state, error = (
+                            ("duplicate", "")
+                            if seen[key] == payload
+                            else ("conflict", "同一文件中同号内容冲突")
+                        )
+                        if state == "conflict":
+                            db.execute(
+                                "UPDATE import_rows SET state='conflict',error=? WHERE batch_id=? AND json_extract(normalized_json,'$.学号')=?",
+                                (error, batch_id, key),
+                            )
+                    seen[key] = payload
+                    db.execute(
+                        "INSERT INTO import_rows(batch_id,sheet,row_number,raw_json,normalized_json,state,error) VALUES (?,?,?,?,?,?,?)",
+                        (
+                            batch_id,
+                            sheet_title,
+                            number,
+                            json.dumps(raw, ensure_ascii=False),
+                            json.dumps(payload, ensure_ascii=False),
+                            state,
+                            error,
+                        ),
+                    )
+                audit(db, actor["id"], "import.preview", str(batch_id))
+                return {**batch_view(db, actor["id"], batch_id), "column_mapping": column_mapping}
+
+        return await asyncio.to_thread(_process)
 
     @app.get("/api/imports/{batch_id}")
     def get_batch(batch_id: int, request: Request) -> dict[str, object]:

@@ -177,10 +177,10 @@ def stage_portrait(
     ).fetchone())
     research = research_scores(db, actor, student_id, record["cutoff"], rule, None)
     research_weight = record["research_weight"]
-    research_restricted_all = set(research["research_restricted"]) >= {"论文", "专利"}
+    research_restricted_any = bool(research["research_restricted"])
     confirmed_pts = research["research_confirmed_points"]
     cap = float(research["research_cap"] or 100.0)
-    if research_restricted_all:
+    if research_restricted_any:
         effective_research_score: float | None = None
         research_basis = "科研成果查看授权不足"
     elif confirmed_pts is not None and confirmed_pts > 0 and record["research_score"] is None:
@@ -217,7 +217,7 @@ def stage_portrait(
     ):
         if weight == 0:
             status = "本阶段不适用"
-        elif name == "学位论文" and thesis["thesis_restricted"] or name == "科研成果" and research_restricted_all:
+        elif name == "学位论文" and thesis["thesis_restricted"] or name == "科研成果" and research_restricted_any:
             status = "授权不足"
             complete = False
         elif score is None:

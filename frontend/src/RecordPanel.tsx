@@ -1,6 +1,6 @@
 import { responseError } from "./api";
 import { EvidenceDetails } from "./EvidenceDetails";
-import { useState } from "react";
+import { useRef, useState } from "react";
 type Entry = {
   id: number;
   category: string;
@@ -33,6 +33,12 @@ export function RecordPanel({ csrf }: { csrf: string }) {
     [proposal, P] = useState<{ proposal_id: string; changes: unknown } | null>(
       null,
     );
+  const reqSeqRef = useRef(0);
+  const editSeqRef = useRef(0);
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   async function call(url: string, body?: unknown) {
     const r = await fetch(url, {
       method: body ? "POST" : "GET",
@@ -57,32 +63,39 @@ export function RecordPanel({ csrf }: { csrf: string }) {
     }
   }
   function choose(x: Entry) {
+    editSeqRef.current += 1;
     S(x);
     V({ ...x.current });
     P(null);
     R("");
     H(false);
   }
-  async function refresh(includeVoided = showVoided) {
-    I(
-      (await call(`/api/records/${category}?include_void=${includeVoided}&limit=200`))
-        .items,
-    );
+  async function refresh(includeVoided = showVoided, targetCategory = categoryRef.current) {
+    const reqSeq = ++reqSeqRef.current;
+    const data = await call(`/api/records/${targetCategory}?include_void=${includeVoided}&limit=200`);
+    if (reqSeq !== reqSeqRef.current || categoryRef.current !== targetCategory) return;
+    I(data.items);
   }
   async function finish(op: string) {
     if (!selected) return;
+    const targetCategory = categoryRef.current;
+    const targetId = selected.id;
+    const targetVersion = selected.version;
+    const reqSeq = ++reqSeqRef.current;
     await call(
-      `/api/records/${category}/${selected.id}/${op}`,
+      `/api/records/${targetCategory}/${targetId}/${op}`,
       op === "void"
-        ? { expected_version: selected.version, reason, confirmed: true }
+        ? { expected_version: targetVersion, reason, confirmed: true }
         : {
-            expected_version: selected.version,
+            expected_version: targetVersion,
             proposal_id: proposal?.proposal_id,
           },
     );
-    const next = await call(`/api/records/${category}/${selected.id}`);
-    choose(next);
-    await refresh();
+    if (reqSeq !== reqSeqRef.current || categoryRef.current !== targetCategory) return;
+    const next = await call(`/api/records/${targetCategory}/${targetId}`);
+    if (reqSeq !== reqSeqRef.current || categoryRef.current !== targetCategory) return;
+    if (selectedRef.current?.id === targetId) choose(next);
+    await refresh(showVoided, targetCategory);
     setNotice(op === "void" ? "记录已作废，已从有效记录列表移除。" : "更正已保存为新版本。");
   }
   return (
@@ -97,7 +110,10 @@ export function RecordPanel({ csrf }: { csrf: string }) {
         记录类别
         <select
           value={category}
+          disabled={busy}
           onChange={(e) => {
+            reqSeqRef.current += 1;
+            editSeqRef.current += 1;
             C(e.target.value);
             I([]);
             S(null);
@@ -131,7 +147,7 @@ export function RecordPanel({ csrf }: { csrf: string }) {
       </label>
       <button disabled={busy} onClick={() => void run(refresh)}>加载正式记录</button>
       {items.map((x) => (
-        <button key={x.id} className="secondary" onClick={() => choose(x)}>
+        <button key={x.id} className="secondary" disabled={busy} onClick={() => choose(x)}>
           记录{x.id} · 版本{x.version} · {x.active ? "有效" : "已作废"}
         </button>
       ))}
@@ -146,8 +162,9 @@ export function RecordPanel({ csrf }: { csrf: string }) {
               key={k}
               label={k}
               value={v}
-              disabled={!selected.active}
+              disabled={busy || !selected.active}
               onChange={(college) => {
+                editSeqRef.current += 1;
                 V({ ...values, [k]: college });
                 P(null);
               }}
@@ -157,8 +174,9 @@ export function RecordPanel({ csrf }: { csrf: string }) {
               {k}
               <input
                 value={v}
-                disabled={!selected.active}
+                disabled={busy || !selected.active}
                 onChange={(e) => {
+                  editSeqRef.current += 1;
                   V({ ...values, [k]: e.target.value });
                   P(null);
                 }}
@@ -170,7 +188,9 @@ export function RecordPanel({ csrf }: { csrf: string }) {
             <textarea
               maxLength={2000}
               value={reason}
+              disabled={busy || !selected.active}
               onChange={(e) => {
+                editSeqRef.current += 1;
                 R(e.target.value);
                 P(null);
               }}
@@ -180,7 +200,9 @@ export function RecordPanel({ csrf }: { csrf: string }) {
             <input
               type="checkbox"
               checked={identity}
+              disabled={busy || !selected.active}
               onChange={(e) => {
+                editSeqRef.current += 1;
                 H(e.target.checked);
                 P(null);
               }}
@@ -190,21 +212,34 @@ export function RecordPanel({ csrf }: { csrf: string }) {
           {selected.active && !selected.can_void && <p>此账号没有作废这条记录的权限。</p>}
           {selected.can_void && !reason.trim() && <p>先填写上方的更正或作废依据，再点作废。</p>}
           <button
-            disabled={busy || !selected.can_void || !reason.trim()}
+            disabled={busy || !selected.active || !reason.trim()}
             onClick={() =>
-              void run(async () =>
-                P(
-                  await call(
-                    `/api/records/${category}/${selected.id}/preview`,
-                    {
-                      expected_version: selected.version,
-                      data: values,
-                      reason,
-                      identity_confirmed: identity,
-                    },
-                  ),
-                ),
-              )
+              void run(async () => {
+                const targetCategory = categoryRef.current;
+                const targetId = selected.id;
+                const targetVersion = selected.version;
+                const editSeq = editSeqRef.current;
+                const reqSeq = ++reqSeqRef.current;
+                const nextProposal = await call(
+                  `/api/records/${targetCategory}/${targetId}/preview`,
+                  {
+                    expected_version: targetVersion,
+                    data: values,
+                    reason,
+                    identity_confirmed: identity,
+                  },
+                );
+                if (
+                  reqSeq !== reqSeqRef.current ||
+                  editSeq !== editSeqRef.current ||
+                  categoryRef.current !== targetCategory ||
+                  selectedRef.current?.id !== targetId ||
+                  selectedRef.current?.version !== targetVersion
+                ) {
+                  return;
+                }
+                P(nextProposal);
+              })
             }
           >
             预览新旧差异
@@ -212,13 +247,13 @@ export function RecordPanel({ csrf }: { csrf: string }) {
           {proposal && (
             <>
               <EvidenceDetails data={proposal.changes} label="新旧差异" />
-              <button onClick={() => void run(() => finish("confirm"))}>
+              <button disabled={busy} onClick={() => void run(() => finish("confirm"))}>
                 确认此更正
               </button>
             </>
           )}
           <button
-            disabled={!selected.active || !reason.trim()}
+            disabled={busy || !selected.active || !selected.can_void || !reason.trim()}
             onClick={() => void run(() => finish("void"))}
           >
             确认按原因作废

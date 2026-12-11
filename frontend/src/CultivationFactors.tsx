@@ -65,6 +65,8 @@ function MidtermScatter({ points, pearson }: { points: { midterm: number; qualit
 
 export function CultivationFactors() {
   const edited = useRef(false);
+  const analysisReqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const [college, setCollege] = useState("");
   const [major, setMajor] = useState("");
   const [entryYear, setEntryYear] = useState("2023");
@@ -78,6 +80,10 @@ export function CultivationFactors() {
 
   async function runAnalysis(targetCollege: string, targetMajor: string, targetYear: string) {
     if (!targetCollege.trim() || !targetMajor.trim() || !targetYear.trim()) return;
+    const reqId = ++analysisReqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const query = new URLSearchParams({
       college: targetCollege.trim(), major: targetMajor.trim(), entry_year: targetYear.trim(),
     });
@@ -87,30 +93,43 @@ export function CultivationFactors() {
     setDiscrimination(undefined);
     setDiscriminationError(false);
     try {
-      const response = await fetch(`/api/cultivation/factors?${query}`);
+      const response = await fetch(`/api/cultivation/factors?${query}`, { signal: controller.signal });
+      if (controller.signal.aborted || reqId !== analysisReqRef.current) return;
       if (!response.ok) throw await responseError(response, "请检查所选范围");
       const body = await response.json();
+      if (controller.signal.aborted || reqId !== analysisReqRef.current) return;
       setResult(body);
       try {
-        const metrics = await fetch(`/api/cultivation/signal-discrimination?${query}`);
+        const metrics = await fetch(`/api/cultivation/signal-discrimination?${query}`, { signal: controller.signal });
+        if (controller.signal.aborted || reqId !== analysisReqRef.current) return;
         if (!metrics.ok) throw Error();
-        setDiscrimination(await metrics.json());
+        const disc = await metrics.json();
+        if (controller.signal.aborted || reqId !== analysisReqRef.current) return;
+        setDiscrimination(disc);
       } catch {
-        setDiscriminationError(true);
+        if (!controller.signal.aborted && reqId === analysisReqRef.current) setDiscriminationError(true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted && reqId === analysisReqRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusy(false);
+      if (reqId === analysisReqRef.current) {
+        if (abortRef.current === controller) abortRef.current = null;
+        setBusy(false);
+      }
     }
   }
 
   useEffect(() => {
+    let active = true;
+    const initController = new AbortController();
     void (async () => {
       try {
-        const res = await fetch("/api/students?include_filters=true&limit=1");
-        if (!res.ok) return;
+        const res = await fetch("/api/students?include_filters=true&limit=1", { signal: initController.signal });
+        if (!active || !res.ok) return;
         const data = await res.json();
+        if (!active) return;
         const majors: string[] = data.filters?.majors ?? [];
         setMajorOptions(majors);
         const first = data.items?.[0]?.data;
@@ -127,6 +146,13 @@ export function CultivationFactors() {
         /* 初始自动分析失败不阻塞手动查询 */
       }
     })();
+    return () => {
+      active = false;
+      initController.abort();
+      analysisReqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, []);
 
   return (

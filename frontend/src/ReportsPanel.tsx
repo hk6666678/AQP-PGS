@@ -612,19 +612,29 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
     }
   }
 
+  const groupReportRequest = useRef(0);
+  const collegeReportRequest = useRef(0);
+
+  async function loadGroupReport(params: URLSearchParams) {
+    const requestId = ++groupReportRequest.current;
+    const res = await get(`/api/reports/mentor-groups?${params}`);
+    const data = await res.json();
+    if (requestId === groupReportRequest.current) setGroupReport(data);
+  }
+
+  async function loadCollegeReport(params: URLSearchParams) {
+    const requestId = ++collegeReportRequest.current;
+    const res = await get(`/api/reports/colleges?${params}`);
+    const data = await res.json();
+    if (requestId === collegeReportRequest.current) setCollegeReport(data);
+  }
+
   function switchTab(next: "student" | "group" | "college") {
     setActiveTab(next);
     if (next === "group" && !groupReport) {
-      void perform(async () => {
-        const res = await get(`/api/reports/mentor-groups?as_of=${encodeURIComponent(groupDate)}`);
-        setGroupReport(await res.json());
-      });
+      void perform(() => loadGroupReport(new URLSearchParams({ as_of: groupDate })));
     } else if (next === "college" && !collegeReport && college && major) {
-      void perform(async () => {
-        const params = new URLSearchParams({ college, major });
-        const res = await get(`/api/reports/colleges?${params}`);
-        setCollegeReport(await res.json());
-      });
+      void perform(() => loadCollegeReport(new URLSearchParams({ college, major })));
     }
   }
 
@@ -863,10 +873,7 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             const group = String(f.get("group_id") ?? "");
             if (mentor) query.set("mentor_id", mentor);
             if (group) query.set("group_id", group);
-            void perform(async () => {
-              const response = await get(`/api/reports/mentor-groups?${query}`);
-              setGroupReport(await response.json());
-            });
+            void perform(() => loadGroupReport(query));
           }}
         >
           <label>
@@ -986,12 +993,11 @@ export function ReportsPanel({ csrf }: { csrf: string }) {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
             setCollegeReport(undefined);
-            void perform(async () => {
+            void perform(() => {
               const params = new URLSearchParams({ college: String(f.get("college")), major: String(f.get("major")) });
               const entryYear = String(f.get("entry_year") ?? "");
               if (entryYear) params.set("entry_year", entryYear);
-              const response = await get(`/api/reports/colleges?${params}`);
-              setCollegeReport(await response.json());
+              return loadCollegeReport(params);
             });
           }}
         >

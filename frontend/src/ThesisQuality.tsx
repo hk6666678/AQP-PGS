@@ -1,5 +1,5 @@
 import { responseError } from "./api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CandidatePanel } from "./CandidatePanel";
 import { ComparisonPanel } from "./ComparisonPanel";
 import { ComprehensiveThesisEvalCard, MentorGroupBlindAbilityCard } from "./ThesisInsightsCards";
@@ -133,63 +133,96 @@ function ThesisBlindReviewWorkbench({
     })();
   }, []);
 
+  const reqSeqRef = useRef(0);
+  const paperIdRef = useRef(paperId);
+  paperIdRef.current = paperId;
+  const [historyPaperId, setHistoryPaperId] = useState<number>(0);
+
   useEffect(() => {
-    if (!paperId) return;
+    if (!paperId) {
+      setHistory([]);
+      setHistoryPaperId(0);
+      setSelectedReviewId(null);
+      return;
+    }
+    const targetPaperId = paperId;
+    const reqSeq = ++reqSeqRef.current;
+    const controller = new AbortController();
     setError("");
-    let current = true;
+    setHistory([]);
+    setHistoryPaperId(0);
+    setSelectedReviewId(null);
     void (async () => {
       try {
-        const res = await fetch(`/api/papers/${paperId}/thesis-review`);
-        if (!current) return;
+        const res = await fetch(`/api/papers/${targetPaperId}/thesis-review`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
         if (!res.ok) {
           setHistory([]);
+          setHistoryPaperId(targetPaperId);
           setSelectedReviewId(null);
           return;
         }
         const data = await res.json();
-        if (!current) return;
+        if (controller.signal.aborted || reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
         const items = (data.items ?? []) as ThesisReviewRecord[];
         setHistory(items);
+        setHistoryPaperId(targetPaperId);
         setSelectedReviewId(items[0]?.id ?? null);
       } catch {
-        if (current) {
+        if (!controller.signal.aborted && reqSeq === reqSeqRef.current && paperIdRef.current === targetPaperId) {
           setHistory([]);
+          setHistoryPaperId(targetPaperId);
           setSelectedReviewId(null);
         }
       }
     })();
     return () => {
-      current = false;
+      reqSeqRef.current += 1;
+      controller.abort();
     };
   }, [paperId]);
 
   const currentPaper = papers.find((p) => p.id === paperId) ?? null;
+  const scopedHistory = historyPaperId === paperId ? history : [];
   const activeReview =
-    history.find((h) => h.id === selectedReviewId) ?? history[0] ?? null;
+    scopedHistory.find((h) => h.id === selectedReviewId) ?? scopedHistory[0] ?? null;
   const activeRole = ROLE_OPTIONS.find((r) => r.key === role) ?? ROLE_OPTIONS[0];
   const portraitStudentId = currentPaper?.student_id ?? 0;
 
   async function runBlindReview() {
     if (!paperId || busy) return;
+    const targetPaperId = paperId;
+    const reqSeq = ++reqSeqRef.current;
     setBusy(true);
     setError("");
     try {
       const res = await fetch(
-        `/api/papers/${paperId}/thesis-review?role=${encodeURIComponent(role)}`,
+        `/api/papers/${targetPaperId}/thesis-review?role=${encodeURIComponent(role)}`,
         {
           method: "POST",
           headers: { "X-CSRF-Token": csrf },
         },
       );
+      if (reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
       if (!res.ok) throw await responseError(res, "模型盲审失败");
       const data = await res.json();
+      if (reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
       const next = data as ThesisReviewRecord;
-      setHistory((prev) => [next, ...prev.filter((r) => r.id !== next.id)]);
+      setHistory((prev) =>
+        historyPaperId === targetPaperId
+          ? [next, ...prev.filter((r) => r.id !== next.id)]
+          : [next],
+      );
+      setHistoryPaperId(targetPaperId);
       setSelectedReviewId(next.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "模型盲审失败");
+      if (reqSeq === reqSeqRef.current && paperIdRef.current === targetPaperId) {
+        setError(err instanceof Error ? err.message : "模型盲审失败");
+      }
     } finally {
-      setBusy(false);
+      if (reqSeq === reqSeqRef.current) setBusy(false);
     }
   }
 

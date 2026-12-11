@@ -99,11 +99,16 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
     <h3>当前授权范围</h3><button type="button" className="secondary" onClick={() => { closeHistory(); setError(""); void reload(); }}>刷新当前授权范围</button><label style={{display:"flex",alignItems:"center",gap:"0.5rem"}}><input style={{width:"auto"}} type="checkbox" checked={voided} onChange={e=>{closeHistory();listRequest.current++;setVoided(e.target.checked);}}/>查看已作废成果</label>{counts?.can_view === false && <p>当前账号没有此类成果的查看权限。</p>}{counts && counts.can_view !== false && <><p>仅统计当前账号获准查看的成果。</p><dl className="summary-pair"><div><dt>成果数（去重）</dt><dd>{counts.distinct_outputs} 项</dd></div><div><dt>个人参与次数</dt><dd>{counts.personal_participations} 人次</dd></div></dl></>}
     {counts?.can_view === false ? null : !loaded?<p>正在加载…</p>:items.length===0?<p>当前授权范围内暂无{title}。</p>:(() => {
       const studentMap = new Map<string, { key: string; name: string; studentNumber: string; records: Output[] }>();
+      let anonymousParticipations = 0;
       for (const item of items) {
         for (const p of item.participants) {
-          const sKey = p.student_number || p.name || "未具名";
+          if (!p.student_number && !p.name) {
+            anonymousParticipations += 1;
+            continue;
+          }
+          const sKey = p.student_number || p.name || "";
           const cur = studentMap.get(sKey) ?? { key: sKey, name: p.name || "身份未授权", studentNumber: p.student_number || "", records: [] };
-          cur.records.push(item);
+          if (!cur.records.some((r) => r.id === item.id)) cur.records.push(item);
           studentMap.set(sKey, cur);
         }
       }
@@ -129,7 +134,10 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
           <div className="cockpit-kpi-tile">
             <span className="cockpit-kpi-label">{title}总数（去重）</span>
             <strong className="cockpit-kpi-val">{counts?.distinct_outputs ?? items.length} 项</strong>
-            <span className="cockpit-kpi-sub">个人参与 {counts?.personal_participations ?? items.length} 人次</span>
+            <span className="cockpit-kpi-sub">
+              个人参与 {counts?.personal_participations ?? items.length} 人次
+              {anonymousParticipations > 0 ? `（含 ${anonymousParticipations} 人次已脱敏未按人归并）` : ""}
+            </span>
           </div>
           <div className="cockpit-kpi-tile">
             <span className="cockpit-kpi-label">覆盖研究生</span>

@@ -80,10 +80,9 @@ def student_for_plan(db, actor, plan, student_number):
             raise HTTPException(404, "当前授权范围内未找到学生")
         return matches[0], False
     if plan.student_id or plan.research_id:
-        row = db.execute(
-            "SELECT * FROM students WHERE active=1 AND (id=? OR research_id=?) ORDER BY id LIMIT 1",
-            (plan.student_id, plan.research_id),
-        ).fetchone()
+        from aqp.agent import resolve_student_for_plan
+
+        row = resolve_student_for_plan(db, plan)
         if row is None:
             raise HTTPException(404, "学生档案不存在")
         if not student_allowed(db, actor, row["id"]) or not allowed(

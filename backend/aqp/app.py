@@ -5,6 +5,7 @@ import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -57,6 +58,54 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         for origin in os.environ.get("AQP_ALLOWED_ORIGINS", "").split(",")
         if origin.strip()
     }
+    class _BodyTooLarge(Exception):
+        pass
+
+    class _BodyLimitMiddleware:
+        def __init__(self, app_asgi: Any, max_bytes: int = 25 * 1024 * 1024) -> None:
+            self.app = app_asgi
+            self.max_bytes = max_bytes
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            if scope["type"] != "http":
+                await self.app(scope, receive, send)
+                return
+            for k, v in scope.get("headers", ()):
+                if k.lower() == b"content-length":
+                    try:
+                        if int(v.decode("latin1")) > self.max_bytes:
+                            resp = Response("请求体过大，已拒绝接收", status_code=413)
+                            await resp(scope, receive, send)
+                            return
+                    except ValueError:
+                        pass
+            total = 0
+
+            async def limited_receive() -> dict[str, Any]:
+                nonlocal total
+                message = await receive()
+                if message.get("type") == "http.request":
+                    total += len(message.get("body", b""))
+                    if total > self.max_bytes:
+                        raise _BodyTooLarge
+                return message
+
+            response_started = False
+
+            async def tracked_send(message: dict[str, Any]) -> None:
+                nonlocal response_started
+                if message.get("type") == "http.response.start":
+                    response_started = True
+                await send(message)
+
+            try:
+                await self.app(scope, limited_receive, tracked_send)
+            except _BodyTooLarge:
+                if not response_started:
+                    resp = Response("请求体过大，已拒绝接收", status_code=413)
+                    await resp(scope, receive, send)
+
+    app.add_middleware(_BodyLimitMiddleware, max_bytes=25 * 1024 * 1024)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver", *extra_hosts],

@@ -144,6 +144,7 @@ def consistency_checks(
         return [
             (row["student_id"], row["category"], json.loads(row["payload"]))
             for row in milestone_rows
+            if row["category"] == kind
         ]
 
     def scope_mismatch(code: str, kinds: list[str], missing: str) -> Check:

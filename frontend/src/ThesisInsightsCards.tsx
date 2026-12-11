@@ -132,6 +132,42 @@ export function MentorGroupBlindAbilityCard() {
   );
 }
 
+function normalizeComprehensiveResult(raw: unknown): ComprehensiveResult | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const evaluationRaw = obj.evaluation;
+  if (!evaluationRaw || typeof evaluationRaw !== "object" || Array.isArray(evaluationRaw)) {
+    return null;
+  }
+  const ev = evaluationRaw as Record<string, unknown>;
+  let dimensions: NonNullable<ComprehensiveResult["evaluation"]["dimensions"]> = [];
+  if (ev.dimensions !== undefined && ev.dimensions !== null) {
+    if (!Array.isArray(ev.dimensions)) return null;
+    dimensions = [];
+    for (const item of ev.dimensions) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      const d = item as Record<string, unknown>;
+      const name = typeof d.name === "string" ? d.name.trim() : "";
+      if (!name) return null;
+      const score = typeof d.score === "number" && Number.isFinite(d.score) ? d.score : 0;
+      const comment = typeof d.comment === "string" ? d.comment : "";
+      dimensions.push({ name, score, comment });
+    }
+  }
+  return {
+    ...(obj as ComprehensiveResult),
+    published_papers: Array.isArray(obj.published_papers) ? obj.published_papers : [],
+    patents: Array.isArray(obj.patents) ? obj.patents : [],
+    related_literature: Array.isArray(obj.related_literature) ? obj.related_literature : [],
+    evaluation: {
+      overall_score: typeof ev.overall_score === "number" && Number.isFinite(ev.overall_score) ? ev.overall_score : undefined,
+      verdict: typeof ev.verdict === "string" ? ev.verdict : undefined,
+      summary: typeof ev.summary === "string" ? ev.summary : "",
+      dimensions,
+    },
+  };
+}
+
 export function ComprehensiveThesisEvalCard({
   paperId,
   csrf,
@@ -142,35 +178,52 @@ export function ComprehensiveThesisEvalCard({
   const [data, setData] = useState<ComprehensiveResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const activePaperRef = useRef(paperId);
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    activePaperRef.current = paperId;
+    reqSeqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
     setData(null);
     setError("");
     setBusy(false);
+    return () => {
+      reqSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [paperId]);
 
   async function runComprehensive() {
     if (!paperId || busy) return;
     const reqPaperId = paperId;
+    const reqSeq = ++reqSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError("");
     try {
       const res = await fetch(`/api/thesis-insights/comprehensive-review/${reqPaperId}`, {
         method: "POST",
         headers: { "X-CSRF-Token": csrf },
+        signal: controller.signal,
       });
       const json = await res.json();
-      if (reqPaperId !== activePaperRef.current) return;
+      if (controller.signal.aborted || reqSeq !== reqSeqRef.current) return;
       if (!res.ok) throw Error(apiErrorMessage(res.status, json.detail, "综合评价失败"));
-      setData(json as ComprehensiveResult);
+      const normalized = normalizeComprehensiveResult(json);
+      if (!normalized) throw Error("综合评价返回数据格式异常，请稍后重试");
+      setData(normalized);
     } catch (err) {
-      if (reqPaperId === activePaperRef.current) {
-        setError(err instanceof Error ? err.message : "综合评价失败");
-      }
+      if (controller.signal.aborted || reqSeq !== reqSeqRef.current) return;
+      setError(err instanceof Error ? err.message : "综合评价失败");
     } finally {
-      if (reqPaperId === activePaperRef.current) setBusy(false);
+      if (reqSeq === reqSeqRef.current) {
+        if (abortRef.current === controller) abortRef.current = null;
+        setBusy(false);
+      }
     }
   }
 

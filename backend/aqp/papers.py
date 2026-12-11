@@ -250,10 +250,12 @@ def register_papers(
             read_version_blob(root, row)
             if row["status"] != "succeeded":
                 raise HTTPException(409, "请先完成本地解析")
-            # Keep authorization stable through dispatch, then recheck before delivery.
+            # Keep authorization stable through dispatch, then recheck before delivery on a fresh connection.
             result = extract(path, row, actor["id"])
-            access(db, actor["id"], row, ("view", "identity", "download"))
-            return result
+        with connection(path) as fresh_db:
+            fresh_row = record(fresh_db, version_id)
+            access(fresh_db, actor["id"], fresh_row, ("view", "identity", "download"))
+        return result
 
     def semantic_history_for(
         db: sqlite3.Connection, actor: int, version_id: int
@@ -293,10 +295,12 @@ def register_papers(
             read_version_blob(root, row)
             if row["status"] != "succeeded" or not row["result"]:
                 raise HTTPException(409, "请先完成本地解析")
-            # Keep authorization stable through dispatch, then recheck before delivery.
+            # Keep authorization stable through dispatch, then recheck before delivery on a fresh connection.
             result = review_paper(path, row, actor["id"], role=role)
-            access(db, actor["id"], row, ("view", "identity", "analyze", "download"))
-            return result
+        with connection(path) as fresh_db:
+            fresh_row = record(fresh_db, version_id)
+            access(fresh_db, actor["id"], fresh_row, ("view", "identity", "analyze", "download"))
+        return result
 
     @app.get("/api/papers/{version_id}/thesis-review")
     def thesis_review_history(version_id: int, request: Request) -> dict[str, object]:
