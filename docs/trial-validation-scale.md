@@ -63,9 +63,9 @@ Windows 10 build 19045 AMD64；Intel64 Family 6 Model 183 Stepping 1 GenuineInte
 ```powershell
 $env:PYTHONPATH='backend'
 $env:PYTHONUTF8='1'
-D:/AQP-PGS/.venv/Scripts/python.exe backend/tests/trial_scale.py --small --output data/new-small
-D:/AQP-PGS/.venv/Scripts/python.exe backend/tests/trial_scale.py --output data/new-full
-D:/AQP-PGS/.venv/Scripts/python.exe backend/tests/trial_scale_concurrency.py --database data/new-full/aqp.sqlite3 --report data/new-concurrency.json
+.\.venv\Scripts\python.exe backend/tests/trial_scale.py --small --output data/new-small
+.\.venv\Scripts\python.exe backend/tests/trial_scale.py --output data/new-full
+.\.venv\Scripts\python.exe backend/tests/trial_scale_concurrency.py --database data/new-full/aqp.sqlite3 --report data/new-concurrency.json
 ```
 
 输出目录必须不存在，避免覆盖验收证据。全部data/产物为合成并本机保留，不提交数据库、附件或完整导入行到Git。完整最终目录含aqp.sqlite3、attachments/、生成模板与输入、synthetic-text.pdf、report.json；报告给出database、attachments、synthetic_account、analysis_ids、paper_ids及实测数量。恢复探针可使用上述路径；账号和口令均为脚本中明确标注的合成测试值。22B未创建比较／候选／人工复核链，需22C另行补齐并验证恢复。

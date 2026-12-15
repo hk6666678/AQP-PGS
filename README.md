@@ -19,7 +19,7 @@ cd ..
 .\Start-Aqp.ps1
 ```
 
-首次启动会提示为本机 `admin` 设置密码，并将随仓库提供的模拟库和论文安装到 `data/demo/`。打开 http://127.0.0.1:8000 登录，即可查看 244 条模拟学生档案、221 个论文版本和 250 份评分快照。后续启动沿用本地修改。已有默认库 `data/aqp.sqlite3` 或自定义数据位置的用户继续使用原配置。
+首次启动会提示为本机 `admin` 设置密码，并将随仓库提供的模拟库和论文安装到 `data/demo/`。打开 http://127.0.0.1:8000 登录，即可查看 60 条模拟学生档案、29 个论文版本和 60 份评分快照。后续启动沿用本地修改。已有默认库 `data/aqp.sqlite3` 或自定义数据位置的用户继续使用原配置。
 
 浏览档案和报表无需模型密钥。要使用千问问答，停止当前服务，再运行 `.\Start-Aqp.ps1 -EnableBailianAgent -PromptBailianKey`，在终端隐藏输入自己的百炼 API Key。也可先用 `.\Start-Aqp.ps1 -SaveBailianKey` 保存到当前 Windows 用户凭据管理器，再正常启动。演示包预设百炼模型配置，调用者账号须有该模型的使用权限。
 
@@ -33,7 +33,7 @@ cd ..
 .\tools\Test-ModelAcceptance.ps1
 ```
 
-该入口使用模型替身和临时资料，检查普通业务库的外发拦截、Agent 摘要前撤权及 409 审计、双页 PDF 页序与引文，无需百炼密钥。审查时参阅[模型相关改动的审查规则](docs/agents/model-review.md)。
+该入口使用模型替身和临时资料，检查普通业务库的外发拦截、Agent 摘要前撤权及 409 审计、双页 PDF 页序与引文，无需百炼密钥。模型访问边界详见[模型访问与证据](docs/adr/0003-model-access-and-evidence.md)。
 
 ```powershell
 uv sync --locked --python 3.12

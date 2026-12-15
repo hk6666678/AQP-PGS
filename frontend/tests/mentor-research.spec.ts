@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-const python = "D:/AQP-PGS/.venv/Scripts/python.exe";
+import { fileURLToPath } from "node:url";
+
+const python = fileURLToPath(new URL("../../.venv/Scripts/python.exe", import.meta.url));
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const scope = { college: "规模合成学院", major: "规模合成专业" };
 

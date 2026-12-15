@@ -7,9 +7,41 @@ node_modules/
 frontend/dist/
 data/
 .env
-*.sqlite3*
+*.sqlite*
 .agents/
 .claude/
 agent/
 test-results/
 playwright-report/
+
+# Local workspace and delivery outputs
+/.scratch/
+/.qwen/
+/artifacts/
+/deliverables/
+/AGENTS.md
+/docs/agents/
+/docs/yu-feedback-v2-plan.md
+/docs/three-round-review.md
+/frontend/public/tongji-library.jpg
+
+# Local credentials and runtime data
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db*
+*.log
+
+# Coverage, editors and OS files
+.coverage
+.coverage.*
+htmlcov/
+coverage/
+*.tsbuildinfo
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
