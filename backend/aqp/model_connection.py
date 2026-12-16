@@ -190,6 +190,21 @@ def _validated_model_call(
     return config, text
 
 
+def ensure_model_ready(
+    path: Path, purpose: str, *, require_external_review_text: bool = False
+) -> ModelConfig:
+    """Verify model enablement, purpose approval, target boundary, and credential before external calls."""
+    config, _ = _validated_model_call(
+        path,
+        purpose,
+        "",
+        external_review_text="" if require_external_review_text else None,
+    )
+    if not os.environ.get(config.key_env):
+        raise HTTPException(503, "模型凭证未配置")
+    return config
+
+
 def invoke_model(path: Path, purpose: str, text: str, *, external_review_text: str | None = None) -> str:
     """No fallback and no unapproved network calls. No raw payload in errors."""
     config, payload = _validated_model_call(

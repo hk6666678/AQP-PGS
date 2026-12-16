@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import re
 import time
 from io import BytesIO
@@ -108,8 +109,20 @@ def main() -> None:
         parser.error("lease must be positive")
     path = database_path()
     migrate(path)
+    logger = logging.getLogger(__name__)
+    backoff = 1.0
     while True:
-        worked = run_once(path, args.lease_seconds)
+        try:
+            worked = run_once(path, args.lease_seconds)
+            backoff = 1.0
+        except Exception:
+            # Transient lock/IO errors must not terminate the hidden background worker.
+            logger.exception("paper_worker iteration failed; backing off %.1fs", backoff)
+            if args.once:
+                raise
+            time.sleep(backoff)
+            backoff = min(backoff * 2.0, 10.0)
+            continue
         if args.once:
             return
         if not worked:

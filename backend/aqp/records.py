@@ -348,17 +348,44 @@ def register_records(
                     ),
                 )
                 if (p["所属学院"], p["专业"]) != (r["college"], r["major"]):
+                    cascade_at = int(time.time())
+                    cascade_reason = f"随学生档案变更学院/专业级联更新：{reason}"
                     for tbl in ("course_records", "milestone_records"):
+                        cols = (
+                            "id, payload, version, source_row_id"
+                            if tbl == "course_records"
+                            else "id, category, payload, version, source_row_id"
+                        )
                         for linked in db.execute(
-                            f"SELECT id, payload FROM {tbl} WHERE student_id=? AND active=1",
+                            f"SELECT {cols} FROM {tbl} WHERE student_id=? AND active=1",
                             (r["id"],),
                         ).fetchall():
+                            linked_cat = "courses" if tbl == "course_records" else linked["category"]
                             lp = json.loads(linked["payload"])
+                            if lp.get("所属学院") == p["所属学院"] and lp.get("专业") == p["专业"]:
+                                continue
                             lp["所属学院"] = p["所属学院"]
                             lp["专业"] = p["专业"]
+                            new_lp_json = json.dumps(lp, ensure_ascii=False)
+                            next_ver = int(linked["version"]) + 1
                             db.execute(
-                                f"UPDATE {tbl} SET payload=? WHERE id=?",
-                                (json.dumps(lp, ensure_ascii=False), linked["id"]),
+                                "INSERT INTO record_revisions(category,record_id,version,before_payload,after_payload,operation,reason,actor_id,created_at,source_row_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (
+                                    linked_cat,
+                                    linked["id"],
+                                    next_ver,
+                                    linked["payload"],
+                                    new_lp_json,
+                                    "correct",
+                                    cascade_reason,
+                                    aid,
+                                    cascade_at,
+                                    linked["source_row_id"],
+                                ),
+                            )
+                            db.execute(
+                                f"UPDATE {tbl} SET payload=?, version=? WHERE id=?",
+                                (new_lp_json, next_ver, linked["id"]),
                             )
                 db.execute(
                     "INSERT INTO student_revisions(student_id,version,payload,source_row_id,created_at,actor_id) VALUES (?,?,?,?,?,?)",

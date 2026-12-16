@@ -113,6 +113,10 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
         }
       }
       const studentList = Array.from(studentMap.values()).sort((a, b) => b.records.length - a.records.length || a.name.localeCompare(b.name, "zh-CN"));
+      const identifiableOutputsTotal = studentList.reduce((sum, s) => sum + s.records.length, 0);
+      const avgPerIdentifiableStudent = studentList.length
+        ? (identifiableOutputsTotal / studentList.length).toFixed(1)
+        : "0";
       const topStudents = studentList.slice(0, 6);
       const maxCount = Math.max(1, ...topStudents.map((s) => s.records.length));
 
@@ -142,12 +146,24 @@ export function ResearchOutputs({ csrf, category, voided, setVoided, search, set
           <div className="cockpit-kpi-tile">
             <span className="cockpit-kpi-label">覆盖研究生</span>
             <strong className="cockpit-kpi-val">{studentList.length} 人</strong>
-            <span className="cockpit-kpi-sub">人均 {studentList.length ? (items.length / studentList.length).toFixed(1) : "0"} 项</span>
+            <span className="cockpit-kpi-sub">
+              {studentList.length > 0
+                ? `人均 ${avgPerIdentifiableStudent} 项${anonymousParticipations > 0 ? "（含脱敏记录，当前权限下仅统计可识别学生）" : ""}`
+                : anonymousParticipations > 0
+                  ? "含脱敏记录，当前权限下无可识别学生"
+                  : "人均 0 项"}
+            </span>
           </div>
           <div className="cockpit-kpi-tile">
             <span className="cockpit-kpi-label">最高个人产出</span>
             <strong className="cockpit-kpi-val">{topStudents[0]?.records.length ?? 0} 项</strong>
-            <span className="cockpit-kpi-sub">{topStudents[0] ? `${topStudents[0].name} ${topStudents[0].studentNumber}` : "—"}</span>
+            <span className="cockpit-kpi-sub">
+              {topStudents[0]
+                ? `${topStudents[0].name} ${topStudents[0].studentNumber}`
+                : anonymousParticipations > 0
+                  ? "含脱敏记录，当前权限下仅统计可识别学生"
+                  : "—"}
+            </span>
           </div>
         </div>
 

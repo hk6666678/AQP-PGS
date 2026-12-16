@@ -700,23 +700,34 @@ def register_triclass_model(
     @app.post("/api/triclass/train")
     def train_triclass(body: TrainRequest, request: Request) -> dict[str, Any]:
         with connection(path) as db:
-            db.execute("BEGIN IMMEDIATE" if body.persist else "BEGIN")
+            db.execute("BEGIN")
             actor, _ = current(db, request)
-            cohort = _extract_cohort(db, actor["id"])
+            actor_id = int(actor["id"])
+            actor_username = str(actor["username"])
+            cohort = _extract_cohort(db, actor_id)
             if len(cohort) < 6:
                 raise HTTPException(400, "当前有效样本数不足 6 人，无法划分训练/测试集")
-            run = _run_training(cohort, body.algorithm, body.train_ratio, body.seed)
-            artifact = run.pop("artifact")
-            model_id = version = trained_at = None
             param_version = params_version(db)
-            if body.persist:
-                scope = model_scope(db, actor["id"])
+        # Perform CPU-bound training and cross-validation outside any SQLite write lock.
+        run = _run_training(cohort, body.algorithm, body.train_ratio, body.seed)
+        artifact = run.pop("artifact")
+        model_id = version = trained_at = None
+        if body.persist:
+            with connection(path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                actor, _ = current(db, request)
+                if int(actor["id"]) != actor_id or not has_category_grant(
+                    db, actor_id, "talent_evaluation", "analyze"
+                ):
+                    raise HTTPException(403, "缺少人才评价分析权限")
+                scope = model_scope(db, actor_id)
+                param_version = params_version(db)
                 version = db.execute(
                     "SELECT COALESCE(MAX(version),0)+1 FROM triclass_model_runs WHERE scope_key=?", (scope,),
                 ).fetchone()[0]
                 trained_at = int(time.time())
                 db.execute("UPDATE triclass_model_runs SET is_active=0 WHERE scope_key=? AND is_active=1", (scope,))
-                serialized = [FEATURE_KEYS, artifact, {**run["training_summary"],                  "class_distribution": run["class_distribution"],
+                serialized = [FEATURE_KEYS, artifact, {**run["training_summary"], "class_distribution": run["class_distribution"],
                          "group_cross_validation": run["group_cross_validation"]},
                               run["metrics"], run["calibration"], run["temporal_validation"],
                               run["group_validation"], run["feature_importance"]]
@@ -729,9 +740,9 @@ def register_triclass_model(
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (version, scope, body.algorithm, body.train_ratio, body.seed, param_version, len(cohort),
                      run["train_size"], run["test_size"], *(json.dumps(value, ensure_ascii=False) for value in serialized),
-                     actor["id"], actor["username"], trained_at),
+                     actor_id, actor_username, trained_at),
                 ).lastrowid
-                audit(db, actor["id"], "triclass.train", str(model_id), details={"version": version})
+                audit(db, actor_id, "triclass.train", str(model_id), details={"version": version})
                 db.commit()
         return {
             "algorithm": body.algorithm, "sample_size": len(cohort), **run,

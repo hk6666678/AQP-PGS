@@ -346,9 +346,9 @@ def test_score_evidence_missing_stale_and_current_access(client, tmp_path):
     with connection(dbpath) as db:
         db.execute("UPDATE patents_outputs SET active=0 WHERE id=1")
         db.commit()
-    assert (
-        client.get(f"/api/evaluation-snapshots/{score['id']}").json()["stale"] is True
-    )
+    stale_snap = client.get(f"/api/evaluation-snapshots/{score['id']}").json()
+    assert stale_snap["stale"] is True
+    assert stale_snap["inputs"][0]["evidence"] == []
     me = client.get("/api/me").json()["user"]
     assert (
         client.put(

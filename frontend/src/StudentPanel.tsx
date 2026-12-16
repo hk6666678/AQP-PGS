@@ -145,6 +145,7 @@ export function StudentPanel({ csrf, fetcher }: Props) {
     [students, setStudents] = useState<Row[]>([]),
     [detail, setDetail] = useState<Detail | null>(null),
     [busy, setBusy] = useState(false),
+    [exporting, setExporting] = useState(false),
     [major, setMajor] = useState(""),
     [studentQuery, setStudentQuery] = useState(""),
     [year, setYear] = useState(""),
@@ -233,6 +234,45 @@ export function StudentPanel({ csrf, fetcher }: Props) {
   }
   const exportFilters = studentFilters();
   if (mobilityOnly) exportFilters.set("mobility_only", "true");
+  async function exportStudents() {
+    if (exporting) return;
+    setError("");
+    setExporting(true);
+    try {
+      const query = exportFilters.toString();
+      const url = query ? `/api/students/export.xlsx?${query}` : "/api/students/export.xlsx";
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (!response.ok) {
+        throw await responseError(response, "导出失败，请检查导出授权");
+      }
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i);
+      let filename = "students.xlsx";
+      if (match?.[1]) {
+        try {
+          filename = decodeURIComponent(match[1]);
+        } catch {
+          filename = match[1];
+        }
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "导出失败，请检查导出授权");
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <>
         {error && (
@@ -344,7 +384,14 @@ export function StudentPanel({ csrf, fetcher }: Props) {
       </details>
       <section className="card">
         <h2>统一学生档案</h2>
-        <a className="diagnosis-export-btn" href={`/api/students/export.xlsx?${exportFilters}`} download>导出 Excel</a>
+        <button
+          type="button"
+          className="diagnosis-export-btn"
+          disabled={exporting}
+          onClick={() => void exportStudents()}
+        >
+          {exporting ? "正在导出…" : "导出 Excel"}
+        </button>
         <ValidatedForm onSubmit={(event) => { event.preventDefault(); void load(); }}>
           <label>查找学生档案
             <input type="search" placeholder="输入姓名、学号或研究编号" value={studentQuery} onChange={(event) => setStudentQuery(event.target.value)} />

@@ -5,6 +5,7 @@ import { EvidenceDetails, evidenceLabel } from "./EvidenceDetails";
 import { useEffect, useRef, useState } from "react";
 type Paper = {id:number;version:number;student_id?:number;title?:string;sha256?:string;level:string;discipline:string;year:string;status:string;failure_code?:string;features:Record<string,number>|null};
 type StudentOption = { id: number; name?: string; research_id: string; data: Record<string, string> };
+const ACTIVE_PAPER_STATUSES = new Set(["queued", "processing", "pending", "running"]);
 export function PaperPanel({csrf}:{csrf:string}) {
  const [items,setItems]=useState<Paper[]>([]),[error,setError]=useState(""),[evidence,setEvidence]=useState<{ paperId: number; label: string; data: unknown }>(),[studentId,setStudentId]=useState("");
  const [students, setStudents] = useState<StudentOption[]>([]);
@@ -12,6 +13,8 @@ export function PaperPanel({csrf}:{csrf:string}) {
  const [covered, setCovered] = useState<string[]>([]);
  const [confirmed, setConfirmed] = useState(false);
  const [busy, setBusy] = useState(false);
+ const [busyPaperIds, setBusyPaperIds] = useState<number[]>([]);
+ const busyPapersRef = useRef<Set<number>>(new Set());
  const [uploaded, setUploaded] = useState(false);
  const [title, setTitle] = useState("");
  const selected = students.find((student) => String(student.id) === studentId);
@@ -19,12 +22,19 @@ export function PaperPanel({csrf}:{csrf:string}) {
  async function call(url:string,options:RequestInit={}) {const r=await fetch(url,options);if (!r.ok) throw await responseError(r);return r.json();}
  const refreshSeq = useRef(0);
  async function refresh(){const seq=++refreshSeq.current;try{const data=await call('/api/papers');if(seq===refreshSeq.current)setItems(data.items);}catch(e){if(seq===refreshSeq.current)setError(e instanceof Error ? e.message : "列表刷新失败，请稍后重试");}}
+ const hasActivePapers = items.some((paper) => ACTIVE_PAPER_STATUSES.has(paper.status));
  useEffect(() => {
    void refresh();
+ }, []);
+ useEffect(() => {
+   if (!hasActivePapers) return;
    const timer = window.setInterval(() => void refresh(), 2500);
    return () => window.clearInterval(timer);
- }, []);
+ }, [hasActivePapers]);
  async function showEvidence(paperId: number, label: string, path: string, extract = false) {
+   if (busyPapersRef.current.has(paperId)) return;
+   busyPapersRef.current.add(paperId);
+   setBusyPaperIds(Array.from(busyPapersRef.current));
    setError("");
    setEvidence(undefined);
    try {
@@ -32,6 +42,24 @@ export function PaperPanel({csrf}:{csrf:string}) {
      setEvidence({ paperId, label, data });
    } catch (error) {
      setError(error instanceof Error ? error.message : String(error));
+   } finally {
+     busyPapersRef.current.delete(paperId);
+     setBusyPaperIds(Array.from(busyPapersRef.current));
+   }
+ }
+ async function retryPaper(paperId: number) {
+   if (busyPapersRef.current.has(paperId)) return;
+   busyPapersRef.current.add(paperId);
+   setBusyPaperIds(Array.from(busyPapersRef.current));
+   setError("");
+   try {
+     await call(`/api/papers/${paperId}/retry`, { method: "POST", headers: { "X-CSRF-Token": csrf } });
+     await refresh();
+   } catch (error) {
+     setError(error instanceof Error ? error.message : String(error));
+   } finally {
+     busyPapersRef.current.delete(paperId);
+     setBusyPaperIds(Array.from(busyPapersRef.current));
    }
  }
  useEffect(() => {
@@ -124,15 +152,15 @@ export function PaperPanel({csrf}:{csrf:string}) {
        </div>)}
      </dl>}
      <div className="action-row paper-record-actions">
-       <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "页序证据", `/api/papers/${paper.id}/evidence`)}>查看页序证据</button>
+       <button type="button" className="secondary" disabled={busyPaperIds.includes(paper.id)} onClick={() => void showEvidence(paper.id, "页序证据", `/api/papers/${paper.id}/evidence`)}>查看页序证据</button>
        {paper.status === "succeeded" && <>
-         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "智能特征", `/api/papers/${paper.id}/semantic`, true)}>提取智能特征</button>
-         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "智能特征与历史依据", `/api/papers/${paper.id}/semantic`)}>智能特征与历史依据</button>
-         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "模拟论文评阅", `/api/papers/${paper.id}/thesis-review`, true)}>模拟论文评阅</button>
-         <button type="button" className="secondary" onClick={() => void showEvidence(paper.id, "论文评阅历史", `/api/papers/${paper.id}/thesis-review`)}>论文评阅历史</button>
+         <button type="button" className="secondary" disabled={busyPaperIds.includes(paper.id)} onClick={() => void showEvidence(paper.id, "智能特征", `/api/papers/${paper.id}/semantic`, true)}>提取智能特征</button>
+         <button type="button" className="secondary" disabled={busyPaperIds.includes(paper.id)} onClick={() => void showEvidence(paper.id, "智能特征与历史依据", `/api/papers/${paper.id}/semantic`)}>智能特征与历史依据</button>
+         <button type="button" className="secondary" disabled={busyPaperIds.includes(paper.id)} onClick={() => void showEvidence(paper.id, "模拟论文评阅", `/api/papers/${paper.id}/thesis-review`, true)}>模拟论文评阅</button>
+         <button type="button" className="secondary" disabled={busyPaperIds.includes(paper.id)} onClick={() => void showEvidence(paper.id, "论文评阅历史", `/api/papers/${paper.id}/thesis-review`)}>论文评阅历史</button>
        </>}
        <a href={`/api/papers/${paper.id}/download`}>下载原件</a>
-       {paper.status === "failed" && <button onClick={() => void call(`/api/papers/${paper.id}/retry`, { method: "POST", headers: { "X-CSRF-Token": csrf } }).then(refresh).catch((error) => setError(error instanceof Error ? error.message : String(error)))}>重试解析</button>}
+       {paper.status === "failed" && <button type="button" disabled={busyPaperIds.includes(paper.id)} onClick={() => void retryPaper(paper.id)}>重试解析</button>}
      </div>
      {evidence?.paperId === paper.id && <details open className="task-details">
        <summary>{evidence.label}</summary>

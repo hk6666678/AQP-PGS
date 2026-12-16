@@ -4,6 +4,7 @@ import sqlite3
 from datetime import date
 from typing import Any
 
+from aqp.authorization import allowed
 from aqp.candidate_warning import _course_mean_score, candidate_warning_portrait
 from aqp.eval_params import DEFAULT_TOP, DEFAULT_WARNING
 from aqp.mentor_groups import relation_allowed
@@ -11,35 +12,77 @@ from aqp.research_scoring import research_scores
 from aqp.store import memo
 from aqp.thesis_review import thesis_portrait
 
+_DYNAMIC_RESEARCH_CATEGORIES: dict[str, tuple[str, str]] = {
+    "research": ("research_papers", "论文"),
+    "patents": ("patents", "专利"),
+    "awards": ("awards", "获奖"),
+    "conferences": ("conferences", "会议"),
+}
+
 
 def _dynamic_live_record(
-    db: sqlite3.Connection, student_id: int, cycle: str | None = None
+    db: sqlite3.Connection, actor: int, student_id: int, cycle: str | None = None
 ) -> dict[str, Any] | None:
     """Compute a live stage record on the fly for newly imported students with real cultivation evidence."""
     student = db.execute(
-        "SELECT id, student_number FROM students WHERE id=? AND active=1", (student_id,)
+        "SELECT id, student_number, college, major FROM students WHERE id=? AND active=1",
+        (student_id,),
     ).fetchone()
     if student is None:
         return None
-    has_course = db.execute(
-        "SELECT 1 FROM course_records WHERE student_id=? AND active=1 AND state='linked' LIMIT 1",
-        (student_id,),
-    ).fetchone()
-    milestones = db.execute(
-        "SELECT payload FROM milestone_records WHERE student_id=? AND active=1",
-        (student_id,),
-    ).fetchall()
-    has_paper = db.execute(
-        "SELECT 1 FROM paper_versions WHERE student_id=? LIMIT 1", (student_id,)
-    ).fetchone()
-    outputs = db.execute(
-        """SELECT table_name, COUNT(DISTINCT output_id) AS cnt
-           FROM research_output_participants
-           WHERE student_number=? AND active=1
-           GROUP BY table_name""",
-        (student["student_number"],),
-    ).fetchall()
-    output_counts = {str(r["table_name"]): int(r["cnt"]) for r in outputs}
+    college, major = student["college"], student["major"]
+
+    def _can(category: str, ops: tuple[str, ...] = ("view", "analyze")) -> bool:
+        return all(allowed(db, actor, category, op, college, major) for op in ops)
+
+    course_ok = _can("courses")
+    visible_milestones = tuple(cat for cat in ("topic", "midterm") if _can(cat))
+    milestone_all_ok = len(visible_milestones) == 2
+    paper_ok = _can("papers")
+
+    allowed_research_tables: list[str] = []
+    restricted_research_labels: list[str] = []
+    for tbl, (cat, label) in _DYNAMIC_RESEARCH_CATEGORIES.items():
+        if _can(cat, ("view", "identity", "analyze")):
+            allowed_research_tables.append(tbl)
+        else:
+            restricted_research_labels.append(label)
+
+    has_course = (
+        db.execute(
+            "SELECT 1 FROM course_records WHERE student_id=? AND active=1 AND state='linked' LIMIT 1",
+            (student_id,),
+        ).fetchone()
+        if course_ok
+        else None
+    )
+    if visible_milestones:
+        placeholders = ",".join("?" for _ in visible_milestones)
+        milestones = db.execute(
+            f"SELECT payload FROM milestone_records WHERE student_id=? AND active=1 AND category IN ({placeholders})",
+            (student_id, *visible_milestones),
+        ).fetchall()
+    else:
+        milestones = []
+    has_paper = (
+        db.execute(
+            "SELECT 1 FROM paper_versions WHERE student_id=? LIMIT 1", (student_id,)
+        ).fetchone()
+        if paper_ok
+        else None
+    )
+    if allowed_research_tables:
+        placeholders = ",".join("?" for _ in allowed_research_tables)
+        outputs = db.execute(
+            f"""SELECT table_name, COUNT(DISTINCT output_id) AS cnt
+                FROM research_output_participants
+                WHERE student_number=? AND active=1 AND table_name IN ({placeholders})
+                GROUP BY table_name""",
+            (student["student_number"], *allowed_research_tables),
+        ).fetchall()
+        output_counts = {str(r["table_name"]): int(r["cnt"]) for r in outputs}
+    else:
+        output_counts = {}
     has_output = bool(output_counts)
     if not (has_course or milestones or has_paper or has_output):
         return None
@@ -69,35 +112,39 @@ def _dynamic_live_record(
     if rule is None:
         return None
 
-    c_mean = _course_mean_score(db, student_id)
-    m_scores: list[float] = []
-    m_passed = 0
-    for row in milestones:
-        try:
-            pl = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
-        except (json.JSONDecodeError, TypeError, ValueError):
-            pl = {}
-        if not isinstance(pl, dict):
-            continue
-        raw = next((pl.get(k) for k in ("原始成绩", "score", "考核成绩") if pl.get(k) not in (None, "")), None)
-        if raw is not None:
-            try:
-                m_scores.append(max(0.0, min(100.0, float(raw))))
-            except (TypeError, ValueError):
-                pass
-        if str(pl.get("业务通过结果") or pl.get("完成状态") or "").strip() in ("通过", "优秀", "良好", "已完成"):
-            m_passed += 1
-    m_mean = round(sum(m_scores) / len(m_scores), 2) if m_scores else (
-        round(65.0 + 20.0 * (m_passed / len(milestones)), 2) if milestones else None
-    )
-    if c_mean is not None and m_mean is not None:
-        progress_score: float | None = round(c_mean * 0.6 + m_mean * 0.4, 2)
+    progress_restricted = not (course_ok and milestone_all_ok)
+    if progress_restricted:
+        progress_score: float | None = None
     else:
-        progress_score = c_mean if c_mean is not None else m_mean
+        c_mean = _course_mean_score(db, student_id)
+        m_scores: list[float] = []
+        m_passed = 0
+        for row in milestones:
+            try:
+                pl = json.loads(row["payload"]) if isinstance(row["payload"], str) else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                pl = {}
+            if not isinstance(pl, dict):
+                continue
+            raw = next((pl.get(k) for k in ("原始成绩", "score", "考核成绩") if pl.get(k) not in (None, "")), None)
+            if raw is not None:
+                try:
+                    m_scores.append(max(0.0, min(100.0, float(raw))))
+                except (TypeError, ValueError):
+                    pass
+            if str(pl.get("业务通过结果") or pl.get("完成状态") or "").strip() in ("通过", "优秀", "良好", "已完成"):
+                m_passed += 1
+        m_mean = round(sum(m_scores) / len(m_scores), 2) if m_scores else (
+            round(65.0 + 20.0 * (m_passed / len(milestones)), 2) if milestones else None
+        )
+        if c_mean is not None and m_mean is not None:
+            progress_score = round(c_mean * 0.6 + m_mean * 0.4, 2)
+        else:
+            progress_score = c_mean if c_mean is not None else m_mean
 
     dynamic_research_score: float | None = None
     dynamic_research_basis: str | None = None
-    if output_counts:
+    if output_counts and not restricted_research_labels:
         p_cnt = output_counts.get("research", 0)
         pat_cnt = output_counts.get("patents", 0)
         aw_cnt = output_counts.get("awards", 0)
@@ -118,6 +165,8 @@ def _dynamic_live_record(
         "thesis_score": None,
         "research_score": dynamic_research_score,
         "_dynamic_live": True,
+        "_dynamic_progress_restricted": progress_restricted,
+        "_dynamic_research_restricted": restricted_research_labels,
         "_dynamic_research_basis": dynamic_research_basis,
     }
 
@@ -144,7 +193,7 @@ def stage_portrait(
            WHERE s.student_id=? AND (? IS NULL OR s.cycle=?)
            ORDER BY r.cutoff DESC LIMIT 1""", (student_id, cycle, cycle)
     ).fetchone()
-    record: Any = row if row is not None else _dynamic_live_record(db, student_id, cycle)
+    record: Any = row if row is not None else _dynamic_live_record(db, actor, student_id, cycle)
     if record is None:
         return None
     is_dynamic = isinstance(record, dict) and bool(record.get("_dynamic_live"))
@@ -165,8 +214,9 @@ def stage_portrait(
         if thesis["thesis_status"] == "已计分" and thesis["thesis_source"]
         else thesis["thesis_summary"]
     )
-    progress_score = record["progress_score"]
-    if corrected_progress_score is not None:
+    progress_restricted = bool(is_dynamic and record.get("_dynamic_progress_restricted"))
+    progress_score = None if progress_restricted else record["progress_score"]
+    if corrected_progress_score is not None and not progress_restricted:
         progress_score = corrected_progress_score
     thesis_score = thesis["thesis_score"]
     if corrected_thesis_score is not None and record["thesis_weight"] and not thesis["thesis_restricted"]:
@@ -176,6 +226,12 @@ def stage_portrait(
         "SELECT * FROM simulation_research_rules WHERE stage_version=?", (record["version"],)
     ).fetchone())
     research = research_scores(db, actor, student_id, record["cutoff"], rule, None)
+    if is_dynamic and record.get("_dynamic_research_restricted"):
+        existing_restricted = list(research.get("research_restricted") or [])
+        for label in record["_dynamic_research_restricted"]:
+            if label not in existing_restricted:
+                existing_restricted.append(label)
+        research["research_restricted"] = existing_restricted
     research_weight = record["research_weight"]
     research_restricted_any = bool(research["research_restricted"])
     confirmed_pts = research["research_confirmed_points"]
@@ -208,16 +264,24 @@ def stage_portrait(
     if is_dynamic and group is not None and mentor_score is None:
         mentor_score = 80.0
         mentor_basis = "新建课题组默认平台基准分（待专项核定）"
+    progress_basis = (
+        "课程或培养环节查看授权不足"
+        if progress_restricted
+        else ("发布更正" if corrected_progress_score is not None else "课程成绩与阶段培养进展")
+    )
     for name, score, weight, basis in (
         ("导师组实力", mentor_score, record["mentor_weight"], mentor_basis),
-        ("课程成绩与培养进展", progress_score, record["progress_weight"],
-         "发布更正" if corrected_progress_score is not None else "课程成绩与阶段培养进展"),
+        ("课程成绩与培养进展", progress_score, record["progress_weight"], progress_basis),
         ("科研成果", effective_research_score, research_weight, research_basis),
         ("学位论文", thesis_score, record["thesis_weight"], thesis_basis),
     ):
         if weight == 0:
             status = "本阶段不适用"
-        elif name == "学位论文" and thesis["thesis_restricted"] or name == "科研成果" and research_restricted_any:
+        elif (
+            (name == "学位论文" and thesis["thesis_restricted"])
+            or (name == "科研成果" and research_restricted_any)
+            or (name == "课程成绩与培养进展" and progress_restricted)
+        ):
             status = "授权不足"
             complete = False
         elif score is None:

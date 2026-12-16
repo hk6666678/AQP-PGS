@@ -31,6 +31,13 @@ type Turn = {
   error?: string;
 };
 
+const MODEL_CREDENTIAL_HINT =
+  "如需启用云端大模型，请运行 .\\Start-Aqp.ps1 -SaveBailianKey 配置百炼 API Key。";
+
+function needsModelKeyHint(message?: string): boolean {
+  return Boolean(message && /未启用|凭证未配置|凭证尚未配置|未配置/.test(message));
+}
+
 export function AgentPanel({ csrf, onOpenPortrait, onOpenGroupProfile, onNavigatePage }: {
   csrf: string;
   onOpenPortrait?: (id: number) => void;
@@ -309,6 +316,11 @@ export function AgentPanel({ csrf, onOpenPortrait, onOpenGroupProfile, onNavigat
       )}
       {!status?.available && <div className="agent-connection" role="status">
         <span>{status?.message ?? "正在检查 Agent 连接…"}</span>
+        {needsModelKeyHint(status?.message) && (
+          <span className="muted" style={{ overflowWrap: "anywhere" }}>
+            {" "}（{MODEL_CREDENTIAL_HINT}）
+          </span>
+        )}
       </div>}
       <div ref={latest} />
     </section>

@@ -449,8 +449,7 @@ def _aggregate_group_profiles(db, actor, group_id, scope, exporting):
     group_mentors = defaultdict(dict)
     authorized = []
     for student in db.execute(
-        """SELECT s.* FROM students s WHERE s.active=1 AND EXISTS
-           (SELECT 1 FROM stage_simulation_students e WHERE e.student_id=s.id AND e.cycle=?) ORDER BY s.id""", (cycle,),
+        "SELECT * FROM students WHERE active=1 ORDER BY id"
     ):
         sid = student["id"]
         if not stage_read_allowed(db, actor, student) or (exporting and not _permitted(db, actor, student, "talent_evaluation", ("export",))):

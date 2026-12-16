@@ -82,7 +82,7 @@ def student_for_plan(db, actor, plan, student_number):
     if plan.student_id or plan.research_id:
         from aqp.agent import resolve_student_for_plan
 
-        row = resolve_student_for_plan(db, plan)
+        row = resolve_student_for_plan(db, plan, actor)
         if row is None:
             raise HTTPException(404, "学生档案不存在")
         if not student_allowed(db, actor, row["id"]) or not allowed(

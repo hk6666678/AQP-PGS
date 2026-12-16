@@ -1,34 +1,70 @@
-"""10-second defense preflight check for AQP-PGS on http://127.0.0.1:8003."""
+"""10-second defense preflight check for AQP-PGS."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
-import sys
 import time
+import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = ROOT / "data" / "linked-business-demo" / "demo.sqlite3"
-BASE_URL = "http://127.0.0.1:8003"
+
+
+def resolve_db_path() -> Path:
+    env_db = os.environ.get("AQP_DB", "").strip()
+    if env_db:
+        candidate = Path(env_db)
+        return candidate if candidate.is_absolute() else (ROOT / candidate)
+    for candidate in (
+        ROOT / "data" / "linked-business-demo" / "demo.sqlite3",
+        ROOT / "data" / "demo" / "aqp.sqlite3",
+        ROOT / "data" / "aqp.sqlite3",
+    ):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        "未找到可用数据库文件；请先启动平台初始化演示库，或设置环境变量 AQP_DB 指定 SQLite 路径。"
+    )
 
 
 def main() -> int:
     t0 = time.perf_counter()
-    conn = sqlite3.connect(DB_PATH)
+    db_path = resolve_db_path()
+    port = int(os.environ.get("AQP_PORT", "8003"))
+    base_url = f"http://127.0.0.1:{port}"
+    print(f"Preflight target: {base_url} (DB: {db_path})")
+
+    conn = sqlite3.connect(db_path)
+    admin_row = conn.execute(
+        """SELECT id FROM users
+           WHERE active=1 AND (school_full=1 OR roles LIKE '%platform_admin%')
+           ORDER BY id LIMIT 1"""
+    ).fetchone()
+    if admin_row is None:
+        conn.close()
+        raise RuntimeError("数据库中未找到已启用的管理员账号")
+    admin_id = int(admin_row[0])
+
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     csrf = secrets.token_urlsafe(16)
-    exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    exp = int(time.time()) + 300
     conn.execute(
         "INSERT INTO sessions(token_hash, user_id, csrf, expires_at) VALUES (?, ?, ?, ?)",
-        (token_hash, 2, csrf, exp),
+        (token_hash, admin_id, csrf, exp),
     )
     conn.commit()
-    sid = int(conn.execute("SELECT id FROM students ORDER BY id LIMIT 1").fetchone()[0])
+    student_row = conn.execute("SELECT id FROM students WHERE active=1 ORDER BY id LIMIT 1").fetchone()
+    if student_row is None:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+        conn.commit()
+        conn.close()
+        raise RuntimeError("数据库中未找到在册学生记录")
+    sid = int(student_row[0])
 
     headers = {"Cookie": f"aqp_session={token}", "X-CSRF-Token": csrf}
 
@@ -53,7 +89,7 @@ def main() -> int:
     try:
         # Unauthenticated guard check
         try:
-            urllib.request.urlopen(BASE_URL + "/api/import-wizard/completeness", timeout=10)
+            urllib.request.urlopen(base_url + "/api/import-wizard/completeness", timeout=10)
             print("[FAIL] 权限拦截:未登录访问完整度总检     expected 401, got 200")
             failed += 1
         except urllib.error.HTTPError as he:
@@ -68,7 +104,7 @@ def main() -> int:
             req_headers = dict(headers)
             if body is not None:
                 req_headers["Content-Type"] = "application/json"
-            req = urllib.request.Request(BASE_URL + path, data=body, method=method, headers=req_headers)
+            req = urllib.request.Request(base_url + path, data=body, method=method, headers=req_headers)
             try:
                 t_req = time.perf_counter()
                 with urllib.request.urlopen(req, timeout=20) as resp:
@@ -76,7 +112,7 @@ def main() -> int:
                     ms = (time.perf_counter() - t_req) * 1000
                     print(f"[PASS] {name:<26} {resp.status} ({len(payload):>7} B, {ms:5.0f}ms)")
                     passed += 1
-            except Exception as err:
+            except (urllib.error.URLError, TimeoutError, OSError) as err:
                 print(f"[FAIL] {name:<26} {err}")
                 failed += 1
     finally:

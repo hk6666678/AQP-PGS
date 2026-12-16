@@ -15,7 +15,7 @@ def main() -> None:
         return
     if target.exists():
         raise SystemExit(f"演示目录已存在且缺少数据库，请检查 {target}")
-    print("首次使用演示系统，请为本机 admin 设置 12～128 位密码。", flush=True)
+    print("首次使用演示系统，请为本机 admin 设置 12～128 位密码（输入时不会显示字符，输完按回车）。", flush=True)
     read = getpass.getpass if sys.stdin.isatty() else input
     password = read("设置密码: ")
     validate_password(password)

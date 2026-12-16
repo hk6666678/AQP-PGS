@@ -8,6 +8,7 @@ import sqlite3
 from statistics import median
 from typing import Any
 
+from aqp.authorization import allowed
 from aqp.stage_scoring import stage_portrait
 
 
@@ -54,7 +55,36 @@ def _cohort_benchmark(
     return result
 
 
-def _course_summary(db: sqlite3.Connection, student_id: int) -> dict[str, Any]:
+def _can_analyze(
+    db: sqlite3.Connection, actor: int, student: sqlite3.Row | None, category: str
+) -> bool:
+    if student is None:
+        return False
+    return all(
+        allowed(db, actor, category, op, student["college"], student["major"])
+        for op in ("view", "analyze")
+    )
+
+
+def _course_summary(
+    db: sqlite3.Connection,
+    student_id: int,
+    actor: int | None = None,
+    student: sqlite3.Row | None = None,
+) -> dict[str, Any]:
+    if actor is not None:
+        target = student if student is not None else db.execute(
+            "SELECT college, major FROM students WHERE id=? AND active=1", (student_id,)
+        ).fetchone()
+        if not _can_analyze(db, actor, target, "courses"):
+            return {
+                "restricted": True,
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "mean_score": None,
+                "failed_courses": [],
+            }
     rows = db.execute(
         "SELECT payload FROM course_records WHERE student_id=? AND active=1 ORDER BY id",
         (student_id,),
@@ -95,11 +125,31 @@ def _course_summary(db: sqlite3.Connection, student_id: int) -> dict[str, Any]:
     }
 
 
-def _milestone_comments(db: sqlite3.Connection, student_id: int) -> list[dict[str, Any]]:
-    rows = db.execute(
-        "SELECT category, assessment_batch, payload FROM milestone_records WHERE student_id=? AND active=1 ORDER BY id",
-        (student_id,),
-    ).fetchall()
+def _milestone_comments(
+    db: sqlite3.Connection,
+    student_id: int,
+    actor: int | None = None,
+    student: sqlite3.Row | None = None,
+) -> list[dict[str, Any]]:
+    if actor is not None:
+        target = student if student is not None else db.execute(
+            "SELECT college, major FROM students WHERE id=? AND active=1", (student_id,)
+        ).fetchone()
+        visible = tuple(
+            cat for cat in ("topic", "midterm") if _can_analyze(db, actor, target, cat)
+        )
+        if not visible:
+            return []
+        placeholders = ",".join("?" for _ in visible)
+        rows = db.execute(
+            f"SELECT category, assessment_batch, payload FROM milestone_records WHERE student_id=? AND active=1 AND category IN ({placeholders}) ORDER BY id",
+            (student_id, *visible),
+        ).fetchall()
+    else:
+        rows = db.execute(
+            "SELECT category, assessment_batch, payload FROM milestone_records WHERE student_id=? AND active=1 ORDER BY id",
+            (student_id,),
+        ).fetchall()
     items: list[dict[str, Any]] = []
     for idx, row in enumerate(rows, start=1):
         payload = json.loads(row["payload"])
@@ -148,11 +198,32 @@ def build_review_facts(
     gap_to_top = round(max(0.0, top_threshold - total), 2) if total is not None else None
     gap_to_pass = round(max(0.0, pass_threshold - total), 2) if total is not None else None
 
+    student = db.execute(
+        "SELECT college, major FROM students WHERE id=? AND active=1", (student_id,)
+    ).fetchone()
+    paper_ok = _can_analyze(db, actor, student, "research_papers")
+    patent_ok = _can_analyze(db, actor, student, "patents")
+    award_ok = _can_analyze(db, actor, student, "awards")
+    conf_ok = _can_analyze(db, actor, student, "conferences")
+    research_restricted: list[str] = list(result.get("research_restricted") or [])
+    for ok_flag, label in ((paper_ok, "论文"), (patent_ok, "专利")):
+        if not ok_flag and label not in research_restricted:
+            research_restricted.append(label)
+
     # Numbered representative research outputs (de-identified: no titles/student numbers)
     research_evidence: list[dict[str, Any]] = []
-    for idx, item in enumerate(result["research_scores"][:8], start=1):
+    for item in result["research_scores"]:
+        kind = str(item.get("kind") or "")
+        if "专利" in kind and not patent_ok:
+            continue
+        if "获奖" in kind and not award_ok:
+            continue
+        if "会议" in kind and not conf_ok:
+            continue
+        if not any(k in kind for k in ("专利", "获奖", "会议")) and not paper_ok:
+            continue
         research_evidence.append({
-            "ref": f"R{idx}",
+            "ref": f"R{len(research_evidence) + 1}",
             "kind": item["kind"],
             "role": item["role"],
             "status": item["status"],
@@ -161,6 +232,8 @@ def build_review_facts(
             "basis": item["basis"],
             "catalogue_hits": item.get("matches") or [],
         })
+        if len(research_evidence) >= 8:
+            break
 
     # Numbered thesis five-dimension review items with comments
     thesis_items: list[dict[str, Any]] = []
@@ -193,13 +266,13 @@ def build_review_facts(
         },
         "cohort_benchmark": _cohort_benchmark(db, actor, student_id, result["cycle"], snapshot["stage"], total),
         "dimensions": dimension_analysis,
-        "course_summary": _course_summary(db, student_id),
-        "milestone_comments": _milestone_comments(db, student_id),
+        "course_summary": _course_summary(db, student_id, actor=actor, student=student),
+        "milestone_comments": _milestone_comments(db, student_id, actor=actor, student=student),
         "research": {
-            "research_score": result.get("research_score"),
-            "confirmed_points": result.get("research_confirmed_points"),
+            "research_score": None if research_restricted else result.get("research_score"),
+            "confirmed_points": None if research_restricted else result.get("research_confirmed_points"),
             "cap": result.get("research_cap"),
-            "restricted": result.get("research_restricted") or [],
+            "restricted": research_restricted,
             "evidence": research_evidence,
         },
         "thesis_review": {

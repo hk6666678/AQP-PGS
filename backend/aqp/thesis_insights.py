@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from aqp.authorization import allowed, has_category_grant, student_allowed
 from aqp.knowledge_base import retrieve_rag_context
 from aqp.mentor_groups import relation_allowed
-from aqp.model_connection import invoke_model
+from aqp.model_connection import ensure_model_ready, invoke_model
 from aqp.store import audit, connection, memo
 
 REVIEW_OPERATIONS = (("papers", "view"), ("papers", "analyze"), ("basic", "identity"))
@@ -286,10 +286,11 @@ def register_thesis_insights(
         # Recheck authorization before any external dispatch (OpenAlex or model).
         with connection(path) as db:
             actor, _ = current(db, request)
-            if not _review_scope_allowed(db, actor["id"], sid):
+            if not _covered_review_allowed(db, actor["id"]):
                 audit(db, actor["id"], "thesis_insights.review", f"version:{version_id}", "denied")
                 db.commit()
                 raise HTTPException(403, "论文综合评审授权已变更，未发送外部请求")
+        ensure_model_ready(path, "review", require_external_review_text=True)
         related_lit = _search_related_literature(title, top_k=3)
         prompt = (
             "你是高校学位评定委员会资深评审专家。请综合该生的学位论文题名与盲审概况、在读期间已发表论文与专利成果、OpenAlex 同主题高引文献以及知识库 RAG 评审标准，"

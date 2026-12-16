@@ -124,8 +124,12 @@ def research_scores(db: sqlite3.Connection, actor: int, student_id: int, cutoff:
                     restricted.append(label)
                 continue
             details = payload.get("details", {})
-            role = participant["role"]
-            rank = participant["order"]
+            role = str(participant.get("role") or "")
+            rank_raw = participant.get("order")
+            try:
+                rank = int(rank_raw) if rank_raw not in (None, "") else 1
+            except (TypeError, ValueError):
+                rank = 1
             factor = authorship_factor(db, rule, rank)
             if category == "research_papers":
                 year = details.get("发表年份", "").strip()

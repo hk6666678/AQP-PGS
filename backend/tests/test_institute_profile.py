@@ -74,7 +74,8 @@ def test_statistical_excel_exports_match_lists(tmp_path: Path) -> None:
             params = {"scope": scope}
             stages = payload(url, params)["stages"]
             count = sum(stage["evaluated"]["numerator"] if scope == "evaluated" else stage["due"] for stage in stages)
-            assert count == (1 if scope == "evaluated" else 2)
+            # EXPORT-1 is evaluated; EXPORT-2 (pending progress) and EXPORT-3 (imported research outputs) are due.
+            assert count == (1 if scope == "evaluated" else 3)
             cases.append((url, params, count))
         for url, params, count in cases:
             response = client.get(f"{url}/export.xlsx", params=params)

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -74,19 +75,21 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 if k.lower() == b"content-length":
                     try:
                         if int(v.decode("latin1")) > self.max_bytes:
-                            resp = Response("请求体过大，已拒绝接收", status_code=413)
+                            resp = JSONResponse({"detail": "请求体超过25MB限制"}, status_code=413)
                             await resp(scope, receive, send)
                             return
                     except ValueError:
                         pass
             total = 0
+            exceeded = False
 
             async def limited_receive() -> dict[str, Any]:
-                nonlocal total
+                nonlocal total, exceeded
                 message = await receive()
                 if message.get("type") == "http.request":
                     total += len(message.get("body", b""))
                     if total > self.max_bytes:
+                        exceeded = True
                         raise _BodyTooLarge
                 return message
 
@@ -94,6 +97,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
             async def tracked_send(message: dict[str, Any]) -> None:
                 nonlocal response_started
+                if exceeded:
+                    return
                 if message.get("type") == "http.response.start":
                     response_started = True
                 await send(message)
@@ -101,9 +106,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
             try:
                 await self.app(scope, limited_receive, tracked_send)
             except _BodyTooLarge:
-                if not response_started:
-                    resp = Response("请求体过大，已拒绝接收", status_code=413)
-                    await resp(scope, receive, send)
+                exceeded = True
+            if exceeded and not response_started:
+                resp = JSONResponse({"detail": "请求体超过25MB限制"}, status_code=413)
+                await resp(scope, receive, send)
 
     app.add_middleware(_BodyLimitMiddleware, max_bytes=25 * 1024 * 1024)
     app.add_middleware(
@@ -117,7 +123,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     ) -> Response:
         content_length = request.headers.get("content-length")
         if content_length and content_length.isdigit() and int(content_length) > 25 * 1024 * 1024:
-            return Response("请求体过大，已拒绝接收", status_code=413)
+            return JSONResponse({"detail": "请求体超过25MB限制"}, status_code=413)
         origin = request.headers.get("origin")
         if (
             request.method not in {"GET", "HEAD", "OPTIONS"}

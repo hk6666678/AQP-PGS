@@ -114,8 +114,12 @@ export function buildPrimaryNavGroups(roles: Role[]): NavGroup[] {
       {
         label: "数据与知识底座",
         items: [
-          ["import_wizard", "多表向导式导入"],
-          ...(admin ? [["eval_params", "评价参数设置"]] : []),
+          ...(admin
+            ? [
+                ["import_wizard", "多表向导式导入"],
+                ["eval_params", "评价参数设置"],
+              ]
+            : []),
           ["knowledge_base", "评价知识库（RAG）"],
           ["journal_knowledge", "期刊知识库与引用量"],
         ],

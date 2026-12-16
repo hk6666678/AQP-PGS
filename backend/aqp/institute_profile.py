@@ -4,7 +4,7 @@ import sqlite3
 from collections import Counter
 from typing import Any
 
-from aqp.authorization import allowed, has_category_grant, student_allowed
+from aqp.authorization import allowed, has_category_grant, stage_read_allowed
 from aqp.eval_params import thresholds
 from aqp.portrait_aggregator import (
     _group_directory,
@@ -31,17 +31,11 @@ def institute_portrait(
     groups: dict[str, list[tuple[sqlite3.Row, dict[str, Any]]]] = {}
     seen_students: set[int] = set()
     for student in db.execute(
-        """SELECT s.id, s.name, s.college, s.major
-           FROM stage_simulation_students e JOIN students s ON s.id=e.student_id
-           WHERE e.cycle=? AND s.active=1 ORDER BY e.stage, s.id""",
-        (cycle,),
+        "SELECT * FROM students WHERE active=1 ORDER BY id"
     ):
         if student["id"] in seen_students:
             continue
-        if not student_allowed(db, actor, student["id"]) or not all(
-            allowed(db, actor, category, op, student["college"], student["major"])
-            for category in CATEGORIES for op in OPERATIONS
-        ):
+        if not stage_read_allowed(db, actor, student):
             continue
         if exporting and not allowed(db, actor, "talent_evaluation", "export", student["college"], student["major"]):
             continue
@@ -60,7 +54,7 @@ def institute_portrait(
     )
     stages = []
     group_directory = _group_directory(db)
-    for stage, rows in groups.items():
+    for stage, rows in sorted(groups.items()):
         evaluated = [(student, portrait) for student, portrait in rows if portrait["total"] is not None]
         selected = evaluated if scope == "evaluated" else rows
         due = len(rows)

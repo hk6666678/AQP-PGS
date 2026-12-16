@@ -407,7 +407,7 @@ function App() {
               <ResolutionPanel csrf={session.csrf_token} />
               <RecordPanel csrf={session.csrf_token} />
             </>
-          ) : page === "import_wizard" ? (
+          ) : page === "import_wizard" && admin ? (
             <ImportWizardPanel csrf={session.csrf_token} onNavigate={navigate} />
           ) : page === "triclass" ? (
             <TriclassModelPanel csrf={session.csrf_token} onOpenPortrait={openPortrait} />

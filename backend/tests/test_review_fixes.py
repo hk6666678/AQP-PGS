@@ -166,9 +166,36 @@ def test_mentor_group_blind_ability_denies_without_grants(client, tmp_path):  # 
         assert _last_audit(db, "thesis_insights.mentor_groups")["outcome"] == "denied"
 
 
+def _enable_review_model(db_path, monkeypatch) -> None:
+    payload = json.dumps(
+        {
+            "expected_version": 0,
+            "enabled": True,
+            "approved": True,
+            "approval_reference": "SYNTH-REVIEW-APPROVAL",
+            "external_authorized": False,
+            "endpoint": "http://127.0.0.1:18080/v1",
+            "model": "local-review-model",
+            "key_env": "AQP_MODEL_KEY_LOCAL",
+            "allowed_purposes": ["review"],
+        },
+        ensure_ascii=False,
+    )
+    with connection(db_path) as db:
+        actor = _admin_id(db)
+        ver = db.execute("SELECT COALESCE(MAX(version),0)+1 FROM model_configs").fetchone()[0]
+        db.execute(
+            "INSERT INTO model_configs(version,payload,actor_id,created_at) VALUES (?,?,?,0)",
+            (ver, payload, actor),
+        )
+        db.commit()
+    monkeypatch.setenv("AQP_MODEL_KEY_LOCAL", "synthetic-local-key")
+
+
 def test_comprehensive_review_requires_scope_before_any_model_call(client, tmp_path, monkeypatch):  # noqa: F811
     login_admin(client)
     db_path = _db_path(tmp_path)
+    _enable_review_model(db_path, monkeypatch)
     with connection(db_path) as db:
         uid = create_user(db, "partial-viewer", "Synthetic-partial-pass1!", ["college_analyst"])
         sid = _insert_student(db, "23590002", "综合评测试生")
@@ -201,6 +228,7 @@ def test_comprehensive_review_requires_scope_before_any_model_call(client, tmp_p
 def test_comprehensive_review_recheck_revokes_before_and_after_model(client, tmp_path, monkeypatch):  # noqa: F811
     login_admin(client)
     db_path = _db_path(tmp_path)
+    _enable_review_model(db_path, monkeypatch)
     with connection(db_path) as db:
         uid = create_user(db, "revoke-viewer", "Synthetic-revoke-pass1!", ["college_analyst"])
         sid = _insert_student(db, "23590003", "回收权测试生")
@@ -521,3 +549,275 @@ def test_query_index_migration_registers_hot_indexes(client, tmp_path):  # noqa:
         "mentor_group_relations_mentor",
         "mentor_group_relations_group",
     }
+
+
+# ---------------------------------------------------------------------------
+# Audit regressions: OpenAlex model gate, dynamic stage/facts RBAC, wizard records,
+# chunked 413 body limit, agent audit commit & local tools, cascade revisions, auto-match
+# ---------------------------------------------------------------------------
+
+
+def test_comprehensive_review_blocks_openalex_when_model_disabled_or_missing_key(client, tmp_path, monkeypatch):  # noqa: F811
+    login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        uid = create_user(db, "openalex-viewer", "Synthetic-openalex-pass1!", ["college_analyst"])
+        sid = _insert_student(db, "23590010", "外发门控测试生")
+        vid = _insert_paper(db, sid, "敏感学位论文题名")
+        db.commit()
+    _grant_ops(db_path, uid, ("basic",), operations=("identity",))
+    _grant_ops(db_path, uid, ("papers",), operations=("view", "analyze"))
+    viewer, headers = _member_login(client.app, "openalex-viewer", "Synthetic-openalex-pass1!")
+
+    openalex_called: list[str] = []
+    monkeypatch.setattr(
+        "aqp.thesis_insights._search_related_literature",
+        lambda title, top_k=3: openalex_called.append(title) or [],
+    )
+    monkeypatch.delenv("AQP_MODEL_KEY_LOCAL", raising=False)
+
+    # Model disabled -> 503 before OpenAlex
+    resp = viewer.post(f"/api/thesis-insights/comprehensive-review/{vid}", headers=headers)
+    assert resp.status_code == 503, resp.text
+    assert openalex_called == []
+
+    # Model enabled in DB, but credential env var missing -> 503 before OpenAlex
+    _enable_review_model(db_path, monkeypatch)
+    monkeypatch.delenv("AQP_MODEL_KEY_LOCAL", raising=False)
+    resp2 = viewer.post(f"/api/thesis-insights/comprehensive-review/{vid}", headers=headers)
+    assert resp2.status_code == 503, resp2.text
+    assert openalex_called == []
+
+
+def test_dynamic_stage_portrait_and_review_facts_respect_category_grants(client, tmp_path):  # noqa: F811
+    from aqp.stage_expert_review import comparison_snapshot
+    from aqp.stage_review_facts import build_review_facts
+    from aqp.stage_scoring import stage_portrait
+
+    login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        uid = create_user(db, "dyn-reader", "Synthetic-dyn-pass1!", ["college_analyst"])
+        sid = _insert_student(db, "23590011", "动态权限测试生")
+        admin_id = _admin_id(db)
+        batch_id = db.execute(
+            "INSERT INTO import_batches(category,template_version,source_department,filename,file_hash,original_file,uploaded_by,created_at,confirmed) VALUES ('courses','1','合成','c.xlsx','h',X'00',?,0,1)",
+            (admin_id,),
+        ).lastrowid
+        c_row = db.execute(
+            "INSERT INTO import_rows(batch_id,sheet,row_number,raw_json,normalized_json,state,student_id) VALUES (?,'s',1,'{}','{}','imported',?)",
+            (batch_id, sid),
+        ).lastrowid
+        m_row = db.execute(
+            "INSERT INTO import_rows(batch_id,sheet,row_number,raw_json,normalized_json,state,student_id) VALUES (?,'s',2,'{}','{}','imported',?)",
+            (batch_id, sid),
+        ).lastrowid
+        db.execute(
+            "INSERT INTO course_records(student_number,course_code,term,attempt,student_id,payload,state,source_row_id) VALUES ('23590011','C101','2024秋',1,?,?,'linked',?)",
+            (sid, json.dumps({"课程名称": "高等运筹", "原始成绩": "92", "业务通过结果": "通过"}, ensure_ascii=False), c_row),
+        )
+        db.execute(
+            "INSERT INTO milestone_records(category,student_number,assessment_batch,student_id,payload,source_row_id) VALUES ('topic','23590011','2025-1',?,?,?)",
+            (sid, json.dumps({"原始成绩": "88", "完成状态": "已完成", "评语": "机密开题评语"}, ensure_ascii=False), m_row),
+        )
+        db.execute(
+            "INSERT INTO research_outputs(business_key,payload) VALUES ('rp-dyn-1',?)",
+            (json.dumps({
+                "title": "动态测试论文",
+                "participants": [{"student_number": "23590011", "name": "动态权限测试生", "college": COLLEGE, "major": MAJOR, "role": "第一作者", "order": 1}],
+            }, ensure_ascii=False),),
+        )
+        db.commit()
+
+    # Grant research_papers + patents + awards + conferences + basic/talent_evaluation, but NOT courses or topic/midterm.
+    _grant_ops(db_path, uid, ("basic", "mentor_groups", "talent_evaluation", "research_papers", "patents", "awards", "conferences"))
+    with connection(db_path) as db:
+        portrait = stage_portrait(db, uid, sid)
+        assert portrait is not None
+        progress_item = next(i for i in portrait["items"] if i["name"] == "课程成绩与培养进展")
+        assert progress_item["score"] is None
+        assert progress_item["status"] == "授权不足"
+        assert portrait["total"] is None
+
+        facts, _ = build_review_facts(db, uid, sid, portrait, comparison_snapshot(portrait))
+        assert facts["course_summary"].get("restricted") is True
+        assert facts["course_summary"]["total"] == 0
+        assert facts["milestone_comments"] == []
+
+
+def test_import_wizard_students_canonical_payload_and_records_correction(client, tmp_path):  # noqa: F811
+    headers = login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        db.execute("UPDATE users SET school_full=1, school_view=1 WHERE username='trial-admin'")
+        db.commit()
+    csv_body = (
+        "student_number,name,college,major,level,entry_year,mentor_name\n"
+        f"23590012,向导导入生,{COLLEGE},{MAJOR},硕士,2024,张导师\n"
+    ).encode()
+    imported = client.post(
+        "/api/import-wizard/students",
+        headers=headers,
+        files={"file": ("wizard.csv", csv_body, "text/csv")},
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["inserted"] == 1
+
+    with connection(db_path) as db:
+        stu = db.execute("SELECT id, payload FROM students WHERE student_number='23590012'").fetchone()
+        assert stu is not None
+        sid = int(stu["id"])
+        payload = json.loads(stu["payload"])
+        assert payload["学号"] == "23590012"
+        assert payload["姓名"] == "向导导入生"
+        assert payload["所属学院"] == COLLEGE
+        assert payload["专业"] == MAJOR
+        assert payload["培养层次"] == "硕士"
+        assert payload["入学年份"] == "2024"
+        assert payload["导师姓名"] == "张导师"
+        assert "student_number" not in payload
+        assert db.execute("SELECT COUNT(*) FROM student_revisions WHERE student_id=? AND version=1", (sid,)).fetchone()[0] == 1
+
+    preview = client.post(
+        f"/api/records/basic/{sid}/preview",
+        headers=headers,
+        json={"expected_version": 1, "data": {"研究方向": "智能优化"}, "reason": "核实方向"},
+    )
+    assert preview.status_code == 200, preview.text
+    confirm = client.post(
+        f"/api/records/basic/{sid}/confirm",
+        headers=headers,
+        json={"proposal_id": preview.json()["proposal_id"], "expected_version": 1},
+    )
+    assert confirm.status_code == 200, confirm.text
+    void = client.post(
+        f"/api/records/basic/{sid}/void",
+        headers=headers,
+        json={"expected_version": 2, "reason": "测试作废", "confirmed": True},
+    )
+    assert void.status_code == 200, void.text
+
+
+def test_chunked_body_over_25mb_returns_413_json(client):  # noqa: F811
+    headers = login_admin(client)
+
+    def chunks():
+        block = b"x" * (1024 * 1024)
+        for _ in range(26):
+            yield block
+
+    resp = client.post(
+        "/api/agent/query",
+        headers={**headers, "Content-Type": "application/json"},
+        content=chunks(),
+    )
+    assert resp.status_code == 413, resp.text
+    assert resp.json() == {"detail": "请求体超过25MB限制"}
+
+
+def test_agent_disabled_commits_audit_and_allows_local_module_tools_without_key(client, tmp_path):  # noqa: F811
+    headers = login_admin(client)
+    disabled = client.post("/api/agent/query", headers=headers, json={"question": "统计合成学生人数"})
+    assert disabled.status_code == 503
+    with connection(_db_path(tmp_path)) as db:
+        row = _last_audit(db, "agent.query")
+        assert row is not None and row["outcome"] == "denied"
+
+    # Local module tool runs without external API key on both JSON and SSE.
+    local_json = client.post("/api/agent/query", headers=headers, json={"question": "检查数据导入完整性"})
+    assert local_json.status_code == 200, local_json.text
+    assert local_json.json()["plan"]["tool"] == "platform_params_and_quality"
+    local_sse = client.post("/api/agent/query/stream", headers=headers, json={"question": "检查数据导入完整性"})
+    assert local_sse.status_code == 200
+    assert "platform_params_and_quality" in local_sse.text
+
+
+def test_records_scope_cascade_increments_version_and_writes_revision(client, tmp_path):  # noqa: F811
+    headers = login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        db.execute("UPDATE users SET school_full=1, school_view=1 WHERE username='trial-admin'")
+        db.commit()
+    csv_body = f"学号,姓名,所属学院,专业,培养层次,入学年份\n23590013,级联测试生,{COLLEGE},{MAJOR},硕士,2024\n".encode()
+    assert client.post(
+        "/api/import-wizard/students", headers=headers, files={"file": ("s.csv", csv_body, "text/csv")}
+    ).status_code == 200
+    with connection(db_path) as db:
+        sid = int(db.execute("SELECT id FROM students WHERE student_number='23590013'").fetchone()[0])
+        src_id = int(db.execute("SELECT id FROM import_rows WHERE student_id=?", (sid,)).fetchone()[0])
+        cid = db.execute(
+            "INSERT INTO course_records(student_number,course_code,term,attempt,student_id,payload,state,source_row_id) VALUES ('23590013','CS01','2024秋',1,?,?,'linked',?)",
+            (sid, json.dumps({"学号": "23590013", "所属学院": COLLEGE, "专业": MAJOR, "课程编号": "CS01", "修读学期": "2024秋", "考核次数": "1"}, ensure_ascii=False), src_id),
+        ).lastrowid
+        db.commit()
+
+    preview = client.post(
+        f"/api/records/basic/{sid}/preview",
+        headers=headers,
+        json={"expected_version": 1, "identity_confirmed": True, "data": {"专业": "新迁入专业"}, "reason": "转专业"},
+    )
+    assert preview.status_code == 200, preview.text
+    confirm = client.post(
+        f"/api/records/basic/{sid}/confirm",
+        headers=headers,
+        json={"proposal_id": preview.json()["proposal_id"], "expected_version": 1},
+    )
+    assert confirm.status_code == 200, confirm.text
+    with connection(db_path) as db:
+        course = db.execute("SELECT version, payload FROM course_records WHERE id=?", (cid,)).fetchone()
+        assert course["version"] == 2
+        assert json.loads(course["payload"])["专业"] == "新迁入专业"
+        rev = db.execute(
+            "SELECT version, operation FROM record_revisions WHERE category='courses' AND record_id=?",
+            (cid,),
+        ).fetchone()
+        assert rev is not None and rev["version"] == 2 and rev["operation"] == "correct"
+
+
+def test_auto_match_distinguishes_multiple_candidate_groups(client, tmp_path):  # noqa: F811
+    headers = login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        db.execute("UPDATE users SET school_full=1, school_view=1 WHERE username='trial-admin'")
+        db.commit()
+    csv_body = f"学号,姓名,所属学院,专业,培养层次,入学年份,导师姓名\n23590014,匹配测试生,{COLLEGE},{MAJOR},硕士,2024,李教授\n".encode()
+    assert client.post(
+        "/api/import-wizard/students", headers=headers, files={"file": ("m.csv", csv_body, "text/csv")}
+    ).status_code == 200
+    with connection(db_path) as db:
+        db.execute(
+            "INSERT INTO mentor_directory(mentor_number,name,college,major,version) VALUES ('M9001','李教授',?,?,1)",
+            (COLLEGE, MAJOR),
+        )
+        db.execute(
+            "INSERT INTO research_groups(group_number,name,college,major,version) VALUES ('G9001','候选一组',?,?,1)",
+            (COLLEGE, MAJOR),
+        )
+        db.execute(
+            "INSERT INTO research_groups(group_number,name,college,major,version) VALUES ('G9002','候选二组',?,?,1)",
+            (COLLEGE, MAJOR),
+        )
+        db.commit()
+    preview = client.get("/api/mentor-groups/auto-match/preview", headers=headers)
+    assert preview.status_code == 200, preview.text
+    unmatched = preview.json()["unmatched"]
+    assert len(unmatched) == 1
+    assert "多个候选课题组" in unmatched[0]["reason"]
+    assert "人工选择" in unmatched[0]["reason"]
+
+
+def test_resolve_student_for_plan_denies_before_conflict_oracle(client, tmp_path):  # noqa: F811
+    import pytest
+    from aqp.agent import AgentPlan, resolve_student_for_plan
+    from fastapi import HTTPException
+
+    login_admin(client)
+    db_path = _db_path(tmp_path)
+    with connection(db_path) as db:
+        uid = create_user(db, "probe-user", "Synthetic-probe-pass1!", ["college_analyst"])
+        sid = _insert_student(db, "23590015", "存在性探测生")
+        db.commit()
+        plan = AgentPlan(tool="student_profile", student_id=sid, college="错误学院", research_id="R-WRONG")
+        with pytest.raises(HTTPException) as exc:
+            resolve_student_for_plan(db, plan, actor=uid)
+        assert exc.value.status_code == 403

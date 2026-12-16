@@ -1156,6 +1156,8 @@ def register_mentor_groups(
 
             gid = mentor_default_group.get(int(mentor["id"]))
             group = group_by_id.get(gid) if gid else None
+            same_major: list[dict[str, Any]] = []
+            same_college: list[dict[str, Any]] = []
             if group is None:
                 same_major = [
                     g for g in groups
@@ -1168,13 +1170,19 @@ def register_mentor_groups(
                     group = same_college[0]
 
             if group is None:
+                if len(same_major) > 1:
+                    reason = f"已找到导师 {mentor['name']}，但同专业存在多个候选课题组（{len(same_major)} 个），请人工选择"
+                elif len(same_college) > 1:
+                    reason = f"已找到导师 {mentor['name']}，但同学院存在多个候选课题组（{len(same_college)} 个），请人工选择"
+                else:
+                    reason = f"已找到导师 {mentor['name']}，但同学院暂无可用课题组"
                 unmatched.append({
                     "student_id": sid,
                     "student_number": s["student_number"],
                     "student_name": s["name"],
                     "college": s["college"],
                     "major": s["major"],
-                    "reason": f"已找到导师 {mentor['name']}，但同学院暂无可用课题组",
+                    "reason": reason,
                 })
                 continue
 

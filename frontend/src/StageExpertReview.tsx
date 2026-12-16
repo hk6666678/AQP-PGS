@@ -175,6 +175,13 @@ export type StageExpertReviewBlock = {
   review_history: Review[];
 };
 
+const MODEL_CREDENTIAL_HINT =
+  "如需启用云端大模型，请运行 .\\Start-Aqp.ps1 -SaveBailianKey 配置百炼 API Key。";
+
+function needsModelKeyHint(message?: string): boolean {
+  return Boolean(message && /未启用|凭证未配置|凭证尚未配置|未配置/.test(message));
+}
+
 function recommendation(value: boolean | null) {
   return value === null ? "待核" : value ? "建议列为候选" : "不建议列为候选";
 }
@@ -405,7 +412,12 @@ export function StageExpertReview({ portrait, studentId, csrf }: {
         {sanitizeExplanation(explanation)}
       </div>
     ))}
-    {explanationError && <p role="alert" className="error">{explanationError}</p>}
+    {explanationError && (
+      <p role="alert" className="error" style={{ overflowWrap: "anywhere" }}>
+        {explanationError}
+        {needsModelKeyHint(explanationError) ? `（${MODEL_CREDENTIAL_HINT}）` : ""}
+      </p>
+    )}
     {portrait.review_can_write && <ValidatedForm onSubmit={event => void submitReview(event)}>
       <label>复核判断<select name="decision">
         <option>建议列为候选</option><option>不建议列为候选</option><option>待补充材料</option>

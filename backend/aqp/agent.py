@@ -459,8 +459,15 @@ def mentor_group_facts_tool(
     return group_facts(db, actor, plan.as_of, plan.mentor_id, plan.group_id)
 
 
+def _student_visible_to_actor(
+    db: sqlite3.Connection, actor: int, row: sqlite3.Row
+) -> bool:
+    payload = json.loads(row["payload"])
+    return student_allowed(db, actor, row["id"]) and basic_scope(db, actor, "view", payload)
+
+
 def resolve_student_for_plan(
-    db: sqlite3.Connection, plan: Any
+    db: sqlite3.Connection, plan: Any, actor: int | None = None
 ) -> sqlite3.Row | None:
     by_id = (
         db.execute(
@@ -477,6 +484,11 @@ def resolve_student_for_plan(
         if plan.research_id
         else None
     )
+    if actor is not None:
+        if by_id is not None and not _student_visible_to_actor(db, actor, by_id):
+            deny_agent(db, actor, "Agent 当前无权查看该学生档案")
+        if by_rid is not None and not _student_visible_to_actor(db, actor, by_rid):
+            deny_agent(db, actor, "Agent 当前无权查看该学生档案")
     if plan.student_id is not None and plan.research_id:
         if by_id is None or by_rid is None or by_id["id"] != by_rid["id"]:
             raise HTTPException(422, "学生ID与研究编号冲突或指向不同学生")
@@ -494,7 +506,7 @@ def resolve_student_for_plan(
 def evaluation_snapshot_tool(
     db: sqlite3.Connection, actor: int, plan: AgentPlan, snapshot_loader: Callable[..., dict[str, Any]]
 ) -> dict[str, Any]:
-    row = resolve_student_for_plan(db, plan)
+    row = resolve_student_for_plan(db, plan, actor)
     if row is None:
         raise HTTPException(404, "学生档案不存在")
     payload = json.loads(row["payload"])
@@ -704,7 +716,7 @@ def correlation_analysis(
 def student_profile(
     db: sqlite3.Connection, actor: int, plan: AgentPlan
 ) -> dict[str, Any]:
-    row = resolve_student_for_plan(db, plan)
+    row = resolve_student_for_plan(db, plan, actor)
     if row is None:
         raise HTTPException(404, "学生档案不存在")
     payload = json.loads(row["payload"])
@@ -1000,7 +1012,7 @@ def execute_plan(
         from urllib.parse import urlencode
 
         if plan.tool == "student_report":
-            student = resolve_student_for_plan(db, plan)
+            student = resolve_student_for_plan(db, plan, actor)
             if student is None:
                 raise HTTPException(404, "学生档案不存在")
             report = loaders.student_report(db, actor, student["id"])
@@ -1099,7 +1111,7 @@ def execute_plan(
                 )}, []
             row = matches[0]
         else:
-            row = resolve_student_for_plan(db, plan)
+            row = resolve_student_for_plan(db, plan, actor)
         if row is None:
             raise HTTPException(404, "学生档案不存在")
         if plan.tool == "mentor_course_comparison":
@@ -1554,6 +1566,9 @@ def register_agent(
                     "model_version": version, "generated_at": int(time.time()),
                 }
 
+        return try_module_fast_path(body, request, version)
+
+    def try_module_fast_path(body: AgentQuery, request: Request, version: int) -> dict[str, Any] | None:
         plan = module_fast_plan(body.question)
         if plan is None:
             return None
@@ -1574,15 +1589,26 @@ def register_agent(
             actor, _ = current(db, request)
             config, version = config_from(db)
             key_configured = bool(os.environ.get(config.key_env))
-            if (
-                not config.enabled
-                or not config.approved
-                or "agent" not in config.allowed_purposes
-                or not key_configured
-            ):
-                audit(db, actor["id"], "agent.query", "disabled", "denied")
-                raise HTTPException(503, "Agent 未启用")
-            audit(db, actor["id"], "agent.query", str(version))
+            model_ready = (
+                config.enabled
+                and config.approved
+                and "agent" in config.allowed_purposes
+                and key_configured
+            )
+            if not model_ready:
+                if module_fast_plan(body.question) is not None:
+                    audit(db, actor["id"], "agent.query", f"local:{version}")
+                else:
+                    audit(db, actor["id"], "agent.query", "disabled", "denied")
+                    db.commit()
+                    raise HTTPException(503, "Agent 未启用")
+            else:
+                audit(db, actor["id"], "agent.query", str(version))
+
+        if not model_ready:
+            local_direct = try_module_fast_path(body, request, version)
+            assert local_direct is not None
+            return local_direct
 
         if direct := try_fast_path(body, request, version):
             return direct
@@ -1768,20 +1794,31 @@ def register_agent(
             actor, _ = current(db, request)
             config, version = config_from(db)
             key_configured = bool(os.environ.get(config.key_env))
-            if (
-                not config.enabled
-                or not config.approved
-                or "agent" not in config.allowed_purposes
-                or not key_configured
-            ):
-                audit(db, actor["id"], "agent.query", "disabled", "denied")
-                raise HTTPException(503, "Agent 未启用")
-            audit(db, actor["id"], "agent.query", str(version))
+            model_ready = (
+                config.enabled
+                and config.approved
+                and "agent" in config.allowed_purposes
+                and key_configured
+            )
+            if not model_ready:
+                if module_fast_plan(body.question) is not None:
+                    audit(db, actor["id"], "agent.query", f"local:{version}")
+                else:
+                    audit(db, actor["id"], "agent.query", "disabled", "denied")
+                    db.commit()
+                    raise HTTPException(503, "Agent 未启用")
+            else:
+                audit(db, actor["id"], "agent.query", str(version))
 
         def sse(payload: dict[str, Any]) -> str:
             return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-        if fast_result := try_fast_path(body, request, version):
+        fast_result = (
+            try_module_fast_path(body, request, version)
+            if not model_ready
+            else try_fast_path(body, request, version)
+        )
+        if fast_result is not None:
             def fast_gen() -> Iterator[str]:
                 yield sse({"type": "delta", "content": str(fast_result.get("answer", ""))})
                 yield sse({"type": "done", "result": fast_result})

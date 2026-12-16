@@ -952,16 +952,40 @@ def register_evaluation(app: FastAPI, path: Path, current: Callable[..., Any]) -
             db, actor, saved["student_id"], config, output_index
         )
         result = json.loads(saved["result"])
-        if digest != saved["data_digest"]:
-            allowed_evidence = current_inputs.get("evidence", {}) if isinstance(current_inputs, dict) else {}
-            if isinstance(result.get("metrics"), list):
-                for metric in result["metrics"]:
-                    feat = metric.get("feature")
-                    if "evidence" in metric and isinstance(metric["evidence"], list):
-                        if feat in allowed_evidence and isinstance(allowed_evidence[feat], list):
-                            metric["evidence"] = allowed_evidence[feat]
-                        else:
-                            metric["evidence"] = []
+        current_by_feature = {
+            item["feature"]: item
+            for item in current_inputs
+            if isinstance(item, dict) and "feature" in item
+        }
+        if isinstance(result.get("inputs"), list):
+            stale = digest != saved["data_digest"]
+            for metric in result["inputs"]:
+                if not isinstance(metric, dict) or not isinstance(metric.get("evidence"), list):
+                    continue
+                current_metric = current_by_feature.get(metric.get("feature"))
+                current_evidence = (
+                    current_metric.get("evidence", [])
+                    if isinstance(current_metric, dict) and isinstance(current_metric.get("evidence"), list)
+                    else []
+                )
+                allowed_by_key = {
+                    (ev.get("category"), ev.get("record_id")): ev
+                    for ev in current_evidence
+                    if isinstance(ev, dict)
+                    and ev.get("category") is not None
+                    and ev.get("record_id") is not None
+                }
+                if stale or any(
+                    not isinstance(ev, dict)
+                    or (ev.get("category"), ev.get("record_id")) not in allowed_by_key
+                    for ev in metric["evidence"]
+                ):
+                    metric["evidence"] = [
+                        allowed_by_key[(ev.get("category"), ev.get("record_id"))]
+                        for ev in metric["evidence"]
+                        if isinstance(ev, dict)
+                        and (ev.get("category"), ev.get("record_id")) in allowed_by_key
+                    ]
         return {
             "id": ident,
             **result,

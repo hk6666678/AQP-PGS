@@ -112,9 +112,12 @@ function ThesisBlindReviewWorkbench({
   const [papers, setPapers] = useState<PaperOption[]>([]);
   const [paperId, setPaperId] = useState<number>(0);
   const [role, setRole] = useState<string>("standard");
-  const [history, setHistory] = useState<ThesisReviewRecord[]>([]);
+  const [historyState, setHistoryState] = useState<{
+    paperId: number;
+    items: ThesisReviewRecord[];
+  }>({ paperId: 0, items: [] });
   const [selectedReviewId, setSelectedReviewId] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busyPaperId, setBusyPaperId] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -133,59 +136,68 @@ function ThesisBlindReviewWorkbench({
     })();
   }, []);
 
-  const reqSeqRef = useRef(0);
+  const historySeqRef = useRef(0);
+  const reviewSeqRef = useRef(0);
   const paperIdRef = useRef(paperId);
   paperIdRef.current = paperId;
-  const [historyPaperId, setHistoryPaperId] = useState<number>(0);
 
   useEffect(() => {
+    setBusyPaperId(null);
     if (!paperId) {
-      setHistory([]);
-      setHistoryPaperId(0);
+      setHistoryState({ paperId: 0, items: [] });
       setSelectedReviewId(null);
       return;
     }
     const targetPaperId = paperId;
-    const reqSeq = ++reqSeqRef.current;
+    const historySeq = ++historySeqRef.current;
     const controller = new AbortController();
     setError("");
-    setHistory([]);
-    setHistoryPaperId(0);
+    setHistoryState({ paperId: 0, items: [] });
     setSelectedReviewId(null);
     void (async () => {
       try {
         const res = await fetch(`/api/papers/${targetPaperId}/thesis-review`, {
           signal: controller.signal,
         });
-        if (controller.signal.aborted || reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
+        if (controller.signal.aborted || historySeq !== historySeqRef.current || paperIdRef.current !== targetPaperId) return;
         if (!res.ok) {
-          setHistory([]);
-          setHistoryPaperId(targetPaperId);
-          setSelectedReviewId(null);
+          setHistoryState((prev) =>
+            prev.paperId === targetPaperId ? prev : { paperId: targetPaperId, items: [] },
+          );
           return;
         }
         const data = await res.json();
-        if (controller.signal.aborted || reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
+        if (controller.signal.aborted || historySeq !== historySeqRef.current || paperIdRef.current !== targetPaperId) return;
         const items = (data.items ?? []) as ThesisReviewRecord[];
-        setHistory(items);
-        setHistoryPaperId(targetPaperId);
-        setSelectedReviewId(items[0]?.id ?? null);
+        setHistoryState((prev) => {
+          if (prev.paperId !== targetPaperId || prev.items.length === 0) {
+            return { paperId: targetPaperId, items };
+          }
+          const seen = new Set(prev.items.map((r) => r.id));
+          return {
+            paperId: targetPaperId,
+            items: [...prev.items, ...items.filter((r) => !seen.has(r.id))],
+          };
+        });
+        setSelectedReviewId((prev) => prev ?? items[0]?.id ?? null);
       } catch {
-        if (!controller.signal.aborted && reqSeq === reqSeqRef.current && paperIdRef.current === targetPaperId) {
-          setHistory([]);
-          setHistoryPaperId(targetPaperId);
-          setSelectedReviewId(null);
+        if (!controller.signal.aborted && historySeq === historySeqRef.current && paperIdRef.current === targetPaperId) {
+          setHistoryState((prev) =>
+            prev.paperId === targetPaperId ? prev : { paperId: targetPaperId, items: [] },
+          );
         }
       }
     })();
     return () => {
-      reqSeqRef.current += 1;
+      historySeqRef.current += 1;
+      reviewSeqRef.current += 1;
       controller.abort();
     };
   }, [paperId]);
 
   const currentPaper = papers.find((p) => p.id === paperId) ?? null;
-  const scopedHistory = historyPaperId === paperId ? history : [];
+  const scopedHistory = historyState.paperId === paperId ? historyState.items : [];
+  const busy = paperId !== 0 && busyPaperId === paperId;
   const activeReview =
     scopedHistory.find((h) => h.id === selectedReviewId) ?? scopedHistory[0] ?? null;
   const activeRole = ROLE_OPTIONS.find((r) => r.key === role) ?? ROLE_OPTIONS[0];
@@ -194,8 +206,8 @@ function ThesisBlindReviewWorkbench({
   async function runBlindReview() {
     if (!paperId || busy) return;
     const targetPaperId = paperId;
-    const reqSeq = ++reqSeqRef.current;
-    setBusy(true);
+    const reviewSeq = ++reviewSeqRef.current;
+    setBusyPaperId(targetPaperId);
     setError("");
     try {
       const res = await fetch(
@@ -205,24 +217,27 @@ function ThesisBlindReviewWorkbench({
           headers: { "X-CSRF-Token": csrf },
         },
       );
-      if (reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
+      if (reviewSeq !== reviewSeqRef.current || paperIdRef.current !== targetPaperId) return;
       if (!res.ok) throw await responseError(res, "模型盲审失败");
       const data = await res.json();
-      if (reqSeq !== reqSeqRef.current || paperIdRef.current !== targetPaperId) return;
+      if (reviewSeq !== reviewSeqRef.current || paperIdRef.current !== targetPaperId) return;
       const next = data as ThesisReviewRecord;
-      setHistory((prev) =>
-        historyPaperId === targetPaperId
-          ? [next, ...prev.filter((r) => r.id !== next.id)]
-          : [next],
-      );
-      setHistoryPaperId(targetPaperId);
+      setHistoryState((prev) => ({
+        paperId: targetPaperId,
+        items:
+          prev.paperId === targetPaperId
+            ? [next, ...prev.items.filter((r) => r.id !== next.id)]
+            : [next],
+      }));
       setSelectedReviewId(next.id);
     } catch (err) {
-      if (reqSeq === reqSeqRef.current && paperIdRef.current === targetPaperId) {
+      if (reviewSeq === reviewSeqRef.current && paperIdRef.current === targetPaperId) {
         setError(err instanceof Error ? err.message : "模型盲审失败");
       }
     } finally {
-      if (reqSeq === reqSeqRef.current) setBusy(false);
+      setBusyPaperId((prev) =>
+        reviewSeq === reviewSeqRef.current && prev === targetPaperId ? null : prev,
+      );
     }
   }
 
@@ -332,10 +347,10 @@ function ThesisBlindReviewWorkbench({
 
       {error && <p role="alert" className="error">{error}</p>}
 
-      {history.length > 1 && (
+      {scopedHistory.length > 1 && (
         <div className="tq-history-bar">
-          <span>历史盲审记录（{history.length} 次）：</span>
-          {history.slice(0, 6).map((rec) => (
+          <span>历史盲审记录（{scopedHistory.length} 次）：</span>
+          {scopedHistory.slice(0, 6).map((rec) => (
             <button
               key={rec.id}
               type="button"
